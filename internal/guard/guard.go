@@ -79,6 +79,9 @@ const (
 	// EventWrite is one of the server's scheduled events made, changed or
 	// deleted: a movie night's calendar entry.
 	EventWrite
+	// VoteEdit is a vote's card redrawn as votes come in, apart from
+	// MessageSend so a busy vote never silences a night's pings.
+	VoteEdit
 	opCount
 )
 
@@ -129,6 +132,8 @@ var caps = [opCount]int64{
 	CountTimeout: 120,
 	// A night makes one, starts it and ends it: a handful a night.
 	EventWrite: 60,
+	// One redraw every ten seconds at most, for an hour of steady voting.
+	VoteEdit: 360,
 }
 
 const (

@@ -55,7 +55,7 @@ func pool(t *testing.T) DB {
 	if err := store.Migrate(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"delete from marquee_lb", "delete from marquee_lb_feed", "delete from marquee_diary", "delete from marquee_log", "delete from marquee_rating", "delete from marquee_enjoyer", "delete from marquee_night", "delete from marquee_host", "delete from marquee_guild", "delete from marquee_film", "delete from remind_user where user_id = 5"} {
+	for _, q := range []string{"delete from marquee_vote", "delete from marquee_watch", "delete from marquee_lb", "delete from marquee_lb_feed", "delete from marquee_diary", "delete from marquee_log", "delete from marquee_rating", "delete from marquee_enjoyer", "delete from marquee_night", "delete from marquee_host", "delete from marquee_guild", "delete from marquee_film", "delete from remind_user where user_id = 5"} {
 		if _, err := p.Exec(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -112,9 +112,15 @@ func tmdbServer(t *testing.T) (*httptest.Server, *int) {
 				_, _ = w.Write([]byte(`{"results":[]}`))
 				return
 			}
+			if strings.Contains(r.URL.Query().Get("query"), "spirited") {
+				_, _ = w.Write([]byte(`{"results":[{"id":129,"title":"Spirited Away","release_date":"2001-07-20"}]}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"results":[{"id":550,"title":"Fight Club","release_date":"1999-10-15"},{"id":9,"title":"Blue","adult":true},{"id":10,"title":""}]}`))
 		case "/movie/550":
 			_, _ = w.Write([]byte(fightClub))
+		case "/movie/129":
+			_, _ = w.Write([]byte(`{"id":129,"title":"Spirited Away","release_date":"2001-07-20","runtime":125,"poster_path":"/s.jpg","credits":{"crew":[{"name":"Hayao Miyazaki","job":"Director"}]}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -556,7 +562,7 @@ func TestModuleShape(t *testing.T) {
 	if h.Line == "" || strings.ToLower(h.About) != h.About || !strings.Contains(h.About, "tmdb") {
 		t.Fatal("help")
 	}
-	if len(m.Commands()) != 1 || len(m.Components()) != 1 || len(m.Modals()) != 1 {
+	if len(m.Commands()) != 1 || len(m.Components()) != 1 || len(m.Modals()) != 2 {
 		t.Fatal("commands")
 	}
 }
@@ -1193,6 +1199,10 @@ func TestSuggest(t *testing.T) {
 	}
 	got := ask("film", []any{opt("film", 3, "fight")})
 	if len(got) != 1 || got[0].(discord.AutocompleteChoiceString).Value != "tmdb:550" {
+		t.Fatalf("%+v", got)
+	}
+	// A vote's films are films too.
+	if got := ask("a", []any{opt("a", 3, "fight")}); len(got) != 1 || got[0].(discord.AutocompleteChoiceString).Value != "tmdb:550" {
 		t.Fatalf("%+v", got)
 	}
 	if got := ask("zone", []any{opt("zone", 3, "berlin")}); len(got) == 0 {
