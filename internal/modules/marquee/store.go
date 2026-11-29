@@ -36,7 +36,8 @@ type night struct {
 	channel     snowflake.ID // the movie channel its card is in
 	card, event snowflake.ID
 	thread      snowflake.ID
-	state       string // scheduled, live, done, cancelled, missed
+	wrap        snowflake.ID // the card posted when it ended
+	state       string       // scheduled, live, done, cancelled, missed
 }
 
 const (
@@ -106,14 +107,14 @@ func dropHost(ctx context.Context, db DB, guild, user snowflake.ID) error {
 	return err
 }
 
-const nightCols = `id, guild_id, host_id, tmdb_id, start_at, end_at, voice_id, channel_id, card_id, event_id, thread_id, state`
+const nightCols = `id, guild_id, host_id, tmdb_id, start_at, end_at, voice_id, channel_id, card_id, event_id, thread_id, wrap_id, state`
 
 func scanNight(row pgx.Row) (night, error) {
 	var n night
-	var g, h, v, c, card, ev, th int64
-	err := row.Scan(&n.id, &g, &h, &n.film, &n.start, &n.end, &v, &c, &card, &ev, &th, &n.state)
+	var g, h, v, c, card, ev, th, wr int64
+	err := row.Scan(&n.id, &g, &h, &n.film, &n.start, &n.end, &v, &c, &card, &ev, &th, &wr, &n.state)
 	n.guild, n.host, n.voice, n.channel = snowflake.ID(g), snowflake.ID(h), snowflake.ID(v), snowflake.ID(c)
-	n.card, n.event, n.thread = snowflake.ID(card), snowflake.ID(ev), snowflake.ID(th)
+	n.card, n.event, n.thread, n.wrap = snowflake.ID(card), snowflake.ID(ev), snowflake.ID(th), snowflake.ID(wr)
 	return n, err
 }
 

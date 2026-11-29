@@ -54,6 +54,14 @@ type Module struct {
 	// trouble is the last thing that went wrong in a server, for /help.
 	trouble map[snowflake.ID]string
 	films   map[int64]Film
+	// seats are where each member sits in voice, per server; bots the
+	// accounts never counted; watch each open night's seconds per member,
+	// counted at every sample.
+	seats   map[snowflake.ID]map[snowflake.ID]snowflake.ID
+	bots    map[snowflake.ID]bool
+	watch   map[int64]map[snowflake.ID]int
+	resumed map[int64]bool
+	sampled time.Time
 }
 
 // New is marquee on db with a TMDB key. It loads every server's settings,
@@ -63,6 +71,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, key strin
 		log: log, guard: g, db: db, tmdb: newTMDB(key), now: time.Now,
 		set: map[snowflake.ID]settings{}, hosts: map[snowflake.ID]map[snowflake.ID]snowflake.ID{},
 		nights: map[int64]night{}, busy: map[int64]bool{}, trouble: map[snowflake.ID]string{}, films: map[int64]Film{},
+		seats: map[snowflake.ID]map[snowflake.ID]snowflake.ID{}, bots: map[snowflake.ID]bool{}, watch: map[int64]map[snowflake.ID]int{}, resumed: map[int64]bool{},
 	}
 	var err error
 	if m.set, err = loadSettings(ctx, db); err != nil {
@@ -77,7 +86,11 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, key strin
 func (*Module) Name() string { return "marquee" }
 
 // Want is guilds, for its channels, roles and leaving one.
-func (*Module) Want() intents.Want { return intents.Want{Required: gateway.IntentGuilds} }
+// Want is guilds, voice states for who comes, and scheduled events for a
+// night's event changed in discord.
+func (*Module) Want() intents.Want {
+	return intents.Want{Required: gateway.IntentGuilds | gateway.IntentGuildVoiceStates | gateway.IntentGuildScheduledEvents}
+}
 
 // Perms is a night's card and its thread in the movie channel, and its
 // event. Handing out roles takes Manage Roles too, which a server may
@@ -91,7 +104,7 @@ func (*Module) Help() core.Help {
 	return core.Help{
 		Color: brand.ColorInfo,
 		Line:  "movie nights: the film, the event, the pings and the thread",
-		About: "an admin picks the movie channel and the movie role on this page, and makes hosts with /movie host, each with a role of their own for whoever wants their nights. a host runs /movie night with a film and a time the way you'd type it, fri 8pm or tomorrow 21:00, and she posts the film's card in the movie channel with its poster, its backdrop and what it's about, makes the server's event with the backdrop as its cover and pings the host's role and the movie role. when it starts she pings them again and opens a spoiler thread on the card, and when the film's runtime is up the night is done. the ping me button hands out the host's role, and anyone can take or drop the movie role from /movie next. /movie film shows any film. film data and art come from tmdb, the database letterboxd is built on, and every card shows the film's letterboxd rating and links its letterboxd page to log it there. this product uses the tmdb api but is not endorsed or certified by tmdb",
+		About: "an admin picks the movie channel and the movie role on this page, and makes hosts with /movie host, each with a role of their own for whoever wants their nights. a host runs /movie night with a film and a time the way you'd type it, fri 8pm or tomorrow 21:00, and she posts the film's card in the movie channel with its poster, its backdrop and what it's about, makes the server's event with the backdrop as its cover and pings the host's role and the movie role. when it starts she pings them again and opens a spoiler thread on the card, and when the film's runtime is up the night is done. whoever sat in the night's voice channel through half the film, or an hour, came, and the card she posts after the credits says who and takes everyone's rating, half stars like letterboxd. whoever came to three of the last five nights is a real ass movie enjoyer, with a role of its own in red carpet and gold, until they stop coming; an admin can pick the role and the bar on this page. the ping me button hands out the host's role, and anyone can take or drop the movie role from /movie next, which also gives the next nights as a calendar file. moving, starting, ending or cancelling a night's event in discord does it to the night. /movie film shows any film and what the server made of it, /movie log keeps a film you watched on your own, and /movie history shows what the server has shown, by host. film data and art come from tmdb, the database letterboxd is built on, and every card shows the film's letterboxd rating and links its letterboxd page to log it there. this product uses the tmdb api but is not endorsed or certified by tmdb",
 	}
 }
 
@@ -143,6 +156,18 @@ func (m *Module) OnEvent(ev bot.Event) {
 			m.mu.Unlock()
 			go m.run(context.Background())
 		})
+	case *events.Raw:
+		if e.EventType == gateway.EventTypeGuildCreate {
+			if err := m.seated(e.Payload); err != nil {
+				m.log.Warn("marquee: reading who's in voice", "err", err)
+			}
+		}
+	case *events.GuildVoiceStateUpdate:
+		m.sit(e.VoiceState.GuildID, e.VoiceState.UserID, e.VoiceState.ChannelID, e.Member.User.Bot)
+	case *events.GuildScheduledEventUpdate:
+		m.eventChanged(e.GuildScheduled, false)
+	case *events.GuildScheduledEventDelete:
+		m.eventChanged(e.GuildScheduled, true)
 	case *events.AutocompleteInteractionCreate:
 		if e.Data.CommandName == "movie" {
 			if err := m.suggest(e); err != nil {
@@ -198,6 +223,13 @@ func (m *Module) Commands() []core.Command {
 					discord.ApplicationCommandOptionUser{Name: "host", Description: "who hosts it, if not you (admins)"},
 					discord.ApplicationCommandOptionString{Name: "zone", Description: "the timezone you mean, if not the one /remind keeps", Autocomplete: true, MaxLength: &maxText},
 				}},
+				discord.ApplicationCommandOptionSubCommand{Name: "log", Description: "log a film you watched, with a rating if you like", Options: []discord.ApplicationCommandOption{
+					film,
+					discord.ApplicationCommandOptionString{Name: "rating", Description: "out of five, in half stars", Choices: rateChoices()},
+				}},
+				discord.ApplicationCommandOptionSubCommand{Name: "history", Description: "the nights this server has shown", Options: []discord.ApplicationCommandOption{
+					discord.ApplicationCommandOptionUser{Name: "host", Description: "only this host's nights"},
+				}},
 				discord.ApplicationCommandOptionSubCommand{Name: "host", Description: "make someone a host, with a role for their nights (admins)", Options: []discord.ApplicationCommandOption{
 					discord.ApplicationCommandOptionUser{Name: "member", Description: "who streams films", Required: true},
 					discord.ApplicationCommandOptionRole{Name: "role", Description: "the role their nights ping; skua makes one if you don't pick"},
@@ -231,6 +263,10 @@ func (m *Module) command(ctx context.Context, e *events.ApplicationCommandIntera
 		return m.filmCommand(ctx, e)
 	case "night":
 		return m.schedule(ctx, e)
+	case "log":
+		return m.logCommand(ctx, e)
+	case "history":
+		return m.historyCommand(ctx, e)
 	case "host":
 		return m.host(ctx, e)
 	}
@@ -252,6 +288,12 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.roles(ctx, e)
 	case "night":
 		return m.control(ctx, e, parts)
+	case "rate":
+		return m.rated(ctx, e, parts)
+	case "calendar":
+		return m.calendar(ctx, e)
+	case "enjoyerrole", "streak":
+		return m.setting(ctx, e, parts[1])
 	}
 	return core.Tell("that button is from an older skua; run /movie again")
 }
@@ -396,8 +438,13 @@ func (m *Module) filmCommand(ctx context.Context, e *events.ApplicationCommandIn
 	if err != nil {
 		return m.answer(ctx, e.ApplicationID(), e.Token(), tellOr(err, "skua couldn't reach tmdb; try again in a bit"))
 	}
+	// What this server thinks of it, when it has shown it or rated it.
+	avg, rated, shown, err := standing(ctx, m.db, *e.GuildID(), f.ID)
+	if err != nil {
+		m.log.Warn("marquee: reading a film's standing", "err", err)
+	}
 	_, err = m.client().UpdateInteractionResponse(e.ApplicationID(), e.Token(), discord.MessageUpdate{
-		Components:      &[]discord.LayoutComponent{filmCard(f)},
+		Components:      &[]discord.LayoutComponent{filmCard(f, here(avg, rated, shown))},
 		Flags:           new(discord.MessageFlagIsComponentsV2),
 		AllowedMentions: core.NoPings(),
 	}, rest.WithCtx(ctx))
@@ -458,7 +505,11 @@ func (m *Module) next(ctx context.Context, e *events.ApplicationCommandInteracti
 		}
 		fmt.Fprintf(&body, "**%s** %s · <@%s>\n", f.Name(), stamp(n.start), n.host)
 	}
-	extra = append(extra, discord.NewActionRow(discord.NewSecondaryButton("ping me for", id+":roles").WithEmoji(emojiOf("mq_bell"))))
+	row := []discord.InteractiveComponent{discord.NewSecondaryButton("ping me for", id+":roles").WithEmoji(emojiOf("mq_bell"))}
+	if len(ns) > 0 {
+		row = append(row, discord.NewSecondaryButton("calendar", id+":calendar"))
+	}
+	extra = append(extra, discord.NewActionRow(row...))
 	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorInfo, "marquee", "next up", strings.TrimSpace(body.String()), extra...))
 }
 

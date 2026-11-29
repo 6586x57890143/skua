@@ -29,7 +29,17 @@ func (m *Module) run(ctx context.Context) {
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	last := m.now()
+	m.mu.Lock()
+	m.sampled = last
+	m.mu.Unlock()
+	// What was counted before a restart, before anything new is.
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	if err := m.resume(rctx); err != nil {
+		m.log.Warn("marquee: reading who's watching", "err", err)
+	}
+	cancel()
 	for {
+		m.sample(m.now())
 		m.due(ctx)
 		select {
 		case <-ctx.Done():
@@ -39,8 +49,14 @@ func (m *Module) run(ctx context.Context) {
 		if now := m.now(); now.Sub(last) >= refillEvery {
 			last = now
 			rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			if err := m.keepWatch(rctx); err != nil {
+				m.log.Warn("marquee: keeping who's watching", "err", err)
+			}
 			if err := m.refill(rctx); err != nil {
 				m.log.Warn("marquee: reloading nights", "err", err)
+			}
+			if err := m.resume(rctx); err != nil {
+				m.log.Warn("marquee: reading who's watching", "err", err)
 			}
 			cancel()
 		}

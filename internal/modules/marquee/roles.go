@@ -3,6 +3,7 @@ package marquee
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,8 +18,8 @@ import (
 	rolecheck "github.com/6586x57890143/skua/internal/roles"
 )
 
-// controls are marquee's settings on its /help page: the movie channel and
-// the movie role.
+// controls are marquee's settings on its /help page: the movie channel, the
+// movie role, the enjoyer role and the streak it takes.
 func (m *Module) controls(guild snowflake.ID, s settings) []discord.ContainerSubComponent {
 	channel := discord.ChannelSelectMenuComponent{CustomID: id + ":channel", Placeholder: "the movie channel", ChannelTypes: textChannels, MinValues: new(0), MaxValues: 1}
 	if s.channel != 0 {
@@ -28,8 +29,28 @@ func (m *Module) controls(guild snowflake.ID, s settings) []discord.ContainerSub
 	if s.movieRole != 0 {
 		role = role.AddDefaultValue(s.movieRole)
 	}
-	return []discord.ContainerSubComponent{discord.NewActionRow(channel), discord.NewActionRow(role)}
+	enjoyer := discord.NewRoleSelectMenu(id+":enjoyerrole", "the enjoyer role: skua makes one if you don't pick").WithMinValues(0)
+	if s.enjoyerRole != 0 {
+		enjoyer = enjoyer.AddDefaultValue(s.enjoyerRole)
+	}
+	var bars []discord.StringSelectMenuOption
+	for _, b := range streaks {
+		v := strconv.Itoa(b[0]) + "/" + strconv.Itoa(b[1])
+		bars = append(bars, discord.StringSelectMenuOption{
+			Label:   "enjoyer: " + strconv.Itoa(b[0]) + " of the last " + strconv.Itoa(b[1]) + " nights",
+			Value:   v,
+			Default: s.need == b[0] && s.of == b[1],
+		})
+	}
+	return []discord.ContainerSubComponent{
+		discord.NewActionRow(channel), discord.NewActionRow(role), discord.NewActionRow(enjoyer),
+		discord.NewActionRow(discord.NewStringSelectMenu(id+":streak", "how often an enjoyer comes", bars...)),
+	}
 }
+
+// streaks are the bars an admin can set the enjoyer role at: come to need
+// of the last of nights.
+var streaks = [][2]int{{2, 3}, {3, 5}, {4, 6}, {5, 8}}
 
 // setting is a control on the /help page, for admins.
 func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCreate, what string) error {
@@ -51,6 +72,33 @@ func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCrea
 			s.channel = d.Values[0]
 			text = "✓ nights go in <#" + s.channel.String() + ">"
 		}
+	case "enjoyerrole":
+		d, ok := e.Data.(discord.RoleSelectMenuInteractionData)
+		if !ok {
+			return core.Tell("that control is from an older skua")
+		}
+		s.enjoyerRole = 0
+		text = "✓ skua makes the real ass movie enjoyer role the first time someone earns it"
+		if len(d.Values) == 1 {
+			if d.Values[0] == guild {
+				return core.Tell("pick a role of its own, not everyone")
+			}
+			s.enjoyerRole = d.Values[0]
+			text = "✓ whoever comes most gets <@&" + s.enjoyerRole.String() + ">"
+		}
+	case "streak":
+		d, ok := e.Data.(discord.StringSelectMenuInteractionData)
+		if !ok || len(d.Values) != 1 {
+			return core.Tell("that control is from an older skua")
+		}
+		need, of, ok := strings.Cut(d.Values[0], "/")
+		n, nerr := strconv.Atoi(need)
+		o, oerr := strconv.Atoi(of)
+		if !ok || nerr != nil || oerr != nil || !slices.Contains(streaks, [2]int{n, o}) {
+			return core.Tell("that control is from an older skua")
+		}
+		s.need, s.of = n, o
+		text = "✓ an enjoyer comes to " + need + " of the last " + of + " nights; it's counted again after the next one"
 	case "movierole":
 		d, ok := e.Data.(discord.RoleSelectMenuInteractionData)
 		if !ok {

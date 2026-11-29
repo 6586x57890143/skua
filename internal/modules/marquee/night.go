@@ -151,12 +151,16 @@ func links(f Film) []discord.InteractiveComponent {
 // divider is a thin rule between a card's parts.
 func divider() discord.ContainerSubComponent { return discord.NewSmallSeparator().WithDivider(true) }
 
-// filmCard is /movie film: everything about one film.
-func filmCard(f Film) discord.ContainerComponent {
+// filmCard is /movie film: everything about one film, and what this
+// server made of it, when it has.
+func filmCard(f Film, standing string) discord.ContainerComponent {
 	parts := []discord.ContainerSubComponent{filmHead("film", f)}
 	parts = append(parts, still(f)...)
 	if f.Overview != "" {
 		parts = append(parts, discord.NewTextDisplay(clip(f.Overview, synopsis)))
+	}
+	if standing != "" {
+		parts = append(parts, divider(), discord.NewTextDisplay(standing))
 	}
 	if f.Score > 0 {
 		parts = append(parts, divider(), discord.NewTextDisplay("-# film data and art from tmdb, ratings from letterboxd and tmdb"))
@@ -545,17 +549,26 @@ func (m *Module) finish(ctx context.Context, n night) error {
 		f = Film{ID: n.film, Title: "the film"}
 	}
 	m.redraw(ctx, n, f)
+	if to == done {
+		m.wrapUp(ctx, n, f)
+	} else {
+		m.tally(n.id)
+	}
 	return nil
 }
 
-// callOff cancels a night that hasn't started.
-func (m *Module) callOff(ctx context.Context, n night) error {
+// callOff cancels a night that hasn't started, and its event unless the
+// event is what was cancelled.
+func (m *Module) callOff(ctx context.Context, n night, event bool) error {
 	n, err := claim(ctx, m.db, n.id, scheduled, cancelled, m.now())
 	if err != nil {
 		return err
 	}
 	m.drop(n.id)
-	m.eventStatus(ctx, n, discord.ScheduledEventStatusCancelled)
+	m.tally(n.id)
+	if event {
+		m.eventStatus(ctx, n, discord.ScheduledEventStatusCancelled)
+	}
 	f, err := m.film(ctx, n.film)
 	if err != nil {
 		f = Film{ID: n.film, Title: "the film"}
@@ -608,7 +621,7 @@ func (m *Module) control(ctx context.Context, e *events.ComponentInteractionCrea
 	case "end":
 		err, text = m.finish(ctx, n), "✓ ended"
 	case "cancel":
-		err, text = m.callOff(ctx, n), "✓ called off"
+		err, text = m.callOff(ctx, n, true), "✓ called off"
 	default:
 		return m.answer(ctx, e.ApplicationID(), e.Token(), tellOr(nil, "that button is from an older skua"))
 	}
@@ -649,27 +662,26 @@ func (m *Module) moved(ctx context.Context, e *events.ModalSubmitInteractionCrea
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	f, err := m.film(ctx, n.film)
-	if err != nil {
-		f = Film{ID: n.film, Title: "the film"}
-	}
-	n, err = retime(ctx, m.db, n.id, start, start.Add(runtime(f)+slack))
+	err = m.moveTo(ctx, n, start, true)
 	if errors.Is(err, errGone) {
 		return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorNotice, "marquee", "", "that night already started"))
 	}
 	if err != nil {
 		return err
 	}
-	m.hold(n)
-	if n.event != 0 && m.guard.Allow(n.guild, guard.EventWrite) == nil {
-		_, err := m.client().UpdateGuildScheduledEvent(n.guild, n.event, discord.GuildScheduledEventUpdate{ScheduledStartTime: &n.start, ScheduledEndTime: &n.end}, rest.WithCtx(ctx), rest.WithReason("marquee: the night moved"))
-		m.guard.Report(n.guild, guard.Struggling(err))
-		if err != nil && !gone(err) {
-			m.log.Warn("marquee: moving an event", "err", err)
-		}
+	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorOK, "marquee", "", "✓ moved to "+stamp(start)))
+}
+
+// eventTimes moves a night's event to the night's times.
+func (m *Module) eventTimes(ctx context.Context, n night) {
+	if n.event == 0 || m.guard.Allow(n.guild, guard.EventWrite) != nil {
+		return
 	}
-	m.redraw(ctx, n, f)
-	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorOK, "marquee", "", "✓ moved to "+stamp(n.start)))
+	_, err := m.client().UpdateGuildScheduledEvent(n.guild, n.event, discord.GuildScheduledEventUpdate{ScheduledStartTime: &n.start, ScheduledEndTime: &n.end}, rest.WithCtx(ctx), rest.WithReason("marquee: the night moved"))
+	m.guard.Report(n.guild, guard.Struggling(err))
+	if err != nil && !gone(err) {
+		m.log.Warn("marquee: moving an event", "err", err)
+	}
 }
 
 // once is the first one-off time text reads as: a time picked from the
