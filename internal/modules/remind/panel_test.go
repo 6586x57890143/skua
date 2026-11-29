@@ -10,6 +10,7 @@ import (
 	"github.com/disgoorg/disgo/rest"
 
 	"github.com/6586x57890143/skua/internal/core/coretest"
+	"github.com/6586x57890143/skua/internal/when"
 )
 
 func pickValues(v ...string) func(map[string]any) {
@@ -32,8 +33,8 @@ func TestAgenda(t *testing.T) {
 	if err := m.keepZone(ctx, u, "Europe/Berlin"); err != nil {
 		t.Fatal(err)
 	}
-	m.add(t, reminder{guild: g, owner: u, due: at(11, 2, 17, 30), text: "stretch", r: rule{mask: everyDay, at: 17*60 + 30}})
-	m.add(t, reminder{guild: g, owner: u, due: at(11, 3, 9, 0), text: "standup", r: rule{mask: weekdays, at: 540}})
+	m.add(t, reminder{guild: g, owner: u, due: at(11, 2, 17, 30), text: "stretch", r: when.Rule{Mask: when.EveryDay, At: 17*60 + 30}})
+	m.add(t, reminder{guild: g, owner: u, due: at(11, 3, 9, 0), text: "standup", r: when.Rule{Mask: when.Weekdays, At: 540}})
 	m.add(t, reminder{guild: g, owner: u, due: at(11, 6, 17, 0), text: "ship it"})
 	m.add(t, reminder{guild: g, owner: u, due: time.Date(2027, 1, 4, 9, 0, 0, 0, berlin), text: "taxes"})
 	msg, err = m.agendaPanel(ctx, u, "✓ set")
@@ -220,7 +221,7 @@ func TestQuietHoursHoldADM(t *testing.T) {
 	if got := m.row(t, once.id); !got.due.Equal(at(11, 3, 7, 0)) || len(p.all()) != 0 {
 		t.Fatalf("held to %v, sent %d", got.due, len(p.all()))
 	}
-	rep := m.add(t, reminder{guild: g, owner: u, due: at(11, 3, 6, 0), r: rule{mask: everyDay, at: 360}})
+	rep := m.add(t, reminder{guild: g, owner: u, due: at(11, 3, 6, 0), r: when.Rule{Mask: when.EveryDay, At: 360}})
 	c.t = rep.due
 	m.fire(ctx, rep)
 	if got := m.row(t, rep.id); !got.due.Equal(at(11, 4, 6, 0)) {
@@ -268,9 +269,9 @@ func TestPersonWords(t *testing.T) {
 	if got := p.quietEnd(time.Date(2026, 11, 2, 18, 0, 0, 0, time.UTC)); !got.Equal(time.Date(2026, 11, 3, 17, 0, 0, 0, time.UTC)) {
 		t.Fatalf("end %v", got)
 	}
-	for r, want := range map[rule]string{{}: "", {mday: 3}: "monthly", {mask: everyDay}: "daily", {mask: weekdays}: "weekdays", {mask: weekends}: "weekends", {mask: 4}: "weekly", {mask: 6}: "some days"} {
-		if r.short() != want {
-			t.Errorf("%+v: %q", r, r.short())
+	for r, want := range map[when.Rule]string{{}: "", {MDay: 3}: "monthly", {Mask: when.EveryDay}: "daily", {Mask: when.Weekdays}: "weekdays", {Mask: when.Weekends}: "weekends", {Mask: 4}: "weekly", {Mask: 6}: "some days"} {
+		if short(r) != want {
+			t.Errorf("%+v: %q", r, short(r))
 		}
 	}
 	if waiting(1, false) != "1 waiting" || waiting(3, false) != "3 waiting" {

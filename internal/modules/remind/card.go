@@ -14,6 +14,7 @@ import (
 
 	"github.com/6586x57890143/skua/internal/brand"
 	"github.com/6586x57890143/skua/internal/core"
+	"github.com/6586x57890143/skua/internal/when"
 )
 
 // Every surface here is a card (UX.md): the module's emoji, remind and
@@ -94,17 +95,17 @@ func repeatMenu(r reminder, sid string) discord.StringSelectMenuComponent {
 		{Label: "every day", Value: "day"},
 		{Label: "weekdays", Value: "weekdays", Description: "monday to friday"},
 		{Label: "every " + strings.ToLower(l.Weekday().String()), Value: "week"},
-		{Label: "the " + ordinal(l.Day()) + " of each month", Value: "month"},
+		{Label: "the " + when.Ordinal(l.Day()) + " of each month", Value: "month"},
 	}
 	cur := "never"
 	switch {
-	case r.r.mday > 0:
+	case r.r.MDay > 0:
 		cur = "month"
-	case r.r.mask == everyDay:
+	case r.r.Mask == when.EveryDay:
 		cur = "day"
-	case r.r.mask == weekdays:
+	case r.r.Mask == when.Weekdays:
 		cur = "weekdays"
-	case r.r.mask != 0:
+	case r.r.Mask != 0:
 		cur = "week"
 	}
 	for i := range opts {
@@ -120,7 +121,7 @@ func fired(r reminder, late time.Duration, inChannel bool, snooze []int) discord
 	if inChannel {
 		sub = "-# for <@" + r.owner.String() + "> · set " + core.Duration(r.due.Sub(r.created)) + " ago"
 	}
-	if !r.r.once() {
+	if !r.r.Once() {
 		sub += " · " + r.r.String()
 	}
 	if late >= lateBy {
@@ -232,12 +233,12 @@ func (m *Module) click(ctx context.Context, e *events.ComponentInteractionCreate
 		if len(v) != 1 {
 			return core.Tell("pick one")
 		}
-		rd := repeatAs(reading{at: r.due, r: r.r}, v[0], r.loc())
-		if rd.r.once() && !r.r.once() {
+		rd := repeatAs(when.Reading{At: r.due, Rule: r.r}, v[0], r.loc())
+		if rd.Rule.Once() && !r.r.Once() {
 			// A repeat made a one-off keeps its next turn.
-			rd.at = r.due
+			rd.At = r.due
 		}
-		r.due, r.r = rd.at, rd.r
+		r.due, r.r = rd.At, rd.Rule
 		if _, err := reschedule(ctx, m.db, r); err != nil {
 			return err
 		}
@@ -262,12 +263,12 @@ func (m *Module) snooze(ctx context.Context, e *events.ComponentInteractionCreat
 	back = back.Truncate(time.Second)
 	snoozed := r
 	snoozed.due, snoozed.state = back, "pending"
-	if r.r.once() {
+	if r.r.Once() {
 		if _, err := reschedule(ctx, m.db, snoozed); err != nil {
 			return err
 		}
 	} else {
-		snoozed.r = rule{}
+		snoozed.r = when.Rule{}
 		var err error
 		if snoozed.id, err = insert(ctx, m.db, snoozed); err != nil {
 			return err
@@ -284,23 +285,23 @@ func (m *Module) snooze(ctx context.Context, e *events.ComponentInteractionCreat
 // typed is r's time as a member would type it back, which read takes.
 func typed(r reminder) string {
 	l := r.due.In(r.loc())
-	at := fmt.Sprintf("%02d:%02d", r.r.at/60, r.r.at%60)
+	at := fmt.Sprintf("%02d:%02d", r.r.At/60, r.r.At%60)
 	switch {
-	case r.r.once():
+	case r.r.Once():
 		return l.Format("2006-01-02 15:04")
-	case r.r.mday > 0:
-		return "every month on the " + ordinal(r.r.mday) + " at " + at
-	case r.r.mask == everyDay:
+	case r.r.MDay > 0:
+		return "every month on the " + when.Ordinal(r.r.MDay) + " at " + at
+	case r.r.Mask == when.EveryDay:
 		return "every day at " + at
-	case r.r.mask == weekdays:
+	case r.r.Mask == when.Weekdays:
 		return "every weekday at " + at
-	case r.r.mask == weekends:
+	case r.r.Mask == when.Weekends:
 		return "every weekend at " + at
 	}
 	var days []string
 	for d := range 7 {
-		if r.r.mask&(1<<d) != 0 {
-			days = append(days, dayNames[d][:3])
+		if r.r.Mask&(1<<d) != 0 {
+			days = append(days, when.DayNames[d][:3])
 		}
 	}
 	return "every " + strings.Join(days, " ") + " at " + at
@@ -347,17 +348,17 @@ func (m *Module) submit(ctx context.Context, e *events.ModalSubmitInteractionCre
 		m.hold(r)
 		return e.UpdateMessage(discord.NewMessageUpdateV2(setCard(r, now, false, "✓ changed")...))
 	}
-	rs := read(e.Data.Text("when"), now, r.loc())
+	rs := when.Read(e.Data.Text("when"), now, r.loc())
 	if len(rs) == 0 {
 		return core.Tell("skua can't read " + clip(e.Data.Text("when"), 40) + " as a time; try in 20m, fri 5pm or 7 nov 09:00")
 	}
-	if !rs[0].at.After(now) || rs[0].at.Sub(now) > horizonYr {
+	if !rs[0].At.After(now) || rs[0].At.Sub(now) > when.HorizonYr {
 		return core.Tell("pick a time between now and a year from now")
 	}
 	if r.text, err = screened(e.Data.Text("what")); err != nil {
 		return err
 	}
-	r.due, r.r, r.state = rs[0].at, rs[0].r, "pending"
+	r.due, r.r, r.state = rs[0].At, rs[0].Rule, "pending"
 	if _, err := reschedule(ctx, m.db, r); err != nil {
 		return err
 	}

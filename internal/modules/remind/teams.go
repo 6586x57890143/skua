@@ -168,7 +168,7 @@ func teamCard(t team, next *reminder) []discord.LayoutComponent {
 	rows := [][2]string{{"members", strconv.Itoa(len(t.members))}}
 	if next != nil {
 		rows = append(rows, [2]string{"next", stamp(next.due, "f") + " · " + stamp(next.due, "R")})
-		if !next.r.once() {
+		if !next.r.Once() {
 			rows = append(rows, [2]string{"repeat", next.r.String()})
 		}
 	} else {
@@ -202,7 +202,7 @@ func called(r reminder, late time.Duration, who []snowflake.ID, here int) discor
 	if len(pings) == 0 {
 		sub = "-# nobody's on this team yet"
 	}
-	if !r.r.once() {
+	if !r.r.Once() {
 		sub += "\n-# " + r.r.String()
 	}
 	if late >= lateBy {

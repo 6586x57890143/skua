@@ -1,4 +1,4 @@
-package remind
+package when
 
 import (
 	_ "embed"
@@ -17,12 +17,12 @@ import (
 var zoneList string
 
 var (
-	zoneNames = strings.Fields(zoneList)
+	ZoneNames = strings.Fields(zoneList)
 	zoneCache sync.Map // name -> *time.Location
 )
 
-// zone is the location name names, or UTC for one that isn't a zone.
-func zone(name string) *time.Location {
+// Zone is the location name names, or UTC for one that isn't a Zone.
+func Zone(name string) *time.Location {
 	if l, ok := zoneCache.Load(name); ok {
 		return l.(*time.Location)
 	}
@@ -34,9 +34,9 @@ func zone(name string) *time.Location {
 	return l
 }
 
-// known is name as listed, matched without case, or "".
-func known(name string) string {
-	for _, z := range zoneNames {
+// Known is name as listed, matched without case, or "".
+func Known(name string) string {
+	for _, z := range ZoneNames {
 		if strings.EqualFold(z, name) {
 			return z
 		}
@@ -44,18 +44,18 @@ func known(name string) string {
 	return ""
 }
 
-// common is what the tz list offers before anything is typed.
-var common = []string{"Europe/London", "Europe/Berlin", "Europe/Helsinki", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Sao_Paulo", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney", "UTC"}
+// Common is what the tz list offers before anything is typed.
+var Common = []string{"Europe/London", "Europe/Berlin", "Europe/Helsinki", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Sao_Paulo", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney", "UTC"}
 
-// zoneChoices is the tz list for what was typed: each zone with the time
+// ZoneChoices is the tz list for what was typed: each zone with the time
 // it is there now, so a member finds theirs by the clock as much as by the
 // name. A city matches anywhere in the name, "new york" as "New_York".
-func zoneChoices(q string, now time.Time) []discord.AutocompleteChoice {
+func ZoneChoices(q string, now time.Time) []discord.AutocompleteChoice {
 	q = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(q)), " ", "_")
-	names := common
+	names := Common
 	if q != "" {
 		names = nil
-		for _, z := range zoneNames {
+		for _, z := range ZoneNames {
 			if strings.Contains(strings.ToLower(z), q) {
 				names = append(names, z)
 				if len(names) == 25 {
@@ -66,7 +66,7 @@ func zoneChoices(q string, now time.Time) []discord.AutocompleteChoice {
 	}
 	out := make([]discord.AutocompleteChoice, 0, len(names))
 	for _, z := range names {
-		out = append(out, discord.AutocompleteChoiceString{Name: strings.ToLower(z) + " · " + now.In(zone(z)).Format("15:04") + " now", Value: z})
+		out = append(out, discord.AutocompleteChoiceString{Name: strings.ToLower(z) + " · " + now.In(Zone(z)).Format("15:04") + " now", Value: z})
 	}
 	return out
 }

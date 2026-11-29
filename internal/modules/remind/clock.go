@@ -12,6 +12,7 @@ import (
 	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/skua/internal/guard"
+	"github.com/6586x57890143/skua/internal/when"
 )
 
 // How a reminder gets out on time: every pending row lives in Postgres,
@@ -155,9 +156,9 @@ func (m *Module) fire(ctx context.Context, r reminder) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	late := m.now().Sub(r.due)
-	if !r.r.once() && late > skipAfter {
+	if !r.r.Once() && late > skipAfter {
 		// Its turn passed while skua was away; the next one stands.
-		if _, err := claim(ctx, m.db, r, r.r.next(m.now(), r.loc())); err != nil {
+		if _, err := claim(ctx, m.db, r, r.r.Next(m.now(), r.loc())); err != nil {
 			m.log.Warn("remind: skipping a missed repeat", "id", r.id, "err", err)
 		}
 		return
@@ -169,8 +170,8 @@ func (m *Module) fire(ctx context.Context, r reminder) {
 		}
 	}
 	next := time.Time{}
-	if !r.r.once() {
-		next = r.r.next(r.due, r.loc())
+	if !r.r.Once() {
+		next = r.r.Next(r.due, r.loc())
 	}
 	ok, err := claim(ctx, m.db, r, next)
 	if err != nil {
@@ -187,7 +188,7 @@ func (m *Module) fire(ctx context.Context, r reminder) {
 		if late < lateBy {
 			m.learn(r.guild, at.Sub(r.due))
 		}
-		if r.r.once() {
+		if r.r.Once() {
 			err = settle(ctx, m.db, r.id, time.Time{})
 		}
 		if err != nil {
@@ -202,13 +203,13 @@ func (m *Module) fire(ctx context.Context, r reminder) {
 		}
 		return
 	}
-	if r.r.once() && refused(err) {
+	if r.r.Once() && refused(err) {
 		if err := settle(ctx, m.db, r.id, time.Time{}); err != nil {
 			m.log.Warn("remind: dropping a refused send", "id", r.id, "err", err)
 		}
 		return
 	}
-	if !r.r.once() {
+	if !r.r.Once() {
 		return // ponytail: a repeat's failed turn is dropped; the next one comes
 	}
 	m.mu.Lock()
@@ -237,15 +238,15 @@ func (m *Module) fire(ctx context.Context, r reminder) {
 func (m *Module) hush(ctx context.Context, r reminder, end time.Time) {
 	held := r
 	held.due = end
-	if r.r.once() {
+	if r.r.Once() {
 		if ok, err := move(ctx, m.db, r, end); err != nil || !ok {
 			return
 		}
 	} else {
-		if ok, err := claim(ctx, m.db, r, r.r.next(r.due, r.loc())); err != nil || !ok {
+		if ok, err := claim(ctx, m.db, r, r.r.Next(r.due, r.loc())); err != nil || !ok {
 			return
 		}
-		held.r = rule{}
+		held.r = when.Rule{}
 		var err error
 		if held.id, err = insert(ctx, m.db, held); err != nil {
 			m.log.Warn("remind: holding a repeat for quiet hours", "id", r.id, "err", err)

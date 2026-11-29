@@ -1,6 +1,6 @@
 // Package remind is /remind: a reminder at the time a member asks for,
 // once or on a repeat, in their dms or a channel, sent so it lands on the
-// second. clock.go is how it keeps time, when.go how it reads one.
+// second. clock.go is how it keeps time, internal/when how it reads one.
 package remind
 
 import (
@@ -24,6 +24,7 @@ import (
 	"github.com/6586x57890143/skua/internal/filter"
 	"github.com/6586x57890143/skua/internal/guard"
 	"github.com/6586x57890143/skua/internal/intents"
+	"github.com/6586x57890143/skua/internal/when"
 )
 
 // perMember is the most reminders one member keeps waiting.
@@ -210,7 +211,7 @@ func (m *Module) rezone(ctx context.Context, user snowflake.ID, tz string) error
 		if r.tz == tz {
 			continue
 		}
-		r.tz, r.due = tz, r.r.next(m.now(), zone(tz))
+		r.tz, r.due = tz, r.r.Next(m.now(), when.Zone(tz))
 		if _, err := retime(ctx, m.db, r); err != nil {
 			return err
 		}
@@ -225,7 +226,7 @@ func (m *Module) suggest(e *events.AutocompleteInteractionCreate) error {
 	typed := e.Data.String(f.Name)
 	now := m.now()
 	if f.Name == "tz" {
-		return e.AutocompleteResult(zoneChoices(typed, now))
+		return e.AutocompleteResult(when.ZoneChoices(typed, now))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -240,7 +241,7 @@ func (m *Module) suggest(e *events.AutocompleteInteractionCreate) error {
 		}
 		return e.AutocompleteResult(cs)
 	}
-	tz := known(e.Data.String("tz"))
+	tz := when.Known(e.Data.String("tz"))
 	if tz == "" {
 		tz = m.zoneOf(ctx, e.User().ID)
 	}
@@ -251,22 +252,22 @@ func (m *Module) suggest(e *events.AutocompleteInteractionCreate) error {
 // carries back the exact time it shows. Before anything is typed it
 // offers a few to start from; when nothing reads, it says what does.
 func whenChoices(typed, tz string, now time.Time) []discord.AutocompleteChoice {
-	loc := zone(tz)
+	loc := when.Zone(tz)
 	suffix := ""
 	if tz == "" {
 		suffix = " · set tz"
 	}
-	var rs []reading
+	var rs []when.Reading
 	if strings.TrimSpace(typed) == "" {
 		for _, s := range []string{"in 20m", "in 1h", "tomorrow 9am", "every weekday at 9am"} {
-			rs = append(rs, read(s, now, loc)...)
+			rs = append(rs, when.Read(s, now, loc)...)
 		}
 	} else {
-		rs = read(typed, now, loc)
+		rs = when.Read(typed, now, loc)
 	}
 	out := make([]discord.AutocompleteChoice, 0, len(rs))
 	for _, rd := range rs {
-		out = append(out, discord.AutocompleteChoiceString{Name: clip(rd.label(now, loc)+suffix, 100), Value: rd.value()})
+		out = append(out, discord.AutocompleteChoiceString{Name: clip(rd.Label(now, loc)+suffix, 100), Value: rd.Value()})
 	}
 	if len(out) == 0 {
 		out = append(out, discord.AutocompleteChoiceString{Name: "skua can't read that; try in 20m, fri 5pm or every weekday at 9", Value: clip(typed, 100)})
@@ -297,7 +298,7 @@ func (m *Module) remind(ctx context.Context, e *events.ApplicationCommandInterac
 	d := e.SlashCommandInteractionData()
 	user := e.User().ID
 	if t, ok := d.OptString("tz"); ok {
-		tz := known(t)
+		tz := when.Known(t)
 		if tz == "" {
 			return core.Tell("skua doesn't know the timezone " + clip(t, 40) + "; pick one from the list")
 		}
@@ -338,19 +339,19 @@ func (m *Module) remind(ctx context.Context, e *events.ApplicationCommandInterac
 // draft is the reminder a member asked for, read in their zone and
 // checked: when it is, how it repeats, what it says. It goes to their dms
 // until aim says otherwise.
-func (m *Module) draft(ctx context.Context, guild, user, channel snowflake.ID, when, what, rep string) (reminder, error) {
+func (m *Module) draft(ctx context.Context, guild, user, channel snowflake.ID, typed, what, rep string) (reminder, error) {
 	now := m.now()
 	tz := m.zoneOf(ctx, user)
-	loc := zone(tz)
-	rs := read(when, now, loc)
+	loc := when.Zone(tz)
+	rs := when.Read(typed, now, loc)
 	if len(rs) == 0 {
-		return reminder{}, core.Tell("skua can't read " + clip(when, 40) + " as a time; try in 20m, fri 5pm or 7 nov 09:00")
+		return reminder{}, core.Tell("skua can't read " + clip(typed, 40) + " as a time; try in 20m, fri 5pm or 7 nov 09:00")
 	}
 	rd := rs[0]
 	if rep != "" {
 		rd = repeatAs(rd, rep, loc)
 	}
-	if !rd.at.After(now) || rd.at.Sub(now) > horizonYr {
+	if !rd.At.After(now) || rd.At.Sub(now) > when.HorizonYr {
 		return reminder{}, core.Tell("pick a time between now and a year from now")
 	}
 	what, err := screened(what)
@@ -360,7 +361,7 @@ func (m *Module) draft(ctx context.Context, guild, user, channel snowflake.ID, w
 	if tz == "" {
 		tz = "UTC"
 	}
-	return reminder{guild: guild, owner: user, channel: channel, target: "dm", text: what, due: rd.at, r: rd.r, tz: tz, state: "pending", created: now}, nil
+	return reminder{guild: guild, owner: user, channel: channel, target: "dm", text: what, due: rd.At, r: rd.Rule, tz: tz, state: "pending", created: now}, nil
 }
 
 // aim sends r where to says, or where its owner's settings do when they
@@ -432,21 +433,21 @@ func (m *Module) keep(ctx context.Context, r reminder) (reminder, error) {
 }
 
 // repeatAs is rd made to come back as rep says, keeping its time of day.
-func repeatAs(rd reading, rep string, loc *time.Location) reading {
-	l := rd.at.In(loc)
+func repeatAs(rd when.Reading, rep string, loc *time.Location) when.Reading {
+	l := rd.At.In(loc)
 	at := l.Hour()*60 + l.Minute()
 	switch rep {
 	case "day":
-		rd.r = rule{mask: everyDay, at: at}
+		rd.Rule = when.Rule{Mask: when.EveryDay, At: at}
 	case "weekdays":
-		rd.r = rule{mask: weekdays, at: at}
-		rd.at = rd.r.next(rd.at.Add(-time.Second), loc)
+		rd.Rule = when.Rule{Mask: when.Weekdays, At: at}
+		rd.At = rd.Rule.Next(rd.At.Add(-time.Second), loc)
 	case "week":
-		rd.r = rule{mask: 1 << l.Weekday(), at: at}
+		rd.Rule = when.Rule{Mask: 1 << l.Weekday(), At: at}
 	case "month":
-		rd.r = rule{mday: l.Day(), at: at}
+		rd.Rule = when.Rule{MDay: l.Day(), At: at}
 	default:
-		rd.r = rule{}
+		rd.Rule = when.Rule{}
 	}
 	return rd
 }
