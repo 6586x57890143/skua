@@ -55,7 +55,7 @@ func pool(t *testing.T) DB {
 	if err := store.Migrate(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"delete from marquee_log", "delete from marquee_rating", "delete from marquee_enjoyer", "delete from marquee_night", "delete from marquee_host", "delete from marquee_guild", "delete from marquee_film", "delete from remind_user where user_id = 5"} {
+	for _, q := range []string{"delete from marquee_lb", "delete from marquee_lb_feed", "delete from marquee_diary", "delete from marquee_log", "delete from marquee_rating", "delete from marquee_enjoyer", "delete from marquee_night", "delete from marquee_host", "delete from marquee_guild", "delete from marquee_film", "delete from remind_user where user_id = 5"} {
 		if _, err := p.Exec(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -78,6 +78,23 @@ func tmdbServer(t *testing.T) (*httptest.Server, *int) {
 			return
 		case "/film/fight-club/":
 			_, _ = w.Write([]byte(`<html><script type="application/ld+json">{"aggregateRating":{"@type":"AggregateRating","ratingValue":4.27,"ratingCount":6385159}}</script></html>`))
+			return
+		case "/tester/rss/":
+			// An unchanged feed is a 304.
+			if r.Header.Get("If-None-Match") == `"v1"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			b, _ := os.ReadFile("testdata/feed.xml")
+			w.Header().Set("ETag", `"v1"`)
+			_, _ = w.Write(b)
+			return
+		case "/broken/rss/":
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/rss/") {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/img/") {

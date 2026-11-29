@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:letterboxd="https://letterboxd.com" xmlns:tmdb="https://themoviedb.org">
+<channel>
+<title>Letterboxd - tester</title>
+<item>
+<title>Fight Club, 1999 - ★★★★½</title>
+<guid isPermaLink="false">letterboxd-watch-1001</guid>
+<letterboxd:watchedDate>2026-12-01</letterboxd:watchedDate>
+<letterboxd:rewatch>Yes</letterboxd:rewatch>
+<letterboxd:filmTitle>Fight Club</letterboxd:filmTitle>
+<letterboxd:filmYear>1999</letterboxd:filmYear>
+<letterboxd:memberRating>4.5</letterboxd:memberRating>
+<letterboxd:memberLike>Yes</letterboxd:memberLike>
+<tmdb:movieId>550</tmdb:movieId>
+</item>
+<item>
+<title>Spirited Away, 2001</title>
+<guid isPermaLink="false">letterboxd-watch-1002</guid>
+<letterboxd:watchedDate>2026-11-20</letterboxd:watchedDate>
+<letterboxd:rewatch>No</letterboxd:rewatch>
+<letterboxd:memberLike>No</letterboxd:memberLike>
+<tmdb:movieId>129</tmdb:movieId>
+</item>
+<item>
+<title>A Show, 2025</title>
+<guid isPermaLink="false">letterboxd-watch-1003</guid>
+<letterboxd:watchedDate>2026-11-19</letterboxd:watchedDate>
+<letterboxd:memberRating>3.0</letterboxd:memberRating>
+<tmdb:tvId>777</tmdb:tvId>
+</item>
+<item>
+<title>favourites</title>
+<guid isPermaLink="false">letterboxd-list-55</guid>
+</item>
+</channel>
+</rss>
