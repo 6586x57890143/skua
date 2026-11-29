@@ -1,13 +1,18 @@
 package marquee
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/png" // title art is PNG
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +32,7 @@ type Film struct {
 	Director string   `json:"director,omitempty"`
 	Cast     []string `json:"cast,omitempty"`
 	Poster   string   `json:"poster,omitempty"`   // TMDB path, "/abc.jpg"
+	Logo     string   `json:"logo,omitempty"`     // square title art, TMDB path
 	Backdrop string   `json:"backdrop,omitempty"` // TMDB path
 	Score    float64  `json:"score,omitempty"`    // TMDB's, out of 10
 	Trailer  string   `json:"trailer,omitempty"`  // a YouTube key
@@ -52,6 +58,16 @@ func tmdbImage(path, size string) string {
 		return ""
 	}
 	return imageBase + size + path
+}
+
+// ArtURL is the art a card sets beside its text: Discord shows it square,
+// so square title art when TMDB has some, which a square shows whole, and
+// the poster otherwise.
+func (f Film) ArtURL() string {
+	if f.Logo != "" {
+		return tmdbImage(f.Logo, "w300")
+	}
+	return f.PosterURL()
 }
 
 // PosterURL and BackdropURL are the film's art at the sizes a card shows.
@@ -147,6 +163,13 @@ func quiet(path string, err error) error {
 	return err
 }
 
+// rawLogo is one of a film's title art images.
+type rawLogo struct {
+	Path   string  `json:"file_path"`
+	Aspect float64 `json:"aspect_ratio"`
+	Votes  float64 `json:"vote_average"`
+}
+
 // raw is a TMDB movie, search result or detail.
 type raw struct {
 	ID          int64   `json:"id"`
@@ -171,6 +194,9 @@ type raw struct {
 			Job  string `json:"job"`
 		} `json:"crew"`
 	} `json:"credits"`
+	Images struct {
+		Logos []rawLogo `json:"logos"`
+	} `json:"images"`
 	Videos struct {
 		Results []struct {
 			Site     string `json:"site"`
@@ -201,6 +227,7 @@ func (r raw) film() Film {
 		}
 		f.Cast = append(f.Cast, c.Name)
 	}
+
 	// An official YouTube trailer first, then any trailer, then a teaser.
 	best := 0
 	for _, v := range r.Videos.Results {
@@ -263,16 +290,57 @@ func (t *tmdb) search(ctx context.Context, q string) ([]Film, error) {
 	return films, nil
 }
 
-// film is one film in full: credits and trailer included.
+// film is one film in full: credits, trailer and title art included.
 func (t *tmdb) film(ctx context.Context, id int64) (Film, error) {
 	var r raw
-	if err := t.get(ctx, "/movie/"+strconv.FormatInt(id, 10), url.Values{"append_to_response": {"credits,videos"}}, &r); err != nil {
+	if err := t.get(ctx, "/movie/"+strconv.FormatInt(id, 10), url.Values{"append_to_response": {"credits,videos,images"}, "include_image_language": {"en,null"}}, &r); err != nil {
 		return Film{}, err
 	}
 	if r.ID == 0 || r.Adult {
 		return Film{}, errNotFound
 	}
-	return r.film(), nil
+	f := r.film()
+	f.Logo = t.squareArt(ctx, r)
+	return f, nil
+}
+
+// squareArt is the film's title art near square (3:4 to 4:3), which a
+// square shows whole where a wide logo would be cut as the poster is: the
+// best voted of the first three that read on Discord's dark cards, "" for
+// none.
+func (t *tmdb) squareArt(ctx context.Context, r raw) string {
+	logos := slices.Clone(r.Images.Logos)
+	logos = slices.DeleteFunc(logos, func(l rawLogo) bool { return l.Aspect < 0.75 || l.Aspect > 4.0/3 })
+	slices.SortStableFunc(logos, func(a, b rawLogo) int { return cmp.Compare(b.Votes, a.Votes) })
+	for _, l := range logos[:min(3, len(logos))] {
+		b, err := t.art(ctx, tmdbImage(l.Path, "w92"))
+		if err == nil && readsOnDark(b) {
+			return l.Path
+		}
+	}
+	return ""
+}
+
+// readsOnDark is whether a transparent logo shows on a dark card: the
+// pixels it draws are bright enough on average. Black lettering doesn't.
+func readsOnDark(b []byte) bool {
+	img, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		return false
+	}
+	var sum, n float64
+	bounds := img.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, bl, a := img.At(x, y).RGBA()
+			if a < 0x8000 {
+				continue
+			}
+			sum += (0.299*float64(r) + 0.587*float64(g) + 0.114*float64(bl)) / float64(a)
+			n++
+		}
+	}
+	return n > 0 && sum/n >= 0.35
 }
 
 // art is an image's bytes, for an event's cover: at most 4 MB, a JPEG.

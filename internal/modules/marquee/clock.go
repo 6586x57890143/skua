@@ -83,10 +83,18 @@ func (m *Module) refill(ctx context.Context) error {
 func (m *Module) due(ctx context.Context) {
 	now := m.now()
 	m.mu.Lock()
-	var steps []night
+	var steps, reminders []night
 	for _, n := range m.nights {
 		if m.busy[n.id] {
 			continue
+		}
+		s, ok := m.set[n.guild]
+		if !ok {
+			s = defaults()
+		}
+		if dueReminder(n, s, now) && !m.reminding[n.id] && now.Before(n.start) {
+			m.reminding[n.id] = true
+			reminders = append(reminders, n)
 		}
 		if (n.state == scheduled && !now.Before(n.start)) || (n.state == live && !now.Before(n.end)) {
 			m.busy[n.id] = true
@@ -94,6 +102,21 @@ func (m *Module) due(ctx context.Context) {
 		}
 	}
 	m.mu.Unlock()
+	for _, n := range reminders {
+		go func() {
+			defer func() {
+				m.mu.Lock()
+				delete(m.reminding, n.id)
+				m.mu.Unlock()
+			}()
+			// A dm to each of up to a hundred members.
+			rctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			defer cancel()
+			if err := m.remindInterested(rctx, n); err != nil {
+				m.log.Warn("marquee: reminding who's interested", "night", n.id, "err", err)
+			}
+		}()
+	}
 	for _, n := range steps {
 		go func() {
 			defer m.release(n.id)
