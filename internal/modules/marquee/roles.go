@@ -216,6 +216,10 @@ func (m *Module) host(ctx context.Context, e *events.ApplicationCommandInteracti
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	if role == 0 {
+		// Made a host again: they keep the role people already took.
+		role = m.hostRole(guild, u.ID)
+	}
+	if role == 0 {
 		name := u.Username
 		if mem, ok := d.Resolved.Members[u.ID]; ok && mem.Nick != nil && *mem.Nick != "" {
 			name = *mem.Nick

@@ -128,6 +128,7 @@ type fake struct {
 	failRole  error
 	failEdit  error
 	failThread error
+	deleted    int
 	guildRoles []discord.Role
 	myRoles   []snowflake.ID
 	channels  []discord.GuildChannel
@@ -153,6 +154,13 @@ func (f *fake) UpdateMessage(_, _ snowflake.ID, u discord.MessageUpdate, _ ...re
 	}
 	f.edits = append(f.edits, u)
 	return &discord.Message{}, nil
+}
+
+func (f *fake) DeleteMessage(_, _ snowflake.ID, _ ...rest.RequestOpt) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted++
+	return nil
 }
 
 func (f *fake) UpdateInteractionResponse(_ snowflake.ID, _ string, u discord.MessageUpdate, _ ...rest.RequestOpt) (*discord.Message, error) {
@@ -356,7 +364,7 @@ func (tb *table) press(t *testing.T, customID string, edit func(p map[string]any
 // schedule is member 5 scheduling Fight Club for start, in voice.
 func (tb *table) schedule(t *testing.T, start time.Time) night {
 	t.Helper()
-	got, err := tb.run(t, sub("night", []any{opt("film", 3, "550"), opt("when", 3, at(start)), opt("voice", 7, voiceID.String())}, func(p map[string]any) {
+	got, err := tb.run(t, sub("night", []any{opt("film", 3, "tmdb:550"), opt("when", 3, at(start)), opt("voice", 7, voiceID.String())}, func(p map[string]any) {
 		p["data"].(map[string]any)["resolved"] = map[string]any{"channels": map[string]any{voiceID.String(): map[string]any{"id": voiceID.String(), "type": 2, "name": "cinema", "permissions": "0"}}}
 	}))
 	if err != nil || !strings.Contains(got, "Fight Club (1999)** is on for") {
@@ -459,6 +467,12 @@ func TestTMDB(t *testing.T) {
 	if _, err := jwt.search(ctx, "x"); err != nil || auth != "Bearer eyJ.a.b" || key != "" {
 		t.Fatalf("%v %q %q", err, auth, key)
 	}
+	// A request that fails never logs the key it carried.
+	dead := newTMDB("secretkey")
+	dead.base = "http://127.0.0.1:1"
+	if _, err := dead.film(ctx, 550); err == nil || strings.Contains(err.Error(), "secretkey") {
+		t.Fatalf("%v", err)
+	}
 	if (Film{Title: "Untitled"}).Name() != "Untitled" || (Film{}).TrailerURL() != "" || length(0) != "" || length(45) != "45m" || runtime(Film{}) != guessRuntime {
 		t.Fatal("a film with nothing known")
 	}
@@ -515,7 +529,7 @@ func TestSettingsAndHosts(t *testing.T) {
 	if r := tb.m.Report(guildID); len(r.Controls) != 2 || !strings.Contains(strings.Join(r.Notes, ""), "no movie channel") {
 		t.Fatalf("%+v", r)
 	}
-	if _, err := tb.run(t, sub("night", []any{opt("film", 3, "550"), opt("when", 3, at(tb.clock.Add(time.Hour)))}, admin)); err == nil || !strings.Contains(err.Error(), "movie channel") {
+	if _, err := tb.run(t, sub("night", []any{opt("film", 3, "tmdb:550"), opt("when", 3, at(tb.clock.Add(time.Hour)))}, admin)); err == nil || !strings.Contains(err.Error(), "movie channel") {
 		t.Fatal(err)
 	}
 	// Only admins change the controls.
@@ -585,6 +599,10 @@ func TestSettingsAndHosts(t *testing.T) {
 	if len(tb.r.roles) != 1 || tb.r.roles[0] != "create stevie's nights mentionable=true perms=None" {
 		t.Fatalf("%v", tb.r.roles)
 	}
+	// Made a host again, they keep the role people took.
+	if _, err := tb.run(t, sub("host", []any{opt("member", 6, "8")}, func(p map[string]any) { admin(p); member(p) })); err != nil || len(tb.r.roles) != 1 {
+		t.Fatalf("%v %v", err, tb.r.roles)
+	}
 	// A picked role is used as it is.
 	got, err = tb.run(t, sub("host", []any{opt("member", 6, "8"), opt("role", 8, hostRole.String())}, func(p map[string]any) {
 		admin(p)
@@ -601,7 +619,8 @@ func TestSettingsAndHosts(t *testing.T) {
 	})); err == nil {
 		t.Fatal("everyone as a host's role")
 	}
-	// Without manage roles skua says so.
+	// Without manage roles skua says so, for a host who has no role yet.
+	delete(tb.m.hosts[guildID], 8)
 	tb.r.failRole = forbiddenErr()
 	got, _ = tb.run(t, sub("host", []any{opt("member", 6, "8")}, func(p map[string]any) { admin(p); member(p) }))
 	if !strings.Contains(got, "manage roles") {
@@ -631,7 +650,7 @@ func TestNightFromStartToEnd(t *testing.T) {
 		t.Fatalf("mentions %+v", card.AllowedMentions)
 	}
 	text := textOf(card.Components)
-	for _, want := range []string{"<@&61> <@&60>", "### Fight Club (1999)", "dir. David Fincher", "**host** <@5> · **in** <#41>", "[log on letterboxd]https://letterboxd.com/tmdb/550/", "[trailer]", "[ping me]marquee:role:61", "/img/w1280/b.jpg", "[start now]marquee:night:"} {
+	for _, want := range []string{"<@&61> <@&60>", "## Fight Club (1999)", "-# Mischief. Mayhem. Soap.", "**starts** <t:", "dir. David Fincher", "**host** <@5> · **in** <#41>", "[log on letterboxd]https://letterboxd.com/tmdb/550/", "[trailer]", "[ping me]marquee:role:61", "/img/w1280/b.jpg", "[start now]marquee:night:"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("card lacks %q:\n%s", want, text)
 		}
@@ -740,8 +759,15 @@ func TestSleptThroughNightEndsQuietly(t *testing.T) {
 		t.Fatalf("pinged %d, threads %v", len(tb.r.posts), tb.r.threads)
 	}
 	got, _ := getNight(context.Background(), tb.db, n.id)
-	if got.state != done || *tb.r.updates[0].Status != discord.ScheduledEventStatusCancelled {
+	if got.state != missed || *tb.r.updates[0].Status != discord.ScheduledEventStatusCancelled {
 		t.Fatalf("%s %+v", got.state, tb.r.updates)
+	}
+	if last := textOf(*tb.r.edits[len(tb.r.edits)-1].Components); !strings.Contains(last, "skua was away") || strings.Contains(last, "[ping me]") {
+		t.Fatal(last)
+	}
+	// Over is over: a stale end press doesn't end it again.
+	if err := tb.m.finish(context.Background(), got); !errors.Is(err, errGone) {
+		t.Fatalf("ended a missed night: %v", err)
 	}
 }
 
@@ -817,6 +843,13 @@ func TestNightControls(t *testing.T) {
 	if err != nil || !strings.Contains(got, "started") || len(tb.r.posts) != 2 {
 		t.Fatalf("%v %q", err, got)
 	}
+	// Started early, it runs from now: the event's end comes with it.
+	if early, _ := getNight(context.Background(), tb.db, n.id); !early.start.Equal(tb.clock) || !early.end.Equal(tb.clock.Add(139*time.Minute+slack)) {
+		t.Fatalf("%+v", early)
+	}
+	if u := tb.r.updates[len(tb.r.updates)-1]; u.ScheduledEndTime == nil || !u.ScheduledEndTime.Equal(tb.clock.Add(139*time.Minute+slack)) {
+		t.Fatalf("%+v", u)
+	}
 	if _, err := tb.press(t, "marquee:night:"+nid+":move", nil); err == nil {
 		t.Fatal("moved a night already on")
 	}
@@ -853,21 +886,27 @@ func TestScheduleRefusals(t *testing.T) {
 		edit func(p map[string]any)
 		want string
 	}{
-		{[]any{opt("film", 3, "550"), opt("when", 3, later)}, other, "only hosts"},
-		{[]any{opt("film", 3, "550"), opt("when", 3, later), opt("host", 6, "8")}, func(p map[string]any) {
+		{[]any{opt("film", 3, "tmdb:550"), opt("when", 3, later)}, other, "only hosts"},
+		{[]any{opt("film", 3, "tmdb:550"), opt("when", 3, later), opt("host", 6, "8")}, func(p map[string]any) {
 			p["data"].(map[string]any)["resolved"] = map[string]any{"users": map[string]any{"8": map[string]any{"id": "8", "username": "s"}}}
 		}, "only admins"},
-		{[]any{opt("film", 3, "550"), opt("when", 3, "every day at 9")}, nil, "one time"},
-		{[]any{opt("film", 3, "550"), opt("when", 3, at(tb.clock.Add(10*time.Second)))}, nil, "between a minute"},
-		{[]any{opt("film", 3, "550"), opt("when", 3, later), opt("zone", 3, "Mars/Olympus")}, nil, "timezone"},
+		{[]any{opt("film", 3, "tmdb:550"), opt("when", 3, "every day at 9")}, nil, "one time"},
+		{[]any{opt("film", 3, "tmdb:550"), opt("when", 3, at(tb.clock.Add(10*time.Second)))}, nil, "between a minute"},
+		{[]any{opt("film", 3, "tmdb:550"), opt("when", 3, later), opt("zone", 3, "Mars/Olympus")}, nil, "timezone"},
 	}
 	for _, c := range cases {
 		if _, err := tb.run(t, sub("night", c.opts, c.edit)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: %v", c.want, err)
 		}
 	}
+	// Typed and sent without picking from the list: read as /remind reads it,
+	// and a title that's a number is a title.
+	got, err := tb.run(t, sub("night", []any{opt("film", 3, "1999"), opt("when", 3, "tomorrow 8pm")}, nil))
+	if err != nil || !strings.Contains(got, "Fight Club (1999)** is on for <t:"+strconv.FormatInt(time.Date(2026, 12, 2, 20, 0, 0, 0, time.UTC).Unix(), 10)) {
+		t.Fatalf("%v %q", err, got)
+	}
 	// A film TMDB doesn't have is said after the press is acknowledged.
-	got, err := tb.run(t, sub("night", []any{opt("film", 3, "nothing at all"), opt("when", 3, later)}, nil))
+	got, err = tb.run(t, sub("night", []any{opt("film", 3, "nothing at all"), opt("when", 3, later)}, nil))
 	if err != nil || !strings.Contains(got, "tmdb has no film called") {
 		t.Fatalf("%v %q", err, got)
 	}
@@ -877,13 +916,13 @@ func TestScheduleRefusals(t *testing.T) {
 	if !strings.Contains(got, "can't post in <#40>") {
 		t.Fatal(got)
 	}
-	if ns, _ := upcoming(context.Background(), tb.db, guildID, 5); len(ns) != 0 {
+	if ns, _ := upcoming(context.Background(), tb.db, guildID, 5); len(ns) != 1 {
 		t.Fatalf("a night nobody heard of: %+v", ns)
 	}
 	tb.r.failPost = nil
 	// Without manage events the night goes on, and /help says why there's no event.
 	tb.r.failEvent = forbiddenErr()
-	got, _ = tb.run(t, sub("night", []any{opt("film", 3, "550"), opt("when", 3, later), opt("zone", 3, "Europe/Berlin")}, nil))
+	got, _ = tb.run(t, sub("night", []any{opt("film", 3, "tmdb:550"), opt("when", 3, later), opt("zone", 3, "Europe/Berlin")}, nil))
 	if !strings.Contains(got, "no event: skua needs manage events") {
 		t.Fatal(got)
 	}
@@ -893,7 +932,7 @@ func TestScheduleRefusals(t *testing.T) {
 	// An admin schedules for any member, without the voice channel: an
 	// event out of discord.
 	tb.r.failEvent = nil
-	_, err = tb.run(t, sub("night", []any{opt("film", 3, "550"), opt("when", 3, later), opt("host", 6, "8")}, func(p map[string]any) {
+	_, err = tb.run(t, sub("night", []any{opt("film", 3, "tmdb:550"), opt("when", 3, later), opt("host", 6, "8")}, func(p map[string]any) {
 		admin(p)
 		p["data"].(map[string]any)["resolved"] = map[string]any{"users": map[string]any{"8": map[string]any{"id": "8", "username": "s"}}}
 	}))
@@ -990,20 +1029,19 @@ func TestNextAndFilm(t *testing.T) {
 	tb.setUp(t)
 	tb.schedule(t, tb.clock.Add(time.Hour))
 	tb.schedule(t, tb.clock.Add(26*time.Hour))
-	e, sent := coretest.Event(t, "movie", sub("next", nil, nil))
-	if err := tb.m.command(context.Background(), e); err != nil {
+	text, err := tb.run(t, sub("next", nil, nil))
+	if err != nil {
 		t.Fatal(err)
 	}
-	text := textOf((*sent)[0].Components)
 	if !strings.Contains(text, "### Fight Club (1999)") || !strings.Contains(text, "**Fight Club (1999)** <t:") || !strings.Contains(text, "[ping me for]marquee:roles") {
 		t.Fatal(text)
 	}
 	// /movie film: the card, public.
-	got, err = tb.run(t, sub("film", []any{opt("film", 3, "550")}, nil))
+	got, err = tb.run(t, sub("film", []any{opt("film", 3, "tmdb:550")}, nil))
 	if err != nil || !strings.Contains(got, "Mischief. Mayhem. Soap.") {
 		t.Fatalf("%v %q", err, got)
 	}
-	got, _ = tb.run(t, sub("film", []any{opt("film", 3, "1")}, nil))
+	got, _ = tb.run(t, sub("film", []any{opt("film", 3, "tmdb:1")}, nil))
 	if !strings.Contains(got, "no film with that id") {
 		t.Fatal(got)
 	}
@@ -1086,7 +1124,7 @@ func TestSuggest(t *testing.T) {
 		return got
 	}
 	got := ask("film", []any{opt("film", 3, "fight")})
-	if len(got) != 1 || got[0].(discord.AutocompleteChoiceString).Value != "550" {
+	if len(got) != 1 || got[0].(discord.AutocompleteChoiceString).Value != "tmdb:550" {
 		t.Fatalf("%+v", got)
 	}
 	if got := ask("zone", []any{opt("zone", 3, "berlin")}); len(got) == 0 {

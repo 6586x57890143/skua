@@ -68,29 +68,63 @@ func about(f Film) string {
 	return strings.Join(parts, " · ")
 }
 
-// filmText is a film's title, facts and synopsis.
-func filmText(f Film, synopsis int) string {
-	var b strings.Builder
-	b.WriteString("### " + f.Name())
+// head is a card's first line: marquee's emoji, its name and what the
+// card is, as brand.Card writes it.
+func head(what string) string {
+	h := "**marquee** · " + what
+	if e := brand.Mention("mod_marquee"); e != "" {
+		h = e + " " + h
+	}
+	return h
+}
+
+// filmHead is a film's title block beside its poster: the card's head, the
+// title and tagline, then its facts and cast. Discord sets a section's
+// texts as separate paragraphs, the thumbnail to their right.
+func filmHead(what string, f Film) discord.ContainerSubComponent {
+	title := "## " + f.Name()
 	if f.Tagline != "" {
-		b.WriteString("\n-# " + clip(f.Tagline, 120))
+		title += "\n-# " + clip(f.Tagline, 120)
 	}
-	if a := about(f); a != "" {
-		b.WriteString("\n" + a)
-	}
+	facts := about(f)
 	if len(f.Cast) > 0 {
-		b.WriteString("\n**with** " + strings.Join(f.Cast, ", "))
+		if facts != "" {
+			facts += "\n"
+		}
+		facts += "**with** " + strings.Join(f.Cast, ", ")
 	}
-	if f.Overview != "" && synopsis > 0 {
-		b.WriteString("\n\n" + clip(f.Overview, synopsis))
+	texts := []discord.SectionSubComponent{discord.NewTextDisplay(head(what)), discord.NewTextDisplay(title)}
+	if facts != "" {
+		texts = append(texts, discord.NewTextDisplay(facts))
 	}
-	return b.String()
+	if p := f.PosterURL(); p != "" {
+		return discord.NewSection(texts...).WithAccessory(discord.NewThumbnail(p).WithDescription(f.Name() + " poster"))
+	}
+	var b strings.Builder
+	for i, t := range texts {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(t.(discord.TextDisplayComponent).Content)
+	}
+	return discord.NewTextDisplay(b.String())
+}
+
+// still is a film's backdrop, full width, or nil when it has none.
+func still(f Film) []discord.ContainerSubComponent {
+	b := f.BackdropURL()
+	if b == "" {
+		return nil
+	}
+	return []discord.ContainerSubComponent{discord.NewMediaGallery(discord.MediaGalleryItem{
+		Media: discord.UnfurledMediaItem{URL: b}, Description: "a still from " + f.Name(),
+	})}
 }
 
 // withPoster is text beside the film's poster, or the text alone.
 func withPoster(text string, f Film) discord.ContainerSubComponent {
 	if p := f.PosterURL(); p != "" {
-		return discord.NewSection(discord.NewTextDisplay(text)).WithAccessory(discord.NewThumbnail(p))
+		return discord.NewSection(discord.NewTextDisplay(text)).WithAccessory(discord.NewThumbnail(p).WithDescription(f.Name() + " poster"))
 	}
 	return discord.NewTextDisplay(text)
 }
@@ -105,19 +139,18 @@ func links(f Film) []discord.InteractiveComponent {
 	return out
 }
 
+// divider is a thin rule between a card's parts.
+func divider() discord.ContainerSubComponent { return discord.NewSmallSeparator().WithDivider(true) }
+
 // filmCard is /movie film: everything about one film.
 func filmCard(f Film) discord.ContainerComponent {
-	head := "**marquee** · film"
-	if e := brand.Mention("mod_marquee"); e != "" {
-		head = e + " " + head
+	parts := []discord.ContainerSubComponent{filmHead("film", f)}
+	parts = append(parts, still(f)...)
+	if f.Overview != "" {
+		parts = append(parts, discord.NewTextDisplay(clip(f.Overview, 900)))
 	}
-	text := head + "\n" + filmText(f, 700)
 	if f.Score > 0 {
-		text += fmt.Sprintf("\n-# tmdb ★ %.1f/10", f.Score)
-	}
-	parts := []discord.ContainerSubComponent{withPoster(text, f)}
-	if b := f.BackdropURL(); b != "" {
-		parts = append(parts, discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: b}}))
+		parts = append(parts, divider(), discord.NewTextDisplay(fmt.Sprintf("-# tmdb ★ %.1f/10 · film data and art from tmdb", f.Score)))
 	}
 	parts = append(parts, discord.NewActionRow(links(f)...))
 	return discord.NewContainer(parts...).WithAccentColor(brand.ColorInfo)
@@ -135,38 +168,47 @@ func nightSection(n night, f Film) discord.ContainerSubComponent {
 	return withPoster(text, f)
 }
 
-// nightCard is a night's card in the movie channel, as it stands now.
+// nightCard is a night's card in the movie channel, as it stands now: the
+// film beside its poster, its still, what it's about, then when and who,
+// then the buttons. A night over loses its controls; one called off its
+// still too.
 func nightCard(n night, f Film, guild snowflake.ID, roleButton snowflake.ID) discord.ContainerComponent {
 	what, color := "movie night", brand.ColorInfo
-	when := stamp(n.start)
+	when := "**starts** " + stamp(n.start)
 	switch n.state {
 	case live:
 		what, color = "now showing", brand.ColorOK
-		when = "started <t:" + strconv.FormatInt(n.start.Unix(), 10) + ":R> · ends about <t:" + strconv.FormatInt(n.end.Unix(), 10) + ":t>"
+		when = "**started** <t:" + strconv.FormatInt(n.start.Unix(), 10) + ":R> · **ends about** <t:" + strconv.FormatInt(n.end.Unix(), 10) + ":t>"
 	case done:
-		what, color = "shown", brand.ColorInfo
-		when = "shown <t:" + strconv.FormatInt(n.start.Unix(), 10) + ":D>"
+		what = "shown"
+		when = "**shown** <t:" + strconv.FormatInt(n.start.Unix(), 10) + ":D>"
 	case cancelled:
 		what, color = "called off", brand.ColorNotice
-		when = "~~" + stamp(n.start) + "~~"
+		when = "**was** ~~" + stamp(n.start) + "~~"
+	case missed:
+		what, color = "missed", brand.ColorNotice
+		when = "**was** <t:" + strconv.FormatInt(n.start.Unix(), 10) + ":D> · skua was away and couldn't start it"
 	}
-	head := "**marquee** · " + what
-	if e := brand.Mention("mod_marquee"); e != "" {
-		head = e + " " + head
-	}
-	text := head + "\n" + filmText(f, 400) + "\n\n" + when + "\n**host** <@" + n.host.String() + ">"
+	who := "**host** <@" + n.host.String() + ">"
 	if n.voice != 0 {
-		text += " · **in** <#" + n.voice.String() + ">"
+		who += " · **in** <#" + n.voice.String() + ">"
 	}
-	parts := []discord.ContainerSubComponent{withPoster(text, f)}
-	if b := f.BackdropURL(); b != "" && n.state != cancelled {
-		parts = append(parts, discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: b}}))
+	if n.thread != 0 {
+		who += " · **talk** <#" + n.thread.String() + ">"
 	}
+	parts := []discord.ContainerSubComponent{filmHead(what, f)}
+	if n.state != cancelled && n.state != missed {
+		parts = append(parts, still(f)...)
+		if f.Overview != "" && n.state == scheduled {
+			parts = append(parts, discord.NewTextDisplay(clip(f.Overview, 400)))
+		}
+	}
+	parts = append(parts, divider(), discord.NewTextDisplay(when+"\n"+who))
 	row := links(f)
 	if n.event != 0 && (n.state == scheduled || n.state == live) {
 		row = append(row, discord.NewLinkButton("event", "https://discord.com/events/"+guild.String()+"/"+n.event.String()))
 	}
-	if roleButton != 0 && n.state != cancelled {
+	if roleButton != 0 && (n.state == scheduled || n.state == live) {
 		row = append(row, discord.NewSecondaryButton("ping me", id+":role:"+roleButton.String()).WithEmoji(emojiOf("mq_bell")))
 	}
 	parts = append(parts, discord.NewActionRow(row...))
@@ -174,9 +216,9 @@ func nightCard(n night, f Film, guild snowflake.ID, roleButton snowflake.ID) dis
 	switch n.state {
 	case scheduled:
 		parts = append(parts, discord.NewActionRow(
-			discord.NewSecondaryButton("start now", id+":night:"+nid+":start").WithEmoji(emojiOf("mq_clap")),
+			discord.NewPrimaryButton("start now", id+":night:"+nid+":start").WithEmoji(emojiOf("mq_clap")),
 			discord.NewSecondaryButton("move", id+":night:"+nid+":move"),
-			discord.NewSecondaryButton("call off", id+":night:"+nid+":cancel"),
+			discord.NewDangerButton("call off", id+":night:"+nid+":cancel"),
 		))
 	case live:
 		parts = append(parts, discord.NewActionRow(discord.NewSecondaryButton("end", id+":night:"+nid+":end")))
@@ -243,8 +285,8 @@ func (m *Module) schedule(ctx context.Context, e *events.ApplicationCommandInter
 		tz = zoneOf(ctx, m.db, user)
 	}
 	now := m.now()
-	rd, ok := when.Canonical(d.String("when"), now, when.Zone(tz))
-	if !ok || !rd.Rule.Once() {
+	rd, ok := once(d.String("when"), now, when.Zone(tz))
+	if !ok {
 		return core.Tell("skua can't read that as one time; try fri 8pm or 7 dec 20:30")
 	}
 	if rd.At.Sub(now) < leastAhead || rd.At.Sub(now) > when.HorizonYr {
@@ -310,6 +352,9 @@ func (m *Module) announce(ctx context.Context, n night, f Film) (night, error) {
 	n.card = msg.ID
 	n.event = m.makeEvent(ctx, n, f)
 	if err := setPosted(ctx, m.db, n.id, n.card, n.event); err != nil {
+		// Untracked, the card and event would sit there with nothing to
+		// start or end them: take them down, and the night isn't one.
+		m.takeDown(n)
 		return n, err
 	}
 	if n.event != 0 {
@@ -403,16 +448,27 @@ func (m *Module) redraw(ctx context.Context, n night, f Film) {
 
 // begin starts a night: pings again, opens the thread, sets the event live.
 func (m *Module) begin(ctx context.Context, n night) error {
-	n, err := claim(ctx, m.db, n.id, scheduled, live, m.now())
-	if err != nil {
-		return err
-	}
-	m.hold(n)
 	f, err := m.film(ctx, n.film)
 	if err != nil {
 		f = Film{ID: n.film, Title: "the film"}
 	}
+	// Started early, from the card: the night runs from now, not from when
+	// it was planned.
+	now := m.now()
+	start, end := n.start, n.end
+	early := now.Before(start)
+	if early {
+		start, end = now, now.Add(runtime(f)+slack)
+	}
+	n, err = claimStart(ctx, m.db, n.id, now, start, end)
+	if err != nil {
+		return err
+	}
+	m.hold(n)
 	m.eventStatus(ctx, n, discord.ScheduledEventStatusActive)
+	if early {
+		m.eventEnd(ctx, n)
+	}
 	where := ""
 	if n.voice != 0 {
 		where = " in <#" + n.voice.String() + ">"
@@ -453,8 +509,15 @@ func (m *Module) begin(ctx context.Context, n night) error {
 // finish ends a night that ran: the event is done and the card says shown.
 // A night that never started (skua was away through it) ends quietly.
 func (m *Module) finish(ctx context.Context, n night) error {
-	from := n.state
-	n, err := claim(ctx, m.db, n.id, from, done, m.now())
+	from, to := n.state, done
+	switch from {
+	case live:
+	case scheduled:
+		to = missed
+	default:
+		return errGone
+	}
+	n, err := claim(ctx, m.db, n.id, from, to, m.now())
 	if err != nil {
 		return err
 	}
@@ -513,7 +576,7 @@ func (m *Module) control(ctx context.Context, e *events.ComponentInteractionCrea
 			CustomID: moveID + ":" + parts[2],
 			Title:    "move this night",
 			Components: []discord.LayoutComponent{
-				discord.NewLabel("when", discord.TextInputComponent{CustomID: "when", Style: discord.TextInputStyleShort, Required: true, MaxLength: 100, Placeholder: "fri 8pm or 7 dec 20:30"}),
+				discord.NewLabel("when", discord.TextInputComponent{CustomID: "when", Style: discord.TextInputStyleShort, Required: true, MaxLength: 100, Placeholder: "fri 8pm or 7 dec 20:30"}).WithDescription(zoneNote(zoneOf(ctx, m.db, n.host))),
 			},
 		})
 	}
@@ -560,11 +623,12 @@ func (m *Module) moved(ctx context.Context, e *events.ModalSubmitInteractionCrea
 		return core.Tell("only the night's host or an admin can move it")
 	}
 	now := m.now()
-	rs := when.Read(e.Data.Text("when"), now, when.Zone(zoneOf(ctx, m.db, e.User().ID)))
-	if len(rs) == 0 || !rs[0].Rule.Once() {
+	// In the host's zone, whoever moves it: the night is theirs.
+	rd, ok := once(e.Data.Text("when"), now, when.Zone(zoneOf(ctx, m.db, n.host)))
+	if !ok {
 		return core.Tell("skua can't read that as one time; try fri 8pm or 7 dec 20:30")
 	}
-	start := rs[0].At
+	start := rd.At
 	if start.Sub(now) < leastAhead || start.Sub(now) > when.HorizonYr {
 		return core.Tell("pick a time between a minute and a year from now")
 	}
@@ -594,6 +658,50 @@ func (m *Module) moved(ctx context.Context, e *events.ModalSubmitInteractionCrea
 	}
 	m.redraw(ctx, n, f)
 	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorOK, "marquee", "", "✓ moved to "+stamp(n.start)))
+}
+
+// once is the first one-off time text reads as: a time picked from the
+// list, or one typed the way /remind reads it.
+func once(text string, now time.Time, loc *time.Location) (when.Reading, bool) {
+	for _, rd := range when.Read(text, now, loc) {
+		if rd.Rule.Once() {
+			return rd, true
+		}
+	}
+	return when.Reading{}, false
+}
+
+// zoneNote is which zone the move form reads a time in.
+func zoneNote(tz string) string {
+	if tz == "" {
+		return "read in utc: the host hasn't set a zone in /remind"
+	}
+	return "read in the host's zone, " + strings.ToLower(tz)
+}
+
+// eventEnd moves a night's event end to the night's, after it started early.
+func (m *Module) eventEnd(ctx context.Context, n night) {
+	if n.event == 0 || m.guard.Allow(n.guild, guard.EventWrite) != nil {
+		return
+	}
+	_, err := m.client().UpdateGuildScheduledEvent(n.guild, n.event, discord.GuildScheduledEventUpdate{ScheduledEndTime: &n.end}, rest.WithCtx(ctx), rest.WithReason("marquee: the night started early"))
+	m.guard.Report(n.guild, guard.Struggling(err))
+	if err != nil && !gone(err) {
+		m.log.Warn("marquee: moving an event's end", "err", err)
+	}
+}
+
+// takeDown deletes a night's card and cancels its event, for a night skua
+// couldn't keep.
+func (m *Module) takeDown(n night) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if n.card != 0 {
+		if err := m.client().DeleteMessage(n.channel, n.card, rest.WithCtx(ctx)); err != nil && !gone(err) {
+			m.log.Warn("marquee: taking a card down", "err", err)
+		}
+	}
+	m.eventStatus(ctx, n, discord.ScheduledEventStatusCancelled)
 }
 
 // forbidden is a 403: skua lacks a permission.

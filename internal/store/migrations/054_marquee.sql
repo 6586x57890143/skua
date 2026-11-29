@@ -38,7 +38,7 @@ create table marquee_night (
 	card_id      bigint      not null default 0,
 	event_id     bigint      not null default 0,
 	thread_id    bigint      not null default 0,
-	state        text        not null default 'scheduled', -- scheduled, live, done, cancelled
+	state        text        not null default 'scheduled', -- scheduled, live, done, cancelled, missed
 	started_at   timestamptz,
 	ended_at     timestamptz
 );

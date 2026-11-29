@@ -44,6 +44,9 @@ const (
 	live      = "live"
 	done      = "done"
 	cancelled = "cancelled"
+	// missed is a night skua was away through: never started, so never
+	// shown, and no film over is pinged for.
+	missed = "missed"
 )
 
 func loadSettings(ctx context.Context, db DB) (map[snowflake.ID]settings, error) {
@@ -164,6 +167,17 @@ func claim(ctx context.Context, db DB, id int64, from, to string, at time.Time) 
 		col = "ended_at"
 	}
 	n, err := scanNight(db.QueryRow(ctx, `update marquee_night set state = $3, `+col+` = $4 where id = $1 and state = $2 returning `+nightCols, id, from, to, at))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return night{}, errGone
+	}
+	return n, err
+}
+
+// claimStart moves a night from scheduled to live, once, running from start
+// to end: its own times, or now on when it was started early.
+func claimStart(ctx context.Context, db DB, id int64, at, start, end time.Time) (night, error) {
+	n, err := scanNight(db.QueryRow(ctx, `update marquee_night set state = 'live', started_at = $2, start_at = $3, end_at = $4
+		where id = $1 and state = 'scheduled' returning `+nightCols, id, at, start, end))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return night{}, errGone
 	}

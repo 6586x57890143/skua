@@ -118,8 +118,8 @@ var (
 // Reading is one way to take what a member typed: the first time it
 // fires, and the rule it comes back by.
 type Reading struct {
-	At time.Time
-	Rule  Rule
+	At   time.Time
+	Rule Rule
 }
 
 // Value is the reading as an autocomplete choice carries it back, so the

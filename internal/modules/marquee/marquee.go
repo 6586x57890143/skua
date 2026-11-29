@@ -291,7 +291,7 @@ func (m *Module) suggest(e *events.AutocompleteInteractionCreate) error {
 		}
 		out := make([]discord.AutocompleteChoice, 0, len(films))
 		for _, f := range films {
-			out = append(out, discord.AutocompleteChoiceString{Name: clip(f.Name(), 100), Value: strconv.FormatInt(f.ID, 10)})
+			out = append(out, discord.AutocompleteChoiceString{Name: clip(f.Name(), 100), Value: pickedPrefix + strconv.FormatInt(f.ID, 10)})
 		}
 		return e.AutocompleteResult(out)
 	}
@@ -328,10 +328,14 @@ func whenChoices(typed, tz string, now time.Time) []discord.AutocompleteChoice {
 	return out
 }
 
+// pickedPrefix marks a film picked from the list: its value is the TMDB id,
+// where a typed "1917" is a title.
+const pickedPrefix = "tmdb:"
+
 // filmFor is the film a member picked: a TMDB id from the list, or the
 // first film TMDB finds for what they typed.
 func (m *Module) filmFor(ctx context.Context, picked string) (Film, error) {
-	if fid, err := strconv.ParseInt(strings.TrimSpace(picked), 10, 64); err == nil && fid > 0 {
+	if fid, err := strconv.ParseInt(strings.TrimPrefix(picked, pickedPrefix), 10, 64); strings.HasPrefix(picked, pickedPrefix) && err == nil && fid > 0 {
 		f, err := m.film(ctx, fid)
 		if errors.Is(err, errNotFound) {
 			return Film{}, core.Tell("tmdb has no film with that id")
@@ -433,7 +437,13 @@ func (m *Module) answer(ctx context.Context, app snowflake.ID, token string, car
 }
 
 // next is /movie next: the next nights and the roles that ping for them.
+// Answered once worked out: a film skua hasn't seen in a week asks TMDB.
 func (m *Module) next(ctx context.Context, e *events.ApplicationCommandInteractionCreate) error {
+	if err := e.DeferCreateMessage(true); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
 	guild := *e.GuildID()
 	ns, err := upcoming(ctx, m.db, guild, 5)
 	if err != nil {
@@ -456,12 +466,7 @@ func (m *Module) next(ctx context.Context, e *events.ApplicationCommandInteracti
 		fmt.Fprintf(&body, "**%s** %s · <@%s>\n", f.Name(), stamp(n.start), n.host)
 	}
 	extra = append(extra, discord.NewActionRow(discord.NewSecondaryButton("ping me for", id+":roles").WithEmoji(emojiOf("mq_bell"))))
-	card := brand.Card(brand.ColorInfo, "marquee", "next up", strings.TrimSpace(body.String()), extra...)
-	return e.CreateMessage(discord.MessageCreate{
-		Components:      []discord.LayoutComponent{card},
-		Flags:           discord.MessageFlagIsComponentsV2 | discord.MessageFlagEphemeral,
-		AllowedMentions: core.NoPings(),
-	})
+	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorInfo, "marquee", "next up", strings.TrimSpace(body.String()), extra...))
 }
 
 // emojiOf is a component emoji, nil before the sync has it.

@@ -116,7 +116,7 @@ func (t *tmdb) get(ctx context.Context, path string, q url.Values, v any) error 
 	req.Header.Set("User-Agent", "skua (https://skua.lol)")
 	res, err := t.http.Do(req)
 	if err != nil {
-		return err
+		return quiet(path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody))
@@ -130,6 +130,15 @@ func (t *tmdb) get(ctx context.Context, path string, q url.Values, v any) error 
 		return fmt.Errorf("tmdb: %s answered %d", path, res.StatusCode)
 	}
 	return json.Unmarshal(body, v)
+}
+
+// quiet is a failed request's error without its URL, which carries a v3
+// key in its query: the error goes to the log, the key must not.
+func quiet(path string, err error) error {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		return fmt.Errorf("tmdb: %s: %w", path, ue.Err)
+	}
+	return err
 }
 
 // raw is a TMDB movie, search result or detail.
