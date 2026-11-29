@@ -42,6 +42,7 @@ func (m *Module) run(ctx context.Context) {
 	for {
 		m.sample(m.now())
 		m.due(ctx)
+		m.dueVotes(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -55,6 +56,9 @@ func (m *Module) run(ctx context.Context) {
 			}
 			if err := m.refill(rctx); err != nil {
 				m.log.Warn("marquee: reloading nights", "err", err)
+			}
+			if err := m.refillVotes(rctx); err != nil {
+				m.log.Warn("marquee: reloading votes", "err", err)
 			}
 			if err := m.resume(rctx); err != nil {
 				m.log.Warn("marquee: reading who's watching", "err", err)

@@ -82,6 +82,25 @@ var Marquee = map[string][]string{
 		"..kk........kk..",
 		"................",
 	},
+	// a vote, and the watchlist that feeds it: a ballot going into its box
+	"ballot": {
+		"................",
+		"................",
+		"......kkkk......",
+		"......kwwk......",
+		"......kwwk......",
+		".kkkkkkwwkkkkkk.",
+		".kWWWWkkkkWWWVk.",
+		".kWVVVVVVVVVVUk.",
+		".kWVVVVVVVVVVUk.",
+		".kWVVVwwwwVVVUk.",
+		".kWVVVVVVVVVVUk.",
+		".kWVVVVVVVVVVUk.",
+		".kUUUUUUUUUUUTk.",
+		".kkkkkkkkkkkkkk.",
+		"................",
+		"................",
+	},
 	// a night starting: a clapperboard, its stripes in white
 	"clap": {
 		"................",

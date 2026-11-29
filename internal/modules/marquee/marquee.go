@@ -59,6 +59,12 @@ type Module struct {
 	// only those servers hear of it.
 	lbTrouble string
 	linked    map[snowflake.ID]int
+	// votes are the open votes on the clock; closing those being closed,
+	// tallying those whose card is about to be redrawn.
+	votes    map[int64]vote
+	closing  map[int64]bool
+	tallying map[int64]bool
+	after    func(time.Duration, func()) *time.Timer
 	// trouble is the last thing that went wrong in a server, for /help.
 	trouble map[snowflake.ID]string
 	films   map[int64]Film
@@ -78,7 +84,8 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, key strin
 	m := &Module{
 		log: log, guard: g, db: db, tmdb: newTMDB(key), now: time.Now,
 		set: map[snowflake.ID]settings{}, hosts: map[snowflake.ID]map[snowflake.ID]snowflake.ID{},
-		nights: map[int64]night{}, busy: map[int64]bool{}, reminding: map[int64]bool{}, trouble: map[snowflake.ID]string{}, films: map[int64]Film{},
+		nights: map[int64]night{}, busy: map[int64]bool{}, reminding: map[int64]bool{},
+		votes: map[int64]vote{}, closing: map[int64]bool{}, tallying: map[int64]bool{}, after: time.AfterFunc, trouble: map[snowflake.ID]string{}, films: map[int64]Film{},
 		seats: map[snowflake.ID]map[snowflake.ID]snowflake.ID{}, bots: map[snowflake.ID]bool{}, watch: map[int64]map[snowflake.ID]int{}, resumed: map[int64]bool{},
 	}
 	var err error
@@ -89,6 +96,9 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, key strin
 		return nil, err
 	}
 	if m.hosts, err = loadHosts(ctx, db); err != nil {
+		return nil, err
+	}
+	if err := m.refillVotes(ctx); err != nil {
 		return nil, err
 	}
 	return m, m.refill(ctx)
@@ -115,7 +125,7 @@ func (*Module) Help() core.Help {
 	return core.Help{
 		Color: brand.ColorInfo,
 		Line:  "movie nights: the film, the event, the pings and the thread",
-		About: "an admin picks the movie channel and the movie role on this page, and makes hosts with /movie host, each with a role of their own for whoever wants their nights. a host runs /movie night with a film and a time the way you'd type it, fri 8pm or tomorrow 21:00, and she posts the film's card in the movie channel with its poster, its backdrop and what it's about, makes the server's event with the backdrop as its cover and pings the host's role and the movie role. an hour before, or when an admin says on this page, she dms whoever pressed interested on the event. when it starts she pings them again and opens a spoiler thread on the card, and when the film's runtime is up the night is done. whoever sat in the night's voice channel through half the film, or an hour, came, and the card she posts after the credits says who and takes everyone's rating, half stars like letterboxd. whoever came to three of the last five nights is a real ass movie enjoyer, with a role of its own in red carpet and gold, until they stop coming; an admin can pick the role and the bar on this page. the ping me button hands out the host's role, and anyone can take or drop the movie role from /movie next, which also gives the next nights as a calendar file. moving, starting, ending or cancelling a night's event in discord does it to the night. /movie film shows any film and what the server made of it, /movie log keeps a film you watched on your own, /movie history shows what the server has shown, by host, and /movie letterboxd links your letterboxd: she reads your diary every 20 minutes, and the films you log there show on the cards of the nights you watched them and in the server's letterboxd rating. film data and art come from tmdb, the database letterboxd is built on, and every card shows the film's letterboxd rating and links its letterboxd page to log it there. this product uses the tmdb api but is not endorsed or certified by tmdb",
+		About: "an admin picks the movie channel and the movie role on this page, and makes hosts with /movie host, each with a role of their own for whoever wants their nights. a host runs /movie night with a film and a time the way you'd type it, fri 8pm or tomorrow 21:00, and she posts the film's card in the movie channel with its poster, its backdrop and what it's about, makes the server's event with the backdrop as its cover and pings the host's role and the movie role. an hour before, or when an admin says on this page, she dms whoever pressed interested on the event. when it starts she pings them again and opens a spoiler thread on the card, and when the film's runtime is up the night is done. whoever sat in the night's voice channel through half the film, or an hour, came, and the card she posts after the credits says who and takes everyone's rating, half stars like letterboxd. whoever came to three of the last five nights is a real ass movie enjoyer, with a role of its own in red carpet and gold, until they stop coming; an admin can pick the role and the bar on this page. the ping me button hands out the host's role, and anyone can take or drop the movie role from /movie next, which also gives the next nights as a calendar file. moving, starting, ending or cancelling a night's event in discord does it to the night. /movie film shows any film and what the server made of it, /movie log keeps a film you watched on your own, /movie history shows what the server has shown, by host. /movie want puts a film on the server's watchlist, as does the want to see button on any film's card, and /movie watchlist shows what's wanted most. a host opens a vote with /movie vote between films they pick, or the watchlist's top five: everyone votes from its card, changes their vote until it closes, and the winner can be scheduled from it. /movie letterboxd links your letterboxd: she reads your diary every 20 minutes, and the films you log there show on the cards of the nights you watched them and in the server's letterboxd rating. film data and art come from tmdb, the database letterboxd is built on, and every card shows the film's letterboxd rating and links its letterboxd page to log it there. this product uses the tmdb api but is not endorsed or certified by tmdb",
 	}
 }
 
@@ -248,6 +258,16 @@ func (m *Module) Commands() []core.Command {
 					discord.ApplicationCommandOptionString{Name: "name", Description: "your letterboxd username, or off to unlink", Required: true, MaxLength: &maxText},
 					discord.ApplicationCommandOptionUser{Name: "member", Description: "unlink someone else's (admins, with off)"},
 				}},
+				discord.ApplicationCommandOptionSubCommand{Name: "want", Description: "put a film on your watchlist here, or take it off", Options: []discord.ApplicationCommandOption{film}},
+				discord.ApplicationCommandOptionSubCommand{Name: "watchlist", Description: "the films this server most wants to see"},
+				discord.ApplicationCommandOptionSubCommand{Name: "vote", Description: "a vote on what's next (hosts): the films you pick, or the watchlist's top", Options: []discord.ApplicationCommandOption{
+					discord.ApplicationCommandOptionString{Name: "a", Description: "a film", Autocomplete: true, MaxLength: &maxText},
+					discord.ApplicationCommandOptionString{Name: "b", Description: "another", Autocomplete: true, MaxLength: &maxText},
+					discord.ApplicationCommandOptionString{Name: "c", Description: "another", Autocomplete: true, MaxLength: &maxText},
+					discord.ApplicationCommandOptionString{Name: "d", Description: "another", Autocomplete: true, MaxLength: &maxText},
+					discord.ApplicationCommandOptionString{Name: "e", Description: "another", Autocomplete: true, MaxLength: &maxText},
+					discord.ApplicationCommandOptionString{Name: "closes", Description: "when it closes; a day from now if you don't say", Autocomplete: true, MaxLength: &maxText},
+				}},
 				discord.ApplicationCommandOptionSubCommand{Name: "history", Description: "the nights this server has shown", Options: []discord.ApplicationCommandOption{
 					discord.ApplicationCommandOptionUser{Name: "host", Description: "only this host's nights"},
 				}},
@@ -265,7 +285,9 @@ func (m *Module) Commands() []core.Command {
 
 func (m *Module) Components() []core.Component { return []core.Component{{ID: id, Run: m.press}} }
 
-func (m *Module) Modals() []core.Modal { return []core.Modal{{ID: moveID, Run: m.moved}} }
+func (m *Module) Modals() []core.Modal {
+	return []core.Modal{{ID: moveID, Run: m.moved}, {ID: vscheduleID, Run: m.vscheduled}}
+}
 
 // command is /movie, by its subcommand.
 func (m *Module) command(ctx context.Context, e *events.ApplicationCommandInteractionCreate) error {
@@ -280,7 +302,7 @@ func (m *Module) command(ctx context.Context, e *events.ApplicationCommandIntera
 	switch sub {
 	case "next":
 		return m.next(ctx, e)
-	case "film":
+	case "film", "a", "b", "c", "d", "e":
 		return m.filmCommand(ctx, e)
 	case "night":
 		return m.schedule(ctx, e)
@@ -294,6 +316,12 @@ func (m *Module) command(ctx context.Context, e *events.ApplicationCommandIntera
 			return m.unlinkFor(ctx, e, u.ID)
 		}
 		return m.linkCommand(ctx, e)
+	case "want":
+		return m.wantCommand(ctx, e)
+	case "watchlist":
+		return m.watchlistCommand(ctx, e)
+	case "vote":
+		return m.voteCommand(ctx, e)
 	case "history":
 		return m.historyCommand(ctx, e)
 	case "host":
@@ -317,6 +345,16 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.roles(ctx, e)
 	case "night":
 		return m.control(ctx, e, parts)
+	case "want":
+		return m.wantPress(ctx, e, parts)
+	case "voteontop":
+		return m.voteOnTop(ctx, e)
+	case "ballot":
+		return m.ballot(ctx, e, parts)
+	case "vclose":
+		return m.closePress(ctx, e, parts)
+	case "vsched":
+		return m.schedulePress(ctx, e, parts)
 	case "rate":
 		return m.rated(ctx, e, parts)
 	case "calendar":
@@ -335,7 +373,7 @@ func (m *Module) suggest(e *events.AutocompleteInteractionCreate) error {
 	switch f.Name {
 	case "zone":
 		return e.AutocompleteResult(when.ZoneChoices(typed, now))
-	case "when":
+	case "when", "closes":
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		tz := when.Known(e.Data.String("zone"))
