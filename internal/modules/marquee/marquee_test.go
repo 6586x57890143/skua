@@ -55,7 +55,7 @@ func pool(t *testing.T) DB {
 	if err := store.Migrate(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"delete from marquee_night", "delete from marquee_host", "delete from marquee_guild", "delete from marquee_film", "delete from remind_user where user_id = 5"} {
+	for _, q := range []string{"delete from marquee_log", "delete from marquee_rating", "delete from marquee_enjoyer", "delete from marquee_night", "delete from marquee_host", "delete from marquee_guild", "delete from marquee_film", "delete from remind_user where user_id = 5"} {
 		if _, err := p.Exec(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -136,6 +136,8 @@ type fake struct {
 	failRole   error
 	failEdit   error
 	failThread error
+	features   []discord.GuildFeature
+	made       []discord.RoleCreate
 	deleted    int
 	guildRoles []discord.Role
 	myRoles    []snowflake.ID
@@ -212,6 +214,7 @@ func (f *fake) CreateRole(_ snowflake.ID, c discord.RoleCreate, opts ...rest.Req
 		return nil, f.failRole
 	}
 	f.roles = append(f.roles, "create "+c.Name+" mentionable="+strconv.FormatBool(c.Mentionable)+" perms="+c.Permissions.String())
+	f.made = append(f.made, c)
 	return &discord.Role{ID: 77}, nil
 }
 
@@ -239,6 +242,10 @@ func (f *fake) GetRoles(snowflake.ID, ...rest.RequestOpt) ([]discord.Role, error
 
 func (f *fake) GetMember(_, user snowflake.ID, _ ...rest.RequestOpt) (*discord.Member, error) {
 	return &discord.Member{User: discord.User{ID: user}, RoleIDs: f.myRoles}, nil
+}
+
+func (f *fake) GetGuild(guild snowflake.ID, _ bool, _ ...rest.RequestOpt) (*discord.RestGuild, error) {
+	return &discord.RestGuild{Guild: discord.Guild{ID: guild, Features: f.features}}, nil
 }
 
 func (f *fake) GetGuildChannels(snowflake.ID, ...rest.RequestOpt) ([]discord.GuildChannel, error) {
@@ -526,7 +533,7 @@ func TestWhenChoices(t *testing.T) {
 func TestSettingsAndHosts(t *testing.T) {
 	tb := newTable(t)
 	// No channel: nights can't be scheduled, and /help says to pick one.
-	if r := tb.m.Report(guildID); len(r.Controls) != 2 || !strings.Contains(strings.Join(r.Notes, ""), "no movie channel") {
+	if r := tb.m.Report(guildID); len(r.Controls) != 4 || !strings.Contains(strings.Join(r.Notes, ""), "no movie channel") {
 		t.Fatalf("%+v", r)
 	}
 	if _, err := tb.run(t, sub("night", []any{opt("film", 3, "tmdb:550"), opt("when", 3, at(tb.clock.Add(time.Hour)))}, admin)); err == nil || !strings.Contains(err.Error(), "movie channel") {
@@ -1066,7 +1073,7 @@ func TestNextAndFilm(t *testing.T) {
 	}
 	// The film card on its own.
 	f, _ := tb.m.film(context.Background(), 550)
-	card := textOf([]discord.LayoutComponent{filmCard(f)})
+	card := textOf([]discord.LayoutComponent{filmCard(f, "")})
 	if !strings.Contains(card, "**letterboxd** ★★★★½ 4.3 · **tmdb** 8.4/10") || !strings.Contains(card, "/film/fight-club/") || !strings.Contains(card, "**with** Edward Norton, Brad Pitt, Helena Bonham Carter") {
 		t.Fatal(card)
 	}
