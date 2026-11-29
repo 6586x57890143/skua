@@ -28,15 +28,15 @@ func defaults() settings { return settings{need: 3, of: 5} }
 
 // night is one movie night.
 type night struct {
-	id            int64
-	guild, host   snowflake.ID
-	film          int64
-	start, end    time.Time
-	voice         snowflake.ID // 0: no voice channel, so an event out of discord
-	channel       snowflake.ID // the movie channel its card is in
-	card, event   snowflake.ID
-	thread        snowflake.ID
-	state         string // scheduled, live, done, cancelled
+	id          int64
+	guild, host snowflake.ID
+	film        int64
+	start, end  time.Time
+	voice       snowflake.ID // 0: no voice channel, so an event out of discord
+	channel     snowflake.ID // the movie channel its card is in
+	card, event snowflake.ID
+	thread      snowflake.ID
+	state       string // scheduled, live, done, cancelled, missed
 }
 
 const (

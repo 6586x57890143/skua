@@ -112,26 +112,26 @@ const fightClub = `{"id":550,"title":"Fight Club","release_date":"1999-10-15","r
 // fake is Discord: it records what skua sends and answers as told.
 type fake struct {
 	rest.Rest
-	mu        sync.Mutex
-	next      snowflake.ID
-	posts     []discord.MessageCreate
-	postedTo  []snowflake.ID
-	edits     []discord.MessageUpdate
-	answers   []discord.MessageUpdate
-	events    []discord.GuildScheduledEventCreate
-	updates   []discord.GuildScheduledEventUpdate
-	threads   []string
-	roles     []string
-	reasons   []string
-	failPost  error
-	failEvent error
-	failRole  error
-	failEdit  error
+	mu         sync.Mutex
+	next       snowflake.ID
+	posts      []discord.MessageCreate
+	postedTo   []snowflake.ID
+	edits      []discord.MessageUpdate
+	answers    []discord.MessageUpdate
+	events     []discord.GuildScheduledEventCreate
+	updates    []discord.GuildScheduledEventUpdate
+	threads    []string
+	roles      []string
+	reasons    []string
+	failPost   error
+	failEvent  error
+	failRole   error
+	failEdit   error
 	failThread error
 	deleted    int
 	guildRoles []discord.Role
-	myRoles   []snowflake.ID
-	channels  []discord.GuildChannel
+	myRoles    []snowflake.ID
+	channels   []discord.GuildChannel
 }
 
 func (f *fake) id() snowflake.ID { f.next++; return 1000 + f.next }
@@ -796,7 +796,9 @@ func TestNightControls(t *testing.T) {
 	tb.setUp(t)
 	n := tb.schedule(t, tb.clock.Add(3*time.Hour))
 	nid := strconv.FormatInt(n.id, 10)
-	other := func(p map[string]any) { p["member"].(map[string]any)["user"] = map[string]any{"id": "99", "username": "other"} }
+	other := func(p map[string]any) {
+		p["member"].(map[string]any)["user"] = map[string]any{"id": "99", "username": "other"}
+	}
 	if _, err := tb.press(t, "marquee:night:"+nid+":cancel", other); err == nil || !strings.Contains(err.Error(), "only the night's host") {
 		t.Fatalf("someone else called it off: %v", err)
 	}
@@ -880,7 +882,9 @@ func TestScheduleRefusals(t *testing.T) {
 	tb := newTable(t)
 	tb.setUp(t)
 	later := at(tb.clock.Add(time.Hour))
-	other := func(p map[string]any) { p["member"].(map[string]any)["user"] = map[string]any{"id": "99", "username": "other"} }
+	other := func(p map[string]any) {
+		p["member"].(map[string]any)["user"] = map[string]any{"id": "99", "username": "other"}
+	}
 	cases := []struct {
 		opts []any
 		edit func(p map[string]any)
