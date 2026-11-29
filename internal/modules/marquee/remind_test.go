@@ -1,12 +1,19 @@
 package marquee
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 )
 
@@ -86,8 +93,21 @@ func TestRemindInterested(t *testing.T) {
 	}
 	// Another skua took it: nothing sent here.
 	n2 := tb.schedule(t, tb.clock.Add(5*time.Hour))
-	if ok, err := claimReminder(ctx, tb.db, n2.id, tb.clock); !ok || err != nil {
+	if _, ok, err := claimReminder(ctx, tb.db, n2.id, tb.clock); !ok || err != nil {
 		t.Fatal(ok, err)
+	}
+	// Moved, it's reminded again at its new time; moved to the same time,
+	// it isn't.
+	moved, err := retime(ctx, tb.db, n2.id, n2.start.Add(24*time.Hour), n2.end.Add(24*time.Hour))
+	if err != nil || moved.reminded {
+		t.Fatalf("%v %+v", err, moved)
+	}
+	if _, ok, _ := claimReminder(ctx, tb.db, n2.id, tb.clock); !ok {
+		t.Fatal("not claimable after a move")
+	}
+	same, _ := retime(ctx, tb.db, n2.id, moved.start, moved.end)
+	if !same.reminded {
+		t.Fatal("a move to the same time reminded again")
 	}
 	posted = len(tb.r.posts)
 	if err := tb.m.remindInterested(ctx, n2); err != nil || len(tb.r.posts) != posted {
@@ -126,32 +146,80 @@ func TestRemindControl(t *testing.T) {
 	}
 }
 
-// Square title art goes beside a card's text; a wide logo never does.
-func TestSquareArt(t *testing.T) {
-	r := raw{ID: 1, Title: "x", PosterPath: "/p.jpg"}
-	r.Images.Logos = append(r.Images.Logos,
-		struct {
-			Path   string  `json:"file_path"`
-			Aspect float64 `json:"aspect_ratio"`
-			Votes  float64 `json:"vote_average"`
-		}{"/wide.png", 3.2, 9},
-		struct {
-			Path   string  `json:"file_path"`
-			Aspect float64 `json:"aspect_ratio"`
-			Votes  float64 `json:"vote_average"`
-		}{"/square.png", 1.04, 5},
-		struct {
-			Path   string  `json:"file_path"`
-			Aspect float64 `json:"aspect_ratio"`
-			Votes  float64 `json:"vote_average"`
-		}{"/tall.png", 0.87, 6},
-	)
-	f := r.film()
-	if f.Logo != "/tall.png" || !strings.HasSuffix(f.ArtURL(), "/w300/tall.png") {
-		t.Fatalf("%q %q", f.Logo, f.ArtURL())
+// A read of who's interested that fails isn't a reminder spent: the next
+// tick tries again.
+func TestReminderReadFailsAndRetries(t *testing.T) {
+	tb := newTable(t)
+	tb.setUp(t)
+	n := tb.schedule(t, tb.clock.Add(2*time.Hour))
+	tb.r.interestedErr = &rest.Error{Response: &http.Response{StatusCode: http.StatusBadGateway}}
+	ctx := context.Background()
+	if err := tb.m.remindInterested(ctx, n); err == nil {
+		t.Fatal("a failed read said nothing")
 	}
-	r.Images.Logos = r.Images.Logos[:1]
-	if f := r.film(); f.Logo != "" || !strings.HasSuffix(f.ArtURL(), "/w342/p.jpg") {
-		t.Fatalf("%q", f.ArtURL())
+	if got, _ := getNight(ctx, tb.db, n.id); got.reminded {
+		t.Fatal("a failed read spent the reminder")
+	}
+	tb.r.interestedErr = nil
+	tb.r.interested = []discord.User{{ID: ann}}
+	posted := len(tb.r.posts)
+	if err := tb.m.remindInterested(ctx, n); err != nil || len(tb.r.posts) != posted+1 {
+		t.Fatalf("%v %d", err, len(tb.r.posts)-posted)
+	}
+}
+
+// logoPNG is a square logo drawn in one colour on clear.
+func logoPNG(t *testing.T, c color.Color) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 20, 20))
+	for y := 5; y < 15; y++ {
+		for x := 5; x < 15; x++ {
+			img.Set(x, y, c)
+		}
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// Square title art goes beside a card's text when it reads on a dark card;
+// a wide logo or black lettering never does.
+func TestSquareArt(t *testing.T) {
+	light, dark := logoPNG(t, color.NRGBA{230, 190, 90, 255}), logoPNG(t, color.NRGBA{10, 10, 10, 255})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/w92/light.png":
+			_, _ = w.Write(light)
+		case "/w92/dark.png":
+			_, _ = w.Write(dark)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	imageBase = srv.URL + "/"
+	defer func() { imageBase = "https://image.tmdb.org/t/p/" }()
+	c := newTMDB("k")
+	r := raw{ID: 1, Title: "x", PosterPath: "/p.jpg"}
+	r.Images.Logos = []rawLogo{{"/wide.png", 3.2, 9}, {"/dark.png", 1.0, 8}, {"/light.png", 0.87, 6}, {"/missing.png", 1.1, 7}}
+	if got := c.squareArt(context.Background(), r); got != "/light.png" {
+		t.Fatalf("%q", got)
+	}
+	r.Images.Logos = r.Images.Logos[:2]
+	if got := c.squareArt(context.Background(), r); got != "" {
+		t.Fatalf("%q", got)
+	}
+	f := Film{Poster: "/p.jpg"}
+	if !strings.HasSuffix(f.ArtURL(), "/w342/p.jpg") {
+		t.Fatal(f.ArtURL())
+	}
+	f.Logo = "/light.png"
+	if !strings.HasSuffix(f.ArtURL(), "/w300/light.png") {
+		t.Fatal(f.ArtURL())
+	}
+	if readsOnDark([]byte("nope")) {
+		t.Fatal("garbage read")
 	}
 }

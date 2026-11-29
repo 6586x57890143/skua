@@ -51,6 +51,9 @@ type Module struct {
 	// working on.
 	nights map[int64]night
 	busy   map[int64]bool
+	// reminding are the nights whose interested members are being dmed:
+	// apart from busy, so a night's own steps never wait on the dms.
+	reminding map[int64]bool
 	// trouble is the last thing that went wrong in a server, for /help.
 	trouble map[snowflake.ID]string
 	films   map[int64]Film
@@ -70,7 +73,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, key strin
 	m := &Module{
 		log: log, guard: g, db: db, tmdb: newTMDB(key), now: time.Now,
 		set: map[snowflake.ID]settings{}, hosts: map[snowflake.ID]map[snowflake.ID]snowflake.ID{},
-		nights: map[int64]night{}, busy: map[int64]bool{}, trouble: map[snowflake.ID]string{}, films: map[int64]Film{},
+		nights: map[int64]night{}, busy: map[int64]bool{}, reminding: map[int64]bool{}, trouble: map[snowflake.ID]string{}, films: map[int64]Film{},
 		seats: map[snowflake.ID]map[snowflake.ID]snowflake.ID{}, bots: map[snowflake.ID]bool{}, watch: map[int64]map[snowflake.ID]int{}, resumed: map[int64]bool{},
 	}
 	var err error

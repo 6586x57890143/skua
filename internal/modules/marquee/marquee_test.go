@@ -120,31 +120,32 @@ const fightClub = `{"id":550,"title":"Fight Club","release_date":"1999-10-15","r
 // fake is Discord: it records what skua sends and answers as told.
 type fake struct {
 	rest.Rest
-	mu         sync.Mutex
-	next       snowflake.ID
-	posts      []discord.MessageCreate
-	postedTo   []snowflake.ID
-	edits      []discord.MessageUpdate
-	answers    []discord.MessageUpdate
-	events     []discord.GuildScheduledEventCreate
-	updates    []discord.GuildScheduledEventUpdate
-	threads    []string
-	roles      []string
-	reasons    []string
-	failPost   error
-	failEvent  error
-	failRole   error
-	failEdit   error
-	failThread error
-	features   []discord.GuildFeature
-	failAdd    error
-	interested []discord.User
-	closedDMs  map[snowflake.ID]bool
-	made       []discord.RoleCreate
-	deleted    int
-	guildRoles []discord.Role
-	myRoles    []snowflake.ID
-	channels   []discord.GuildChannel
+	mu            sync.Mutex
+	next          snowflake.ID
+	posts         []discord.MessageCreate
+	postedTo      []snowflake.ID
+	edits         []discord.MessageUpdate
+	answers       []discord.MessageUpdate
+	events        []discord.GuildScheduledEventCreate
+	updates       []discord.GuildScheduledEventUpdate
+	threads       []string
+	roles         []string
+	reasons       []string
+	failPost      error
+	failEvent     error
+	failRole      error
+	failEdit      error
+	failThread    error
+	features      []discord.GuildFeature
+	failAdd       error
+	interested    []discord.User
+	interestedErr error
+	closedDMs     map[snowflake.ID]bool
+	made          []discord.RoleCreate
+	deleted       int
+	guildRoles    []discord.Role
+	myRoles       []snowflake.ID
+	channels      []discord.GuildChannel
 }
 
 func (f *fake) id() snowflake.ID { f.next++; return 1000 + f.next }
@@ -260,6 +261,9 @@ func (f *fake) GetGuild(guild snowflake.ID, _ bool, _ ...rest.RequestOpt) (*disc
 func (f *fake) GetGuildScheduledEventUsers(_, _ snowflake.ID, _ bool, _, after snowflake.ID, _ int, _ ...rest.RequestOpt) ([]discord.GuildScheduledEventUser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.interestedErr != nil {
+		return nil, f.interestedErr
+	}
 	var out []discord.GuildScheduledEventUser
 	for _, u := range f.interested {
 		if u.ID > after {
@@ -776,7 +780,7 @@ func waitIdle(t *testing.T, m *Module) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		m.mu.Lock()
-		n := len(m.busy)
+		n := len(m.busy) + len(m.reminding)
 		m.mu.Unlock()
 		if n == 0 {
 			return

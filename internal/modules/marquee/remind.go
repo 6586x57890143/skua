@@ -13,6 +13,7 @@ import (
 
 	"github.com/6586x57890143/skua/internal/brand"
 	"github.com/6586x57890143/skua/internal/core"
+	"github.com/6586x57890143/skua/internal/guard"
 )
 
 const (
@@ -52,39 +53,44 @@ func dueReminder(n night, s settings, now time.Time) bool {
 }
 
 // claimReminder takes a night's reminder, once: of two skuas during a
-// deploy only one sends it.
-func claimReminder(ctx context.Context, db DB, id int64, at time.Time) (bool, error) {
-	var got int64
-	err := db.QueryRow(ctx, `update marquee_night set reminded_at = $2 where id = $1 and reminded_at is null and state = 'scheduled' returning id`, id, at).Scan(&got)
+// deploy only one sends it. It's the night as it now stands.
+func claimReminder(ctx context.Context, db DB, id int64, at time.Time) (night, bool, error) {
+	n, err := scanNight(db.QueryRow(ctx, `update marquee_night set reminded_at = $2 where id = $1 and reminded_at is null and state = 'scheduled' returning `+nightCols, id, at))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return night{}, false, nil
 	}
-	return err == nil, err
+	return n, err == nil, err
+}
+
+// markReminded marks the night on the clock as reminded, as it stands
+// there now: never a copy taken before it moved.
+func (m *Module) markReminded(nid int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cur, ok := m.nights[nid]; ok {
+		cur.reminded = true
+		m.nights[nid] = cur
+	}
 }
 
 // remindInterested dms everyone who pressed interested on a night's event:
 // the film, when, where, and links to the event and the card.
 func (m *Module) remindInterested(ctx context.Context, n night) error {
-	ok, err := claimReminder(ctx, m.db, n.id, m.now())
-	if err != nil {
-		return err
-	}
-	// Taken here or by another skua: either way it's done.
-	n.reminded = true
-	m.hold(n)
-	if !ok {
+	r := m.client()
+	if r == nil {
 		return nil
 	}
-	r := m.client()
+	// Who's interested is read before the reminder is taken: a read that
+	// fails is tried again next tick, not lost.
 	var users []snowflake.ID
 	after := snowflake.ID(0)
 	for len(users) < mostReminded {
 		page, err := r.GetGuildScheduledEventUsers(n.guild, n.event, false, 0, after, 100, rest.WithCtx(ctx))
+		if gone(err) {
+			break // the event is gone: nobody to remind
+		}
 		if err != nil {
-			if !gone(err) {
-				m.log.Warn("marquee: reading who's interested", "guild", n.guild, "err", err)
-			}
-			break
+			return err
 		}
 		for _, u := range page {
 			if !u.User.Bot && len(users) < mostReminded {
@@ -96,9 +102,16 @@ func (m *Module) remindInterested(ctx context.Context, n night) error {
 			break
 		}
 	}
-	if len(users) == 0 {
+	got, ok, err := claimReminder(ctx, m.db, n.id, m.now())
+	if err != nil {
+		return err
+	}
+	// Taken here or by another skua: either way it's done.
+	m.markReminded(n.id)
+	if !ok || len(users) == 0 {
 		return nil
 	}
+	n = got
 	f, err := m.film(ctx, n.film)
 	if err != nil {
 		f = Film{ID: n.film, Title: "the film"}
@@ -109,12 +122,17 @@ func (m *Module) remindInterested(ctx context.Context, n night) error {
 	}
 	card := reminderCard(n, f, server)
 	for _, u := range users {
+		if m.guard.Allow(n.guild, guard.MessageSend) != nil {
+			m.note(n.guild, "skua stopped a night's reminders partway: she has sent too much from here this hour")
+			break
+		}
 		dm, err := r.CreateDMChannel(u, rest.WithCtx(ctx))
 		if err == nil {
 			_, err = r.CreateMessage(dm.ID(), discord.MessageCreate{
 				Components: []discord.LayoutComponent{card}, Flags: discord.MessageFlagIsComponentsV2, AllowedMentions: core.NoPings(),
 			}, rest.WithCtx(ctx))
 		}
+		m.guard.Report(n.guild, guard.Struggling(err) && !forbidden(err))
 		// Closed dms are theirs to keep closed: never retried.
 		if err != nil && !forbidden(err) {
 			m.log.Warn("marquee: a reminder", "guild", n.guild, "err", err)

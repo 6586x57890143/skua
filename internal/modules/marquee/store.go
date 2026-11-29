@@ -191,7 +191,10 @@ func claimStart(ctx context.Context, db DB, id int64, at, start, end time.Time) 
 
 // retime moves a night that hasn't started.
 func retime(ctx context.Context, db DB, id int64, start, end time.Time) (night, error) {
-	n, err := scanNight(db.QueryRow(ctx, `update marquee_night set start_at = $2, end_at = $3 where id = $1 and state = 'scheduled' returning `+nightCols, id, start, end))
+	// A night moved is reminded of again, at its new time.
+	n, err := scanNight(db.QueryRow(ctx, `update marquee_night set start_at = $2, end_at = $3,
+		reminded_at = case when start_at = $2 then reminded_at end
+		where id = $1 and state = 'scheduled' returning `+nightCols, id, start, end))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return night{}, errGone
 	}
