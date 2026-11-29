@@ -45,7 +45,6 @@ type Module struct {
 	mu    sync.Mutex
 	rest  rest.Rest
 	self  snowflake.ID
-	role  func(guild, role snowflake.ID) (discord.Role, bool)
 	set   map[snowflake.ID]settings
 	hosts map[snowflake.ID]map[snowflake.ID]snowflake.ID // guild -> host -> role
 	// nights are the open ones, scheduled or live; busy those a step is
@@ -64,7 +63,6 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, key strin
 		log: log, guard: g, db: db, tmdb: newTMDB(key), now: time.Now,
 		set: map[snowflake.ID]settings{}, hosts: map[snowflake.ID]map[snowflake.ID]snowflake.ID{},
 		nights: map[int64]night{}, busy: map[int64]bool{}, trouble: map[snowflake.ID]string{}, films: map[int64]Film{},
-		role: func(snowflake.ID, snowflake.ID) (discord.Role, bool) { return discord.Role{}, false },
 	}
 	var err error
 	if m.set, err = loadSettings(ctx, db); err != nil {
@@ -93,7 +91,7 @@ func (*Module) Help() core.Help {
 	return core.Help{
 		Color: brand.ColorInfo,
 		Line:  "movie nights: the film, the event, the pings and the thread",
-		About: "an admin picks the movie channel and the movie role on this page, and makes hosts with /movie host, each with a role of their own for whoever wants their nights. a host runs /movie night with a film and a time the way you'd type it, fri 8pm or tomorrow 21:00, and she posts the film's card in the movie channel with its poster, its backdrop and what it's about, makes the server's event with the backdrop as its cover and pings the host's role and the movie role. when it starts she pings them again and opens a spoiler thread on the card, and when the film's runtime is up the night is done. the ping me button hands out the host's role, and anyone can take or drop the movie role from /movie next. /movie film shows any film. film data and art come from tmdb, the database letterboxd is built on, and every card links the film's letterboxd page to log it there. this product uses the tmdb api but is not endorsed or certified by tmdb",
+		About: "an admin picks the movie channel and the movie role on this page, and makes hosts with /movie host, each with a role of their own for whoever wants their nights. a host runs /movie night with a film and a time the way you'd type it, fri 8pm or tomorrow 21:00, and she posts the film's card in the movie channel with its poster, its backdrop and what it's about, makes the server's event with the backdrop as its cover and pings the host's role and the movie role. when it starts she pings them again and opens a spoiler thread on the card, and when the film's runtime is up the night is done. the ping me button hands out the host's role, and anyone can take or drop the movie role from /movie next. /movie film shows any film. film data and art come from tmdb, the database letterboxd is built on, and every card shows the film's letterboxd rating and links its letterboxd page to log it there. this product uses the tmdb api but is not endorsed or certified by tmdb",
 	}
 }
 
@@ -122,9 +120,6 @@ func (m *Module) Report(guild snowflake.ID) core.Report {
 	r.Rows = append(r.Rows, [2]string{"channel", "<#" + s.channel.String() + ">"}, [2]string{"hosts", strconv.Itoa(hosts)})
 	if s.movieRole != 0 {
 		r.Rows = append(r.Rows, [2]string{"movie role", "<@&" + s.movieRole.String() + ">"})
-		if role, ok := m.role(guild, s.movieRole); ok && !role.Mentionable {
-			r.Notes = append(r.Notes, "-# the movie role isn't mentionable, so its pings only reach anyone if skua can mention every role")
-		}
 	}
 	if next != nil {
 		r.Rows = append(r.Rows, [2]string{"next night", stamp(next.start)})
@@ -144,9 +139,6 @@ func (m *Module) OnEvent(ev bot.Event) {
 			c := e.Client()
 			m.mu.Lock()
 			m.rest = c.Rest
-			if c.Caches != nil {
-				m.role = func(guild, role snowflake.ID) (discord.Role, bool) { return c.Caches.Role(guild, role) }
-			}
 			m.self = e.User.ID
 			m.mu.Unlock()
 			go m.run(context.Background())
@@ -257,7 +249,7 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 	case "role":
 		return m.grab(ctx, e, parts)
 	case "roles":
-		return m.roles(e)
+		return m.roles(ctx, e)
 	case "night":
 		return m.control(ctx, e, parts)
 	}
@@ -374,6 +366,7 @@ func (m *Module) film(ctx context.Context, fid int64) (Film, error) {
 		}
 		return Film{}, ferr
 	}
+	f.LBPage, f.LBRating, f.LBCount = m.tmdb.letterboxd(ctx, fid)
 	if err := keepFilm(ctx, m.db, f, now); err != nil {
 		m.log.Warn("marquee: keeping a film", "err", err)
 	}

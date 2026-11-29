@@ -72,6 +72,14 @@ func tmdbServer(t *testing.T) (*httptest.Server, *int) {
 		mu.Lock()
 		*calls++
 		mu.Unlock()
+		switch r.URL.Path {
+		case "/tmdb/550/":
+			http.Redirect(w, r, "/film/fight-club/", http.StatusFound)
+			return
+		case "/film/fight-club/":
+			_, _ = w.Write([]byte(`<html><script type="application/ld+json">{"aggregateRating":{"@type":"AggregateRating","ratingValue":4.27,"ratingCount":6385159}}</script></html>`))
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/img/") {
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, _ = w.Write([]byte{0xff, 0xd8, 0xff})
@@ -95,8 +103,8 @@ func tmdbServer(t *testing.T) (*httptest.Server, *int) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	imageBase = srv.URL + "/img/"
-	t.Cleanup(func() { imageBase = "https://image.tmdb.org/t/p/" })
+	imageBase, lbBase = srv.URL+"/img/", srv.URL
+	t.Cleanup(func() { imageBase, lbBase = "https://image.tmdb.org/t/p/", "https://letterboxd.com" })
 	return srv, calls
 }
 
@@ -269,14 +277,6 @@ func newTable(t *testing.T) *table {
 		{ID: hostRole, Name: "steve's nights", Position: 3, Mentionable: true},
 	}, myRoles: []snowflake.ID{70}}
 	m.rest, m.self = tb.r, selfID
-	m.role = func(guild, role snowflake.ID) (discord.Role, bool) {
-		for _, r := range tb.r.guildRoles {
-			if r.ID == role {
-				return r, true
-			}
-		}
-		return discord.Role{}, false
-	}
 	m.Admin = func(i discord.Interaction) bool {
 		mem := i.Member()
 		return mem != nil && mem.Permissions.Has(discord.PermissionAdministrator)
@@ -444,7 +444,7 @@ func TestTMDB(t *testing.T) {
 	if _, err := c.film(ctx, 1); !errors.Is(err, errNotFound) {
 		t.Fatalf("a missing film: %v", err)
 	}
-	if art, err := c.art(ctx, image("/b.jpg", "w780")); err != nil || len(art) != 3 {
+	if art, err := c.art(ctx, tmdbImage("/b.jpg", "w780")); err != nil || len(art) != 3 {
 		t.Fatalf("%v %d", err, len(art))
 	}
 	if _, err := c.art(ctx, srv.URL+"/nope"); err == nil {
@@ -555,8 +555,17 @@ func TestSettingsAndHosts(t *testing.T) {
 		admin(p)
 		p["data"] = map[string]any{"custom_id": "marquee:movierole", "component_type": 6, "values": []any{movieRole.String()}}
 	})
-	if err != nil || !strings.Contains(got, "every night pings <@&60>") {
+	if err != nil || !strings.Contains(got, "every night pings <@&60>") || strings.Contains(got, "isn't mentionable") {
 		t.Fatalf("%v %q", err, got)
+	}
+	// A role nobody can mention is said at once: its pings would reach nobody.
+	got, _ = tb.press(t, "marquee:movierole", func(p map[string]any) {
+		admin(p)
+		p["data"] = map[string]any{"custom_id": "marquee:movierole", "component_type": 6, "values": []any{movieRole.String()},
+			"resolved": map[string]any{"roles": map[string]any{movieRole.String(): map[string]any{"id": movieRole.String(), "name": "movies", "mentionable": false}}}}
+	})
+	if !strings.Contains(got, "isn't mentionable") {
+		t.Fatal(got)
 	}
 	// Kept: a fresh skua reads them back.
 	m2, err := New(context.Background(), slog.New(slog.DiscardHandler), guard.New(), tb.db, "k")
@@ -650,14 +659,14 @@ func TestNightFromStartToEnd(t *testing.T) {
 		t.Fatalf("mentions %+v", card.AllowedMentions)
 	}
 	text := textOf(card.Components)
-	for _, want := range []string{"<@&61> <@&60>", "## Fight Club (1999)", "-# Mischief. Mayhem. Soap.", "**starts** <t:", "dir. David Fincher", "**host** <@5> · **in** <#41>", "[log on letterboxd]https://letterboxd.com/tmdb/550/", "[trailer]", "[ping me]marquee:role:61", "/img/w1280/b.jpg", "[start now]marquee:night:"} {
+	for _, want := range []string{"<@&61> <@&60>", "## Fight Club (1999)", "-# Mischief. Mayhem. Soap.", "**starts** <t:", "dir. David Fincher", "**host** <@5> · **in** <#41>", "[log on letterboxd]http", "/film/fight-club/", "**letterboxd** ★★★★½ 4.27", "[trailer]", "[ping me]marquee:role:61", "/img/w1280/b.jpg", "[start now]marquee:night:"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("card lacks %q:\n%s", want, text)
 		}
 	}
 	// The event: in the voice channel, the backdrop its cover.
 	ev := tb.r.events[0]
-	if ev.EntityType != discord.ScheduledEventEntityTypeVoice || ev.ChannelID != voiceID || ev.Image == nil || !ev.ScheduledStartTime.Equal(start) || !strings.Contains(ev.Description, "letterboxd.com/tmdb/550") {
+	if ev.EntityType != discord.ScheduledEventEntityTypeVoice || ev.ChannelID != voiceID || ev.Image == nil || !ev.ScheduledStartTime.Equal(start) || !strings.Contains(ev.Description, "/film/fight-club/") || !strings.Contains(ev.Description, "★★★★½ 4.27 on letterboxd") {
 		t.Fatalf("%+v", ev)
 	}
 	// Its edit links the event, and never pings.
@@ -977,7 +986,7 @@ func TestRoles(t *testing.T) {
 	got, err := tb.press(t, "marquee:roles", func(p map[string]any) {
 		p["member"].(map[string]any)["roles"] = []any{movieRole.String()}
 	})
-	if err != nil || !strings.Contains(got, "● <@&60> · every night") || !strings.Contains(got, "○ <@&61> · a host's nights") {
+	if err != nil || !strings.Contains(got, "● <@&60> · every night") || !strings.Contains(got, "○ <@&61> · a host's nights") || !strings.Contains(got, "[movies]marquee:role:60") || !strings.Contains(got, "[steve's nights]marquee:role:61") {
 		t.Fatalf("%v %q", err, got)
 	}
 	// A role marquee doesn't hand out can't be taken through it.
@@ -1058,7 +1067,7 @@ func TestNextAndFilm(t *testing.T) {
 	// The film card on its own.
 	f, _ := tb.m.film(context.Background(), 550)
 	card := textOf([]discord.LayoutComponent{filmCard(f)})
-	if !strings.Contains(card, "tmdb ★ 8.4/10") || !strings.Contains(card, "**with** Edward Norton, Brad Pitt, Helena Bonham Carter") {
+	if !strings.Contains(card, "**letterboxd** ★★★★½ 4.27 · 6.4m ratings · **tmdb** 8.4/10") || !strings.Contains(card, "/film/fight-club/") || !strings.Contains(card, "**with** Edward Norton, Brad Pitt, Helena Bonham Carter") {
 		t.Fatal(card)
 	}
 }
@@ -1207,5 +1216,30 @@ func TestPings(t *testing.T) {
 	}
 	if !errors.Is(core.Tell("x"), core.Tell("x")) {
 		t.Fatal("tell")
+	}
+}
+
+func TestStarsAndCounts(t *testing.T) {
+	for r, want := range map[float64]string{4.27: "★★★★½", 4.24: "★★★★", 0.5: "½", 5: "★★★★★", 3.75: "★★★★"} {
+		if got := stars(r); got != want {
+			t.Errorf("%v: %q", r, got)
+		}
+	}
+	for n, want := range map[int64]string{6385159: "6.4m", 2000000: "2m", 12400: "12.4k", 999: "999"} {
+		if got := many(n); got != want {
+			t.Errorf("%d: %q", n, got)
+		}
+	}
+	if ratings(Film{}) != "" || ratings(Film{Score: 7}) != "**tmdb** 7.0/10" {
+		t.Fatal(ratings(Film{Score: 7}))
+	}
+	// A film Letterboxd has no page or no rating for goes without.
+	srv, _ := tmdbServer(t)
+	c := newTMDB("k")
+	if page, avg, n := c.letterboxd(context.Background(), 1); page != "" || avg != 0 || n != 0 {
+		t.Fatalf("%q %v %d", page, avg, n)
+	}
+	if page, avg, n := c.letterboxd(context.Background(), 550); page != srv.URL+"/film/fight-club/" || avg != 4.27 || n != 6385159 {
+		t.Fatalf("%q %v %d", page, avg, n)
 	}
 }

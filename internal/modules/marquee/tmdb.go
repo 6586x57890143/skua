@@ -30,6 +30,10 @@ type Film struct {
 	Backdrop string   `json:"backdrop,omitempty"` // TMDB path
 	Score    float64  `json:"score,omitempty"`    // TMDB's, out of 10
 	Trailer  string   `json:"trailer,omitempty"`  // a YouTube key
+	// Letterboxd's page for it and its members' average, out of 5.
+	LBPage   string  `json:"lb_page,omitempty"`
+	LBRating float64 `json:"lb_rating,omitempty"`
+	LBCount  int64   `json:"lb_count,omitempty"`
 }
 
 // Name is "Title (Year)".
@@ -43,8 +47,8 @@ func (f Film) Name() string {
 // imageBase is where TMDB serves its images; a test serves its own.
 var imageBase = "https://image.tmdb.org/t/p/"
 
-// image is a TMDB image at size ("w342", "w780"), or "" for none.
-func image(path, size string) string {
+// tmdbImage is a TMDB tmdbImage at size ("w342", "w780"), or "" for none.
+func tmdbImage(path, size string) string {
 	if path == "" {
 		return ""
 	}
@@ -52,12 +56,15 @@ func image(path, size string) string {
 }
 
 // PosterURL and BackdropURL are the film's art at the sizes a card shows.
-func (f Film) PosterURL() string   { return image(f.Poster, "w342") }
-func (f Film) BackdropURL() string { return image(f.Backdrop, "w1280") }
+func (f Film) PosterURL() string   { return tmdbImage(f.Poster, "w342") }
+func (f Film) BackdropURL() string { return tmdbImage(f.Backdrop, "w1280") }
 
 // Letterboxd is the film's page there, found by its TMDB id, where a member
 // logs it.
 func (f Film) Letterboxd() string {
+	if f.LBPage != "" {
+		return f.LBPage
+	}
 	return "https://letterboxd.com/tmdb/" + strconv.FormatInt(f.ID, 10) + "/"
 }
 

@@ -64,6 +64,9 @@ func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCrea
 			}
 			s.movieRole = d.Values[0]
 			text = "✓ every night pings <@&" + s.movieRole.String() + ">, and anyone can take it from /movie next"
+			if r, ok := d.Resolved.Roles[s.movieRole]; ok && !r.Mentionable {
+				text += unmentionable
+			}
 		}
 	}
 	if err := saveSettings(ctx, m.db, guild, s); err != nil {
@@ -80,7 +83,7 @@ func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCrea
 }
 
 // roles is the ping picker: a button for each role marquee hands out here.
-func (m *Module) roles(e *events.ComponentInteractionCreate) error {
+func (m *Module) roles(ctx context.Context, e *events.ComponentInteractionCreate) error {
 	guild := *e.GuildID()
 	ours := m.ours(guild)
 	if len(ours) == 0 {
@@ -91,6 +94,7 @@ func (m *Module) roles(e *events.ComponentInteractionCreate) error {
 		mine = mem.RoleIDs
 	}
 	movie := m.settingsOf(guild).movieRole
+	names := m.roleNames(ctx, guild, ours)
 	var lines []string
 	var buttons []discord.InteractiveComponent
 	for _, r := range ours {
@@ -105,7 +109,7 @@ func (m *Module) roles(e *events.ComponentInteractionCreate) error {
 		}
 		lines = append(lines, mark+" <@&"+r.String()+"> · "+what)
 		if len(buttons) < 25 {
-			buttons = append(buttons, discord.NewSecondaryButton(roleName(m, guild, r), id+":role:"+r.String()))
+			buttons = append(buttons, discord.NewSecondaryButton(names[r], id+":role:"+r.String()))
 		}
 	}
 	extra := make([]discord.ContainerSubComponent, 0, 5)
@@ -120,13 +124,36 @@ func (m *Module) roles(e *events.ComponentInteractionCreate) error {
 	})
 }
 
-// roleName is a role's name for a button, from the cache.
-func roleName(m *Module, guild, role snowflake.ID) string {
-	if r, ok := m.role(guild, role); ok && r.Name != "" {
-		return clip(r.Name, 80)
+// roleNames are the roles' names for their buttons, read from Discord at
+// the press (skua caches no roles): "movie role" or "a host's role" when
+// Discord doesn't answer in time.
+func (m *Module) roleNames(ctx context.Context, guild snowflake.ID, ids []snowflake.ID) map[snowflake.ID]string {
+	movie := m.settingsOf(guild).movieRole
+	out := make(map[snowflake.ID]string, len(ids))
+	for _, r := range ids {
+		out[r] = "a host's role"
+		if r == movie {
+			out[r] = "movie role"
+		}
 	}
-	return "role " + role.String()
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	roles, err := m.client().GetRoles(guild, rest.WithCtx(ctx))
+	if err != nil {
+		m.log.Warn("marquee: reading role names", "err", err)
+		return out
+	}
+	for _, r := range roles {
+		if _, ok := out[r.ID]; ok && r.Name != "" {
+			out[r.ID] = clip(r.Name, 80)
+		}
+	}
+	return out
 }
+
+// unmentionable is the warning for a role whose pings reach nobody unless
+// skua may mention every role.
+const unmentionable = "\n-# it isn't mentionable, so its pings reach nobody unless skua can mention every role: switch on allow anyone to @mention this role in its settings"
 
 // grab takes or drops one of the server's movie roles for whoever pressed.
 func (m *Module) grab(ctx context.Context, e *events.ComponentInteractionCreate, parts []string) error {
@@ -241,8 +268,11 @@ func (m *Module) host(ctx context.Context, e *events.ApplicationCommandInteracti
 	}
 	m.hosts[guild][u.ID] = role
 	m.mu.Unlock()
-	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorOK, "marquee", "",
-		"✓ <@"+u.ID.String()+"> hosts now. their nights ping <@&"+role.String()+">, which anyone can take from their cards or /movie next"))
+	text := "✓ <@" + u.ID.String() + "> hosts now. their nights ping <@&" + role.String() + ">, which anyone can take from their cards or /movie next"
+	if r, ok := d.OptRole("role"); ok && r.ID == role && !r.Mentionable {
+		text += unmentionable
+	}
+	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorOK, "marquee", "", text))
 }
 
 // makeRole makes a host's role: no permissions, mentionable, so it does one

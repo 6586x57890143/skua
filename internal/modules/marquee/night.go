@@ -26,6 +26,9 @@ const (
 	slack = 20 * time.Minute
 	// guessRuntime is a film's length when TMDB doesn't know it.
 	guessRuntime = 2 * time.Hour
+	// synopsis is the most of a film's synopsis a card shows: TMDB's run a
+	// few hundred characters, so in practice all of it.
+	synopsis = 1500
 	// leastAhead is how soon a night may start after it's scheduled.
 	leastAhead = time.Minute
 )
@@ -93,6 +96,12 @@ func filmHead(what string, f Film) discord.ContainerSubComponent {
 		}
 		facts += "**with** " + strings.Join(f.Cast, ", ")
 	}
+	if r := ratings(f); r != "" {
+		if facts != "" {
+			facts += "\n"
+		}
+		facts += r
+	}
 	texts := []discord.SectionSubComponent{discord.NewTextDisplay(head(what)), discord.NewTextDisplay(title)}
 	if facts != "" {
 		texts = append(texts, discord.NewTextDisplay(facts))
@@ -147,10 +156,10 @@ func filmCard(f Film) discord.ContainerComponent {
 	parts := []discord.ContainerSubComponent{filmHead("film", f)}
 	parts = append(parts, still(f)...)
 	if f.Overview != "" {
-		parts = append(parts, discord.NewTextDisplay(clip(f.Overview, 900)))
+		parts = append(parts, discord.NewTextDisplay(clip(f.Overview, synopsis)))
 	}
 	if f.Score > 0 {
-		parts = append(parts, divider(), discord.NewTextDisplay(fmt.Sprintf("-# tmdb ★ %.1f/10 · film data and art from tmdb", f.Score)))
+		parts = append(parts, divider(), discord.NewTextDisplay("-# film data and art from tmdb, ratings from letterboxd and tmdb"))
 	}
 	parts = append(parts, discord.NewActionRow(links(f)...))
 	return discord.NewContainer(parts...).WithAccentColor(brand.ColorInfo)
@@ -184,7 +193,7 @@ func nightCard(n night, f Film, guild snowflake.ID, roleButton snowflake.ID) dis
 		when = "**shown** <t:" + strconv.FormatInt(n.start.Unix(), 10) + ":D>"
 	case cancelled:
 		what, color = "called off", brand.ColorNotice
-		when = "**was** ~~" + stamp(n.start) + "~~"
+		when = "**was** ~~<t:" + strconv.FormatInt(n.start.Unix(), 10) + ":f>~~"
 	case missed:
 		what, color = "missed", brand.ColorNotice
 		when = "**was** <t:" + strconv.FormatInt(n.start.Unix(), 10) + ":D> · skua was away and couldn't start it"
@@ -199,8 +208,8 @@ func nightCard(n night, f Film, guild snowflake.ID, roleButton snowflake.ID) dis
 	parts := []discord.ContainerSubComponent{filmHead(what, f)}
 	if n.state != cancelled && n.state != missed {
 		parts = append(parts, still(f)...)
-		if f.Overview != "" && n.state == scheduled {
-			parts = append(parts, discord.NewTextDisplay(clip(f.Overview, 400)))
+		if f.Overview != "" && (n.state == scheduled || n.state == live) {
+			parts = append(parts, discord.NewTextDisplay(clip(f.Overview, synopsis)))
 		}
 	}
 	parts = append(parts, divider(), discord.NewTextDisplay(when+"\n"+who))
@@ -383,9 +392,9 @@ func (m *Module) makeEvent(ctx context.Context, n night, f Film) snowflake.ID {
 	if n.voice != 0 {
 		ev.EntityType, ev.ChannelID, ev.EntityMetaData = discord.ScheduledEventEntityTypeVoice, n.voice, nil
 	}
-	if b := image(f.Backdrop, "w780"); b != "" {
+	if b := tmdbImage(f.Backdrop, "w1280"); b != "" {
 		if art, err := m.tmdb.art(ctx, b); err == nil {
-			ev.Image = discord.NewIconRaw(discord.IconTypeJPEG, art)
+			ev.Image = discord.NewIconRaw(discord.IconTypeJPEG, cover(art))
 		} else {
 			m.log.Warn("marquee: fetching an event's cover", "err", err)
 		}
@@ -406,6 +415,9 @@ func (m *Module) makeEvent(ctx context.Context, n night, f Film) snowflake.ID {
 // eventText is an event's description: the film's facts and synopsis.
 func eventText(f Film) string {
 	text := about(f)
+	if f.LBRating > 0 {
+		text += fmt.Sprintf("\n%s %.2f on letterboxd", stars(f.LBRating), f.LBRating)
+	}
 	if f.Overview != "" {
 		text += "\n\n" + f.Overview
 	}
