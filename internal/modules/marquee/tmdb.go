@@ -27,6 +27,7 @@ type Film struct {
 	Director string   `json:"director,omitempty"`
 	Cast     []string `json:"cast,omitempty"`
 	Poster   string   `json:"poster,omitempty"`   // TMDB path, "/abc.jpg"
+	Logo     string   `json:"logo,omitempty"`     // square title art, TMDB path
 	Backdrop string   `json:"backdrop,omitempty"` // TMDB path
 	Score    float64  `json:"score,omitempty"`    // TMDB's, out of 10
 	Trailer  string   `json:"trailer,omitempty"`  // a YouTube key
@@ -52,6 +53,16 @@ func tmdbImage(path, size string) string {
 		return ""
 	}
 	return imageBase + size + path
+}
+
+// ArtURL is the art a card sets beside its text: Discord shows it square,
+// so square title art when TMDB has some, which a square shows whole, and
+// the poster otherwise.
+func (f Film) ArtURL() string {
+	if f.Logo != "" {
+		return tmdbImage(f.Logo, "w300")
+	}
+	return f.PosterURL()
 }
 
 // PosterURL and BackdropURL are the film's art at the sizes a card shows.
@@ -171,6 +182,13 @@ type raw struct {
 			Job  string `json:"job"`
 		} `json:"crew"`
 	} `json:"credits"`
+	Images struct {
+		Logos []struct {
+			Path   string  `json:"file_path"`
+			Aspect float64 `json:"aspect_ratio"`
+			Votes  float64 `json:"vote_average"`
+		} `json:"logos"`
+	} `json:"images"`
 	Videos struct {
 		Results []struct {
 			Site     string `json:"site"`
@@ -200,6 +218,14 @@ func (r raw) film() Film {
 			break
 		}
 		f.Cast = append(f.Cast, c.Name)
+	}
+	// Title art near square (3:4 to 4:3), the best voted: a square shows it
+	// whole, where a wide logo would be cut as the poster is.
+	var votes float64
+	for _, l := range r.Images.Logos {
+		if l.Aspect >= 0.75 && l.Aspect <= 4.0/3 && (f.Logo == "" || l.Votes > votes) {
+			f.Logo, votes = l.Path, l.Votes
+		}
 	}
 	// An official YouTube trailer first, then any trailer, then a teaser.
 	best := 0
@@ -266,7 +292,7 @@ func (t *tmdb) search(ctx context.Context, q string) ([]Film, error) {
 // film is one film in full: credits and trailer included.
 func (t *tmdb) film(ctx context.Context, id int64) (Film, error) {
 	var r raw
-	if err := t.get(ctx, "/movie/"+strconv.FormatInt(id, 10), url.Values{"append_to_response": {"credits,videos"}}, &r); err != nil {
+	if err := t.get(ctx, "/movie/"+strconv.FormatInt(id, 10), url.Values{"append_to_response": {"credits,videos,images"}, "include_image_language": {"en,null"}}, &r); err != nil {
 		return Film{}, err
 	}
 	if r.ID == 0 || r.Adult {

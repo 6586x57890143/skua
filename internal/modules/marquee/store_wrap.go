@@ -201,7 +201,7 @@ func history(ctx context.Context, db DB, guild, host snowflake.ID, limit int) ([
 	for rows.Next() {
 		var s shownNight
 		var g, h, v, c, card, ev, th, wr int64
-		if err := rows.Scan(&s.id, &g, &h, &s.film, &s.start, &s.end, &v, &c, &card, &ev, &th, &wr, &s.state, &s.came, &s.avg, &s.rated); err != nil {
+		if err := rows.Scan(&s.id, &g, &h, &s.film, &s.start, &s.end, &v, &c, &card, &ev, &th, &wr, &s.state, &s.reminded, &s.came, &s.avg, &s.rated); err != nil {
 			return nil, err
 		}
 		s.guild, s.host, s.voice, s.channel = snowflake.ID(g), snowflake.ID(h), snowflake.ID(v), snowflake.ID(c)

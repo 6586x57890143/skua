@@ -138,6 +138,8 @@ type fake struct {
 	failThread error
 	features   []discord.GuildFeature
 	failAdd    error
+	interested []discord.User
+	closedDMs  map[snowflake.ID]bool
 	made       []discord.RoleCreate
 	deleted    int
 	guildRoles []discord.Role
@@ -152,6 +154,9 @@ func (f *fake) CreateMessage(ch snowflake.ID, m discord.MessageCreate, _ ...rest
 	defer f.mu.Unlock()
 	if f.failPost != nil {
 		return nil, f.failPost
+	}
+	if f.closedDMs[ch] {
+		return nil, forbiddenErr()
 	}
 	f.posts, f.postedTo = append(f.posts, m), append(f.postedTo, ch)
 	return &discord.Message{ID: f.id(), ChannelID: ch}, nil
@@ -252,6 +257,24 @@ func (f *fake) GetGuild(guild snowflake.ID, _ bool, _ ...rest.RequestOpt) (*disc
 	return &discord.RestGuild{Guild: discord.Guild{ID: guild, Features: f.features}}, nil
 }
 
+func (f *fake) GetGuildScheduledEventUsers(_, _ snowflake.ID, _ bool, _, after snowflake.ID, _ int, _ ...rest.RequestOpt) ([]discord.GuildScheduledEventUser, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []discord.GuildScheduledEventUser
+	for _, u := range f.interested {
+		if u.ID > after {
+			out = append(out, discord.GuildScheduledEventUser{User: u})
+		}
+	}
+	return out, nil
+}
+
+func (f *fake) CreateDMChannel(user snowflake.ID, _ ...rest.RequestOpt) (*discord.DMChannel, error) {
+	var ch discord.DMChannel
+	err := json.Unmarshal([]byte(`{"id":"`+strconv.FormatUint(uint64(user)+500000, 10)+`","type":1}`), &ch)
+	return &ch, err
+}
+
 func (f *fake) GetGuildChannels(snowflake.ID, ...rest.RequestOpt) ([]discord.GuildChannel, error) {
 	return f.channels, nil
 }
@@ -299,7 +322,7 @@ func newTable(t *testing.T) *table {
 func (tb *table) setUp(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	s := settings{channel: channelID, movieRole: movieRole, need: 3, of: 5}
+	s := settings{channel: channelID, movieRole: movieRole, need: 3, of: 5, remind: 60}
 	if err := saveSettings(ctx, tb.db, guildID, s); err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +560,7 @@ func TestWhenChoices(t *testing.T) {
 func TestSettingsAndHosts(t *testing.T) {
 	tb := newTable(t)
 	// No channel: nights can't be scheduled, and /help says to pick one.
-	if r := tb.m.Report(guildID); len(r.Controls) != 4 || !strings.Contains(strings.Join(r.Notes, ""), "no movie channel") {
+	if r := tb.m.Report(guildID); len(r.Controls) != 5 || !strings.Contains(strings.Join(r.Notes, ""), "no movie channel") {
 		t.Fatalf("%+v", r)
 	}
 	if _, err := tb.run(t, sub("night", []any{opt("film", 3, "tmdb:550"), opt("when", 3, at(tb.clock.Add(time.Hour)))}, admin)); err == nil || !strings.Contains(err.Error(), "movie channel") {

@@ -42,9 +42,14 @@ func (m *Module) controls(guild snowflake.ID, s settings) []discord.ContainerSub
 			Default: s.need == b[0] && s.of == b[1],
 		})
 	}
+	var leads []discord.StringSelectMenuOption
+	for _, r := range reminds {
+		leads = append(leads, discord.StringSelectMenuOption{Label: remindLabel(r), Value: strconv.Itoa(r), Default: s.remind == r})
+	}
 	return []discord.ContainerSubComponent{
 		discord.NewActionRow(channel), discord.NewActionRow(role), discord.NewActionRow(enjoyer),
 		discord.NewActionRow(discord.NewStringSelectMenu(id+":streak", "how often an enjoyer comes", bars...)),
+		discord.NewActionRow(discord.NewStringSelectMenu(id+":remind", "when to remind who's interested", leads...)),
 	}
 }
 
@@ -99,6 +104,20 @@ func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCrea
 		}
 		s.need, s.of = n, o
 		text = "✓ an enjoyer comes to " + need + " of the last " + of + " nights; it's counted again after the next one"
+	case "remind":
+		d, ok := e.Data.(discord.StringSelectMenuInteractionData)
+		if !ok || len(d.Values) != 1 {
+			return core.Tell("that control is from an older skua")
+		}
+		r, err := strconv.Atoi(d.Values[0])
+		if err != nil || !slices.Contains(reminds, r) {
+			return core.Tell("that control is from an older skua")
+		}
+		s.remind = r
+		text = "✓ skua won't remind anyone; the role pings still go"
+		if r > 0 {
+			text = "✓ " + remindLabel(r) + " a night, in a dm"
+		}
 	case "movierole":
 		d, ok := e.Data.(discord.RoleSelectMenuInteractionData)
 		if !ok {

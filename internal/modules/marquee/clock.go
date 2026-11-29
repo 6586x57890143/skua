@@ -88,7 +88,11 @@ func (m *Module) due(ctx context.Context) {
 		if m.busy[n.id] {
 			continue
 		}
-		if (n.state == scheduled && !now.Before(n.start)) || (n.state == live && !now.Before(n.end)) {
+		s, ok := m.set[n.guild]
+		if !ok {
+			s = defaults()
+		}
+		if (n.state == scheduled && !now.Before(n.start)) || (n.state == live && !now.Before(n.end)) || dueReminder(n, s, now) {
 			m.busy[n.id] = true
 			steps = append(steps, n)
 		}
@@ -97,7 +101,8 @@ func (m *Module) due(ctx context.Context) {
 	for _, n := range steps {
 		go func() {
 			defer m.release(n.id)
-			sctx, cancel := context.WithTimeout(ctx, time.Minute)
+			// A reminder is a dm to each of up to a hundred members.
+			sctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 			defer cancel()
 			if err := m.step(sctx, n); err != nil && !errors.Is(err, errGone) {
 				m.log.Warn("marquee: moving a night on", "night", n.id, "err", err)
@@ -112,7 +117,11 @@ func (m *Module) step(ctx context.Context, n night) error {
 	if m.client() == nil {
 		return nil
 	}
-	if n.state == scheduled && m.now().Before(n.end) {
+	now := m.now()
+	if n.state == scheduled && now.Before(n.start) {
+		return m.remindInterested(ctx, n)
+	}
+	if n.state == scheduled && now.Before(n.end) {
 		return m.begin(ctx, n)
 	}
 	return m.finish(ctx, n)

@@ -106,8 +106,8 @@ func filmHead(what string, f Film) discord.ContainerSubComponent {
 	if facts != "" {
 		texts = append(texts, discord.NewTextDisplay(facts))
 	}
-	if p := f.PosterURL(); p != "" {
-		return discord.NewSection(texts...).WithAccessory(discord.NewThumbnail(p).WithDescription(f.Name() + " poster"))
+	if p := f.ArtURL(); p != "" {
+		return discord.NewSection(texts...).WithAccessory(discord.NewThumbnail(p).WithDescription(f.Name()))
 	}
 	var b strings.Builder
 	for i, t := range texts {
@@ -132,8 +132,8 @@ func still(f Film) []discord.ContainerSubComponent {
 
 // withPoster is text beside the film's poster, or the text alone.
 func withPoster(text string, f Film) discord.ContainerSubComponent {
-	if p := f.PosterURL(); p != "" {
-		return discord.NewSection(discord.NewTextDisplay(text)).WithAccessory(discord.NewThumbnail(p).WithDescription(f.Name() + " poster"))
+	if p := f.ArtURL(); p != "" {
+		return discord.NewSection(discord.NewTextDisplay(text)).WithAccessory(discord.NewThumbnail(p).WithDescription(f.Name()))
 	}
 	return discord.NewTextDisplay(text)
 }

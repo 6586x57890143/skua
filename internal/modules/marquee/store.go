@@ -22,9 +22,12 @@ type DB interface {
 type settings struct {
 	channel, movieRole, enjoyerRole snowflake.ID
 	need, of                        int
+	// remind is how many minutes before a night skua reminds whoever is
+	// interested in its event, 0 for never.
+	remind int
 }
 
-func defaults() settings { return settings{need: 3, of: 5} }
+func defaults() settings { return settings{need: 3, of: 5, remind: 60} }
 
 // night is one movie night.
 type night struct {
@@ -37,6 +40,7 @@ type night struct {
 	card, event snowflake.ID
 	thread      snowflake.ID
 	wrap        snowflake.ID // the card posted when it ended
+	reminded    bool         // whoever was interested has been reminded
 	state       string       // scheduled, live, done, cancelled, missed
 }
 
@@ -51,27 +55,27 @@ const (
 )
 
 func loadSettings(ctx context.Context, db DB) (map[snowflake.ID]settings, error) {
-	rows, err := db.Query(ctx, `select guild_id, channel_id, movie_role, enjoyer_role, need, of_last from marquee_guild`)
+	rows, err := db.Query(ctx, `select guild_id, channel_id, movie_role, enjoyer_role, need, of_last, remind_minutes from marquee_guild`)
 	if err != nil {
 		return nil, err
 	}
 	out := map[snowflake.ID]settings{}
 	for rows.Next() {
 		var g, c, mr, er int64
-		var need, of int16
-		if err := rows.Scan(&g, &c, &mr, &er, &need, &of); err != nil {
+		var need, of, remind int16
+		if err := rows.Scan(&g, &c, &mr, &er, &need, &of, &remind); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		out[snowflake.ID(g)] = settings{channel: snowflake.ID(c), movieRole: snowflake.ID(mr), enjoyerRole: snowflake.ID(er), need: int(need), of: int(of)}
+		out[snowflake.ID(g)] = settings{channel: snowflake.ID(c), movieRole: snowflake.ID(mr), enjoyerRole: snowflake.ID(er), need: int(need), of: int(of), remind: int(remind)}
 	}
 	return out, rows.Err()
 }
 
 func saveSettings(ctx context.Context, db DB, guild snowflake.ID, s settings) error {
-	_, err := db.Exec(ctx, `insert into marquee_guild (guild_id, channel_id, movie_role, enjoyer_role, need, of_last) values ($1, $2, $3, $4, $5, $6)
-		on conflict (guild_id) do update set channel_id = $2, movie_role = $3, enjoyer_role = $4, need = $5, of_last = $6`,
-		int64(guild), int64(s.channel), int64(s.movieRole), int64(s.enjoyerRole), s.need, s.of)
+	_, err := db.Exec(ctx, `insert into marquee_guild (guild_id, channel_id, movie_role, enjoyer_role, need, of_last, remind_minutes) values ($1, $2, $3, $4, $5, $6, $7)
+		on conflict (guild_id) do update set channel_id = $2, movie_role = $3, enjoyer_role = $4, need = $5, of_last = $6, remind_minutes = $7`,
+		int64(guild), int64(s.channel), int64(s.movieRole), int64(s.enjoyerRole), s.need, s.of, s.remind)
 	return err
 }
 
@@ -107,12 +111,12 @@ func dropHost(ctx context.Context, db DB, guild, user snowflake.ID) error {
 	return err
 }
 
-const nightCols = `id, guild_id, host_id, tmdb_id, start_at, end_at, voice_id, channel_id, card_id, event_id, thread_id, wrap_id, state`
+const nightCols = `id, guild_id, host_id, tmdb_id, start_at, end_at, voice_id, channel_id, card_id, event_id, thread_id, wrap_id, state, reminded_at is not null`
 
 func scanNight(row pgx.Row) (night, error) {
 	var n night
 	var g, h, v, c, card, ev, th, wr int64
-	err := row.Scan(&n.id, &g, &h, &n.film, &n.start, &n.end, &v, &c, &card, &ev, &th, &wr, &n.state)
+	err := row.Scan(&n.id, &g, &h, &n.film, &n.start, &n.end, &v, &c, &card, &ev, &th, &wr, &n.state, &n.reminded)
 	n.guild, n.host, n.voice, n.channel = snowflake.ID(g), snowflake.ID(h), snowflake.ID(v), snowflake.ID(c)
 	n.card, n.event, n.thread, n.wrap = snowflake.ID(card), snowflake.ID(ev), snowflake.ID(th), snowflake.ID(wr)
 	return n, err
