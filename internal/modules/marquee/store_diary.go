@@ -7,6 +7,7 @@ import (
 
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // feedState is a diary feed due a read.
@@ -46,16 +47,21 @@ func keepDiary(ctx context.Context, db DB, name string, entries []entry) ([]entr
 			v := float32(e.rating)
 			r = &v
 		}
-		var inserted bool
-		err := db.QueryRow(ctx, `insert into marquee_diary (name, guid, tmdb_id, watched_on, rating, liked, rewatch) values ($1, $2, $3, $4, $5, $6, $7)
-			on conflict (name, guid) do update set tmdb_id = $3, watched_on = $4, rating = $5, liked = $6, rewatch = $7
-			returning (xmax = 0)`, name, e.guid, e.film, e.watched, r, e.liked, e.rewatch).Scan(&inserted)
+		// A row comes back only when it's new or changed (a rating edited on
+		// letterboxd): an entry read again as it was is nothing to redraw.
+		var got bool
+		err := db.QueryRow(ctx, `insert into marquee_diary (name, guid, tmdb_id, watched_on, rating, liked, rewatch) values ($1, $2, $3, $4::date, $5, $6, $7)
+			on conflict (name, guid) do update set tmdb_id = $3, watched_on = $4::date, rating = $5, liked = $6, rewatch = $7
+			where (marquee_diary.tmdb_id, marquee_diary.watched_on, marquee_diary.rating, marquee_diary.liked, marquee_diary.rewatch)
+				is distinct from (excluded.tmdb_id, excluded.watched_on, excluded.rating, excluded.liked, excluded.rewatch)
+			returning true`, name, e.guid, e.film, day(e.watched), r, e.liked, e.rewatch).Scan(&got)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		if inserted {
-			fresh = append(fresh, e)
-		}
+		fresh = append(fresh, e)
 	}
 	return fresh, nil
 }
@@ -73,6 +79,13 @@ func link(ctx context.Context, db DB, guild, user snowflake.ID, name string, at 
 	}
 	_, err = db.Exec(ctx, `insert into marquee_lb (guild_id, user_id, name, linked) values ($1, $2, $3, $4)
 		on conflict (guild_id, user_id) do update set name = $3, linked = $4`, int64(guild), int64(user), name, at)
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "23505" {
+		// Someone took the name between the look and the link.
+		if err := db.QueryRow(ctx, `select user_id from marquee_lb where guild_id = $1 and name = $2`, int64(guild), name).Scan(&holder); err != nil {
+			return 0, err
+		}
+		return snowflake.ID(holder), nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -81,10 +94,34 @@ func link(ctx context.Context, db DB, guild, user snowflake.ID, name string, at 
 	return 0, err
 }
 
-func unlink(ctx context.Context, db DB, guild, user snowflake.ID) error {
-	_, err := db.Exec(ctx, `delete from marquee_lb where guild_id = $1 and user_id = $2`, int64(guild), int64(user))
-	return err
+// unlink is whether there was a link to take away.
+func unlink(ctx context.Context, db DB, guild, user snowflake.ID) (bool, error) {
+	tag, err := db.Exec(ctx, `delete from marquee_lb where guild_id = $1 and user_id = $2`, int64(guild), int64(user))
+	return tag.RowsAffected() > 0, err
 }
+
+// linkedCounts is how many members link letterboxd in each server.
+func linkedCounts(ctx context.Context, db DB) (map[snowflake.ID]int, error) {
+	rows, err := db.Query(ctx, `select guild_id, count(*) from marquee_lb group by guild_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[snowflake.ID]int{}
+	for rows.Next() {
+		var g int64
+		var n int
+		if err := rows.Scan(&g, &n); err != nil {
+			return nil, err
+		}
+		out[snowflake.ID(g)] = n
+	}
+	return out, rows.Err()
+}
+
+// day is a time's date in UTC, as a date the database takes whatever its
+// session's zone.
+func day(t time.Time) string { return t.UTC().Format("2006-01-02") }
 
 // diaryLine is a linked member's letterboxd entry for a film.
 type diaryLine struct {
@@ -94,12 +131,12 @@ type diaryLine struct {
 }
 
 // diaryFor is what a server's linked members logged of a film on
-// letterboxd within a day of day, each member's latest.
-func diaryFor(ctx context.Context, db DB, guild snowflake.ID, film int64, day time.Time) ([]diaryLine, error) {
+// letterboxd within a day of on, each member's latest.
+func diaryFor(ctx context.Context, db DB, guild snowflake.ID, film int64, on time.Time) ([]diaryLine, error) {
 	rows, err := db.Query(ctx, `select distinct on (l.user_id) l.user_id, coalesce(d.rating, 0)::float8, d.liked
 		from marquee_lb l join marquee_diary d on d.name = l.name
 		where l.guild_id = $1 and d.tmdb_id = $2 and d.watched_on between ($3::date - 1) and ($3::date + 1)
-		order by l.user_id, d.watched_on desc`, int64(guild), film, day)
+		order by l.user_id, d.watched_on desc`, int64(guild), film, day(on))
 	if err != nil {
 		return nil, err
 	}
@@ -131,11 +168,11 @@ func lbHere(ctx context.Context, db DB, guild snowflake.ID, film int64) (avg flo
 // nightsLogged are the shown nights a diary entry belongs to: the same
 // film within a day, in a server where the name is linked, with a wrap card
 // to redraw.
-func nightsLogged(ctx context.Context, db DB, name string, film int64, day time.Time) ([]night, error) {
+func nightsLogged(ctx context.Context, db DB, name string, film int64, on time.Time) ([]night, error) {
 	rows, err := db.Query(ctx, `select `+prefixed("n.", nightCols)+` from marquee_night n
 		where n.state = 'done' and n.wrap_id <> 0 and n.tmdb_id = $2
-		and n.start_at::date between ($3::date - 1) and ($3::date + 1)
-		and exists (select 1 from marquee_lb l where l.guild_id = n.guild_id and l.name = $1)`, name, film, day)
+		and (n.start_at at time zone 'UTC')::date between ($3::date - 1) and ($3::date + 1)
+		and exists (select 1 from marquee_lb l where l.guild_id = n.guild_id and l.name = $1)`, name, film, day(on))
 	if err != nil {
 		return nil, err
 	}

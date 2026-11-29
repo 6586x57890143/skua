@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/disgoorg/snowflake/v2"
 )
 
 func TestParseFeed(t *testing.T) {
@@ -131,9 +133,50 @@ func TestDiaryOnTheWrapCard(t *testing.T) {
 	if last := textOf(*tb.r.edits[len(tb.r.edits)-1].Components); !strings.Contains(last, "**on letterboxd** <@201> ★★★★½ ♥") {
 		t.Fatal(last)
 	}
-	// Kept again, nothing new.
-	if fresh, err := keepDiary(ctx, tb.db, "tester", []entry{{guid: "letterboxd-watch-1001", film: 550, watched: tb.clock, rating: 4.5, liked: true}}); err != nil || len(fresh) != 0 {
+	// Read again as it was: nothing to redraw. Its rating edited: redrawn.
+	same := entry{guid: "letterboxd-watch-1001", film: 550, watched: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), rating: 4.5, liked: true, rewatch: true}
+	if fresh, err := keepDiary(ctx, tb.db, "tester", []entry{same}); err != nil || len(fresh) != 0 {
 		t.Fatalf("%v %+v", err, fresh)
+	}
+	same.rating = 3
+	if fresh, err := keepDiary(ctx, tb.db, "tester", []entry{same}); err != nil || len(fresh) != 1 {
+		t.Fatalf("%v %+v", err, fresh)
+	}
+}
+
+// Linked after the night, what the member logged before shows on its card.
+func TestLinkedAfterTheNight(t *testing.T) {
+	tb := newTable(t)
+	tb.setUp(t)
+	tb.clock = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	tb.watchNight(t, ann)
+	// The diary was read for another server already: nothing in it is new.
+	if _, err := keepDiary(context.Background(), tb.db, "tester", []entry{{guid: "letterboxd-watch-1001", film: 550, watched: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), rating: 4.5, liked: true, rewatch: true}}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(tb.r.edits)
+	if _, err := tb.run(t, sub("letterboxd", []any{opt("name", 3, "tester")}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if len(tb.r.edits) == before {
+		t.Fatal("the card wasn't redrawn")
+	}
+	if last := textOf(*tb.r.edits[len(tb.r.edits)-1].Components); !strings.Contains(last, "**on letterboxd** <@5> ★★★★½ ♥") {
+		t.Fatal(last)
+	}
+	// Linked here, letterboxd failing is said here; elsewhere not.
+	tb.m.lbTrouble = "letterboxd: down"
+	if r := tb.m.Report(guildID); !strings.Contains(strings.Join(r.Notes, ""), "letterboxd isn't answering") {
+		t.Fatalf("%+v", r.Notes)
+	}
+	if r := tb.m.Report(snowflake.ID(77777)); strings.Contains(strings.Join(r.Notes, ""), "letterboxd") {
+		t.Fatalf("%+v", r.Notes)
+	}
+	if _, err := tb.run(t, sub("letterboxd", []any{opt("name", 3, "off")}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if r := tb.m.Report(guildID); strings.Contains(strings.Join(r.Notes, ""), "letterboxd") {
+		t.Fatalf("unlinked, still told: %+v", r.Notes)
 	}
 }
 
@@ -162,7 +205,9 @@ func TestGoneFeed(t *testing.T) {
 	if _, err := link(ctx, tb.db, guildID, bo, "broken", tb.clock); err != nil {
 		t.Fatal(err)
 	}
-	tb.clock = tb.clock.Add(feedGap)
+	tb.m.mu.Lock()
+	tb.m.linked[guildID]++
+	tb.m.mu.Unlock()
 	tb.m.readFeeds(ctx)
 	if r := tb.m.Report(guildID); !strings.Contains(strings.Join(r.Notes, ""), "letterboxd isn't answering") {
 		t.Fatalf("%+v", r.Notes)

@@ -54,10 +54,11 @@ type Module struct {
 	// reminding are the nights whose interested members are being dmed:
 	// apart from busy, so a night's own steps never wait on the dms.
 	reminding map[int64]bool
-	// fed is when letterboxd was last read, lbTrouble what it last said
-	// when it failed, "" when it answers.
-	fed       time.Time
+	// lbTrouble is what letterboxd last said when it failed, "" when it
+	// answers; linked how many members link letterboxd in each server, so
+	// only those servers hear of it.
 	lbTrouble string
+	linked    map[snowflake.ID]int
 	// trouble is the last thing that went wrong in a server, for /help.
 	trouble map[snowflake.ID]string
 	films   map[int64]Film
@@ -82,6 +83,9 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, key strin
 	}
 	var err error
 	if m.set, err = loadSettings(ctx, db); err != nil {
+		return nil, err
+	}
+	if m.linked, err = linkedCounts(ctx, db); err != nil {
 		return nil, err
 	}
 	if m.hosts, err = loadHosts(ctx, db); err != nil {
@@ -131,6 +135,9 @@ func (m *Module) Report(guild snowflake.ID) core.Report {
 		}
 	}
 	trouble, lbTrouble := m.trouble[guild], m.lbTrouble
+	if m.linked[guild] == 0 {
+		lbTrouble = ""
+	}
 	m.mu.Unlock()
 	r := core.Report{Controls: m.controls(guild, s)}
 	if s.channel == 0 {

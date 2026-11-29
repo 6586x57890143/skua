@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -101,7 +102,10 @@ func (t *tmdb) feed(ctx context.Context, name, etag, modified string) (entries [
 	}
 	res, err := t.http.Do(req)
 	if err != nil {
-		return nil, "", "", false, quiet("feed", err)
+		if ue, ok := errors.AsType[*url.Error](err); ok {
+			err = ue.Err
+		}
+		return nil, "", "", false, fmt.Errorf("letterboxd: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	switch {
@@ -119,17 +123,10 @@ func (t *tmdb) feed(ctx context.Context, name, etag, modified string) (entries [
 	return entries, res.Header.Get("ETag"), res.Header.Get("Last-Modified"), true, nil
 }
 
-// readFeeds reads the diary that's waited longest, if one is due; the run
-// loop calls it each tick, so feeds are read one at a time, feedGap apart.
+// readFeeds reads the diary that's waited longest, if one is due; the feed
+// loop calls it every feedGap, so feeds are read one at a time.
 func (m *Module) readFeeds(ctx context.Context) {
 	now := m.now()
-	m.mu.Lock()
-	if now.Sub(m.fed) < feedGap {
-		m.mu.Unlock()
-		return
-	}
-	m.fed = now
-	m.mu.Unlock()
 	f, ok, err := dueFeed(ctx, m.db, now.Add(-feedEvery))
 	if err != nil {
 		m.log.Warn("marquee: picking a diary to read", "err", err)
@@ -160,6 +157,8 @@ func (m *Module) readFeeds(ctx context.Context) {
 		fresh, err := keepDiary(ctx, m.db, f.name, entries)
 		if err != nil {
 			m.log.Warn("marquee: keeping a diary", "err", err)
+			// Tried: read again in its turn, from scratch.
+			_ = markFeed(ctx, m.db, f.name, "", "", now, false)
 			return
 		}
 		m.diaryArrived(ctx, f.name, fresh)
@@ -221,7 +220,7 @@ func (m *Module) linkCommand(ctx context.Context, e *events.ApplicationCommandIn
 	name = strings.TrimPrefix(strings.TrimPrefix(name, "https://letterboxd.com/"), "letterboxd.com/")
 	name = strings.Trim(name, "/")
 	if name == "off" {
-		if err := unlink(ctx, m.db, guild, user); err != nil {
+		if err := m.unlinked(ctx, guild, user); err != nil {
 			return err
 		}
 		return reply(e, brand.ColorOK, "✓ your letterboxd isn't linked here any more")
@@ -252,6 +251,14 @@ func (m *Module) linkCommand(ctx context.Context, e *events.ApplicationCommandIn
 	if _, err := keepDiary(ctx, m.db, name, entries); err != nil {
 		return err
 	}
+	m.mu.Lock()
+	if taken == 0 {
+		m.linked[guild]++
+	}
+	m.mu.Unlock()
+	// What they logged before linking belongs on the cards of the nights
+	// they watched, here as anywhere: all of it, not only what's new.
+	m.diaryArrived(ctx, name, entries)
 	if err := markFeed(ctx, m.db, name, tag, modified, m.now(), false); err != nil {
 		return err
 	}
@@ -266,8 +273,20 @@ func (m *Module) unlinkFor(ctx context.Context, e *events.ApplicationCommandInte
 	if m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only admins unlink someone else's letterboxd")
 	}
-	if err := unlink(ctx, m.db, *e.GuildID(), who); err != nil {
+	if err := m.unlinked(ctx, *e.GuildID(), who); err != nil {
 		return err
 	}
 	return reply(e, brand.ColorOK, "✓ <@"+who.String()+">'s letterboxd isn't linked here any more")
+}
+
+// unlinked unlinks a member's letterboxd in a server.
+func (m *Module) unlinked(ctx context.Context, guild, user snowflake.ID) error {
+	was, err := unlink(ctx, m.db, guild, user)
+	if err != nil || !was {
+		return err
+	}
+	m.mu.Lock()
+	m.linked[guild]--
+	m.mu.Unlock()
+	return nil
 }
