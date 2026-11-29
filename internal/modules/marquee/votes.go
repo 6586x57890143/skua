@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/disgoorg/disgo/discord"
@@ -27,12 +28,14 @@ const (
 	// voteFor is how long a vote runs when its opener doesn't say.
 	voteFor = 24 * time.Hour
 	// tallyEvery is the most often a vote's card is redrawn as votes come
-	// in: a busy vote is redrawn once a few seconds, not once a vote.
-	tallyEvery = 3 * time.Second
+	// in: a busy vote is redrawn once every ten seconds, not once a vote.
+	tallyEvery = 10 * time.Second
 	// vscheduleID is the form that schedules a vote's winner.
 	vscheduleID = "marquee-vsched"
-	// voteClosed is a vote that's done.
-	voteClosed = "closed"
+	// voteClosed is a vote that's done; voteScheduled one whose winner is
+	// a night now.
+	voteClosed    = "closed"
+	voteScheduled = "scheduled"
 )
 
 // wantCommand is /movie want: a film onto your watchlist here, or off it.
@@ -216,6 +219,9 @@ func (m *Module) startVote(ctx context.Context, guild, opener snowflake.ID, pick
 	if len(films) < 2 {
 		return brand.Card(brand.ColorWarn, "marquee", "", "a vote needs two films or more: pick them, or put more on the watchlist with /movie want")
 	}
+	if err := m.guard.Allow(guild, guard.MessageSend); err != nil {
+		return brand.Card(brand.ColorWarn, "marquee", "", "skua has posted too much here this hour; try again in a bit")
+	}
 	ids := make([]int64, len(films))
 	for i, f := range films {
 		ids[i] = f.ID
@@ -223,9 +229,6 @@ func (m *Module) startVote(ctx context.Context, guild, opener snowflake.ID, pick
 	v, err := openVote(ctx, m.db, vote{guild: guild, channel: s.channel, opener: opener, closes: closes, films: ids})
 	if err != nil {
 		return tellOr(err, "skua couldn't keep that vote")
-	}
-	if err := m.guard.Allow(guild, guard.MessageSend); err != nil {
-		return brand.Card(brand.ColorWarn, "marquee", "", "skua has posted too much here this hour; try again in a bit")
 	}
 	msg, err := m.client().CreateMessage(s.channel, discord.MessageCreate{
 		Components: []discord.LayoutComponent{voteCard(v, films, nil)}, Flags: discord.MessageFlagIsComponentsV2, AllowedMentions: core.NoPings(),
@@ -251,9 +254,10 @@ func voteCard(v vote, films []Film, counts map[int64]int) discord.ContainerCompo
 	for _, n := range counts {
 		total += n
 	}
+	decided := v.state == voteClosed || v.state == voteScheduled
 	what, color := "vote", brand.ColorInfo
 	title := "### what's next?"
-	if v.state == voteClosed {
+	if decided {
 		what, color = "voted", brand.ColorOK
 		title = "### nobody voted"
 		for _, f := range films {
@@ -270,19 +274,22 @@ func voteCard(v vote, films []Film, counts map[int64]int) discord.ContainerCompo
 			l += "\n-# " + a
 		}
 		l += "\n" + bar(n, total) + " " + strconv.Itoa(n)
-		if v.state == voteClosed && f.ID == v.winner {
+		if decided && f.ID == v.winner {
 			l += " " + brand.Mention("mq_star")
 		}
 		lines = append(lines, l)
 	}
 	tail := fmt.Sprintf("-# closes %s · one vote each, change it any time · %d %s so far", stamp(v.closes), total, plural(total, "vote", "votes"))
-	if v.state == voteClosed {
+	if decided {
 		tail = fmt.Sprintf("-# closed with %d %s", total, plural(total, "vote", "votes"))
+	}
+	if v.state == voteScheduled {
+		tail += " · scheduled"
 	}
 	// Open, every film's poster; decided, the winner's still, full width.
 	items := make([]discord.MediaGalleryItem, 0, len(films))
 	for _, f := range films {
-		if v.state == voteClosed && v.winner != 0 {
+		if decided && v.winner != 0 {
 			if b := f.BackdropURL(); b != "" && f.ID == v.winner {
 				items = append(items, discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: b}, Description: "a still from " + f.Name()})
 			}
@@ -298,8 +305,8 @@ func voteCard(v vote, films []Film, counts map[int64]int) discord.ContainerCompo
 	}
 	parts = append(parts, discord.NewTextDisplay(strings.Join(lines, "\n")), divider(), discord.NewTextDisplay(tail))
 	vid := strconv.FormatInt(v.id, 10)
-	if v.state == voteClosed {
-		if v.winner != 0 {
+	if decided {
+		if v.state == voteClosed && v.winner != 0 {
 			parts = append(parts, discord.NewActionRow(discord.NewPrimaryButton("schedule it", id+":vsched:"+vid).WithEmoji(emojiOf("mq_clap"))))
 		}
 		return discord.NewContainer(parts...).WithAccentColor(color)
@@ -392,23 +399,33 @@ func (m *Module) retally(vid int64) {
 		m.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		v, err := getVote(ctx, m.db, vid)
-		if err == nil {
-			m.redrawVote(ctx, v)
-		}
+		m.redrawVote(ctx, vid)
 	})
 }
 
-// redrawVote edits a vote's card to how it stands.
-func (m *Module) redrawVote(ctx context.Context, v vote) {
-	if v.card == 0 || m.guard.Allow(v.guild, guard.MessageSend) != nil {
-		return
+// redrawVote edits a vote's card to how it stands, read fresh under the
+// vote's own lock, so a slow redraw of it open never lands over it closed.
+// It's whether the card now shows it (or is gone).
+func (m *Module) redrawVote(ctx context.Context, vid int64) bool {
+	mu, _ := m.voteEdits.LoadOrStore(vid, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+	v, err := getVote(ctx, m.db, vid)
+	if err != nil {
+		m.log.Warn("marquee: reading a vote", "err", err)
+		return false
+	}
+	if v.card == 0 {
+		return true
+	}
+	if m.guard.Allow(v.guild, guard.VoteEdit) != nil {
+		return false
 	}
 	films := m.filmsOf(ctx, v.films)
 	counts, err := tally(ctx, m.db, v.id)
 	if err != nil {
 		m.log.Warn("marquee: counting a vote", "err", err)
-		return
+		return false
 	}
 	_, err = m.client().UpdateMessage(v.channel, v.card, discord.MessageUpdate{
 		Components: &[]discord.LayoutComponent{voteCard(v, films, counts)}, AllowedMentions: core.NoPings(),
@@ -416,7 +433,9 @@ func (m *Module) redrawVote(ctx context.Context, v vote) {
 	m.guard.Report(v.guild, guard.Struggling(err))
 	if err != nil && !gone(err) {
 		m.log.Warn("marquee: redrawing a vote", "err", err)
+		return false
 	}
+	return true
 }
 
 // filmsOf are films by id, a placeholder for one TMDB won't give.
@@ -446,8 +465,12 @@ func (m *Module) endVote(ctx context.Context, v vote) error {
 	if err != nil {
 		return err
 	}
-	m.dropVote(v.id)
-	m.redrawVote(ctx, v)
+	if m.redrawVote(ctx, v.id) {
+		m.dropVote(v.id)
+	} else {
+		// Closed but not drawn so: the clock tries again until it is.
+		m.holdVote(v)
+	}
 	return nil
 }
 
@@ -545,11 +568,24 @@ func (m *Module) vscheduled(ctx context.Context, e *events.ModalSubmitInteractio
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
+	ok, err = claimSchedule(ctx, m.db, v.id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorNotice, "marquee", "", "that winner is scheduled already"))
+	}
 	f, err := m.film(ctx, v.winner)
 	if err != nil {
+		_ = unclaimSchedule(ctx, m.db, v.id)
 		return m.answer(ctx, e.ApplicationID(), e.Token(), tellOr(err, "skua couldn't reach tmdb; try again in a bit"))
 	}
-	return m.answer(ctx, e.ApplicationID(), e.Token(), m.nightFor(ctx, v.guild, e.User().ID, f, rd.At, voice))
+	n, card := m.nightMade(ctx, v.guild, e.User().ID, f, rd.At, voice)
+	if n == 0 {
+		_ = unclaimSchedule(ctx, m.db, v.id)
+	}
+	m.redrawVote(ctx, v.id)
+	return m.answer(ctx, e.ApplicationID(), e.Token(), card)
 }
 
 // holdVote keeps an open vote on the clock; dropVote takes it off.
@@ -571,7 +607,7 @@ func (m *Module) dueVotes(ctx context.Context) {
 	m.mu.Lock()
 	var due []vote
 	for _, v := range m.votes {
-		if !now.Before(v.closes) && !m.closing[v.id] {
+		if (v.state == voteClosed || !now.Before(v.closes)) && !m.closing[v.id] {
 			m.closing[v.id] = true
 			due = append(due, v)
 		}
@@ -586,6 +622,12 @@ func (m *Module) dueVotes(ctx context.Context) {
 			}()
 			vctx, cancel := context.WithTimeout(ctx, time.Minute)
 			defer cancel()
+			if v.state == voteClosed {
+				if m.redrawVote(vctx, v.id) {
+					m.dropVote(v.id)
+				}
+				return
+			}
 			err := m.endVote(vctx, v)
 			switch {
 			case errors.Is(err, errGone):

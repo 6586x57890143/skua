@@ -1201,6 +1201,10 @@ func TestSuggest(t *testing.T) {
 	if len(got) != 1 || got[0].(discord.AutocompleteChoiceString).Value != "tmdb:550" {
 		t.Fatalf("%+v", got)
 	}
+	// A vote's films are films too.
+	if got := ask("a", []any{opt("a", 3, "fight")}); len(got) != 1 || got[0].(discord.AutocompleteChoiceString).Value != "tmdb:550" {
+		t.Fatalf("%+v", got)
+	}
 	if got := ask("zone", []any{opt("zone", 3, "berlin")}); len(got) == 0 {
 		t.Fatal("no zones")
 	}

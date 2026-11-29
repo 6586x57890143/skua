@@ -16,7 +16,7 @@ create table marquee_vote (
 	card_id    bigint      not null default 0,
 	opener_id  bigint      not null,
 	closes_at  timestamptz not null,
-	state      text        not null default 'open', -- open, closed
+	state      text        not null default 'open', -- open, closed, scheduled
 	winner     bigint      not null default 0
 );
 create index marquee_vote_open on marquee_vote (closes_at) where state = 'open';

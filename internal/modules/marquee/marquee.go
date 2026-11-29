@@ -64,7 +64,9 @@ type Module struct {
 	votes    map[int64]vote
 	closing  map[int64]bool
 	tallying map[int64]bool
-	after    func(time.Duration, func()) *time.Timer
+	// voteEdits holds a lock per vote, so its card is edited one at a time.
+	voteEdits sync.Map
+	after     func(time.Duration, func()) *time.Timer
 	// trouble is the last thing that went wrong in a server, for /help.
 	trouble map[snowflake.ID]string
 	films   map[int64]Film
@@ -302,7 +304,7 @@ func (m *Module) command(ctx context.Context, e *events.ApplicationCommandIntera
 	switch sub {
 	case "next":
 		return m.next(ctx, e)
-	case "film", "a", "b", "c", "d", "e":
+	case "film":
 		return m.filmCommand(ctx, e)
 	case "night":
 		return m.schedule(ctx, e)
@@ -381,7 +383,7 @@ func (m *Module) suggest(e *events.AutocompleteInteractionCreate) error {
 			tz = zoneOf(ctx, m.db, e.User().ID)
 		}
 		return e.AutocompleteResult(whenChoices(typed, tz, now))
-	case "film":
+	case "film", "a", "b", "c", "d", "e":
 		// Discord stops waiting at three seconds: a slow TMDB answers
 		// nothing rather than "loading options failed".
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

@@ -191,6 +191,17 @@ func TestVoteFromTheWatchlist(t *testing.T) {
 	if got := tb.said(*sent); !strings.Contains(got, "**Spirited Away (2001)** is on for") {
 		t.Fatal(got)
 	}
+	// Once: a second form finds it scheduled, and the card lost its button.
+	again, sent2 := coretest.Modal(t, vscheduleID+":"+strconv.FormatInt(vid, 10), map[string]string{"when": "tomorrow 9pm"}, nil)
+	if err := tb.m.vscheduled(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	if got := tb.said(*sent2); !strings.Contains(got, "scheduled already") {
+		t.Fatal(got)
+	}
+	if last := textOf(*tb.r.edits[len(tb.r.edits)-1].Components); !strings.Contains(last, "· scheduled") || strings.Contains(last, "schedule it") {
+		t.Fatal(last)
+	}
 	// Scheduled, it's off the watchlist.
 	if ws, _ := watchlist(ctx, tb.db, guildID, 5); len(ws) != 1 || ws[0].film != 550 {
 		t.Fatalf("%+v", ws)

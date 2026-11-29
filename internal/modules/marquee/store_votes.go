@@ -16,7 +16,8 @@ func want(ctx context.Context, db DB, guild, user snowflake.ID, film int64, at t
 	if err != nil || tag.RowsAffected() > 0 {
 		return false, err
 	}
-	_, err = db.Exec(ctx, `insert into marquee_watch (guild_id, tmdb_id, user_id, at) values ($1, $2, $3, $4)`, int64(guild), film, int64(user), at)
+	// A second press racing the first finds it on already: on is on.
+	_, err = db.Exec(ctx, `insert into marquee_watch (guild_id, tmdb_id, user_id, at) values ($1, $2, $3, $4) on conflict do nothing`, int64(guild), film, int64(user), at)
 	return err == nil, err
 }
 
@@ -178,4 +179,17 @@ func closeVote(ctx context.Context, db DB, id int64, winner int64) (vote, error)
 		return vote{}, err
 	}
 	return getVote(ctx, db, id)
+}
+
+// claimSchedule takes a closed vote's winner to schedule, once: of two
+// hosts pressing schedule it, one makes the night. unclaimSchedule gives it
+// back when the night couldn't be made.
+func claimSchedule(ctx context.Context, db DB, id int64) (bool, error) {
+	tag, err := db.Exec(ctx, `update marquee_vote set state = 'scheduled' where id = $1 and state = 'closed' and winner <> 0`, id)
+	return tag.RowsAffected() > 0, err
+}
+
+func unclaimSchedule(ctx context.Context, db DB, id int64) error {
+	_, err := db.Exec(ctx, `update marquee_vote set state = 'closed' where id = $1 and state = 'scheduled'`, id)
+	return err
 }

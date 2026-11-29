@@ -319,17 +319,19 @@ func (m *Module) schedule(ctx context.Context, e *events.ApplicationCommandInter
 	if err != nil {
 		return m.answer(ctx, e.ApplicationID(), e.Token(), tellOr(err, "skua couldn't reach tmdb; try again in a bit"))
 	}
-	return m.answer(ctx, e.ApplicationID(), e.Token(), m.nightFor(ctx, guild, host, f, rd.At, voice))
+	_, card := m.nightMade(ctx, guild, host, f, rd.At, voice)
+	return m.answer(ctx, e.ApplicationID(), e.Token(), card)
 }
 
-// nightFor makes a night and announces it, and is the card that answers
-// whoever asked: /movie night, or a vote's winner scheduled from its card.
-func (m *Module) nightFor(ctx context.Context, guild, host snowflake.ID, f Film, start time.Time, voice snowflake.ID) discord.ContainerComponent {
+// nightMade makes a night and announces it. It's the night's id, 0 when it
+// couldn't be made, and the card that answers whoever asked: /movie night,
+// or a vote's winner scheduled from its card.
+func (m *Module) nightMade(ctx context.Context, guild, host snowflake.ID, f Film, start time.Time, voice snowflake.ID) (int64, discord.ContainerComponent) {
 	s := m.settingsOf(guild)
 	n, err := insertNight(ctx, m.db, night{guild: guild, host: host, film: f.ID, start: start, end: start.Add(runtime(f) + slack), voice: voice, channel: s.channel})
 	if err != nil {
 		m.log.Warn("marquee: keeping a night", "err", err)
-		return tellOr(err, "skua couldn't keep that night; try again in a bit")
+		return 0, tellOr(err, "skua couldn't keep that night; try again in a bit")
 	}
 	n, err = m.announce(ctx, n, f)
 	if err != nil {
@@ -337,7 +339,7 @@ func (m *Module) nightFor(ctx context.Context, guild, host snowflake.ID, f Film,
 		if _, cerr := claim(ctx, m.db, n.id, scheduled, cancelled, m.now()); cerr != nil {
 			m.log.Warn("marquee: calling off a night that couldn't be posted", "err", cerr)
 		}
-		return tellOr(err, "skua couldn't post in <#"+s.channel.String()+">; she needs to see it and send messages there")
+		return 0, tellOr(err, "skua couldn't post in <#"+s.channel.String()+">; she needs to see it and send messages there")
 	}
 	m.hold(n)
 	// Shown, it's off the watchlist.
@@ -348,7 +350,7 @@ func (m *Module) nightFor(ctx context.Context, guild, host snowflake.ID, f Film,
 	if n.event == 0 {
 		text += "\n-# no event: skua needs manage events to make one"
 	}
-	return brand.Card(brand.ColorOK, "marquee", "", text)
+	return n.id, brand.Card(brand.ColorOK, "marquee", "", text)
 }
 
 // announce posts a night's card with its pings and makes its event.
