@@ -32,6 +32,7 @@ func (m *Module) run(ctx context.Context) {
 	m.mu.Lock()
 	m.sampled = last
 	m.mu.Unlock()
+	go m.feeds(ctx)
 	// What was counted before a restart, before anything new is.
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	if err := m.resume(rctx); err != nil {
@@ -170,4 +171,20 @@ func (m *Module) release(nid int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.busy, nid)
+}
+
+// feeds reads linked letterboxd diaries, one at a time, until ctx ends.
+func (m *Module) feeds(ctx context.Context) {
+	t := time.NewTicker(feedGap)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		m.readFeeds(fctx)
+		cancel()
+	}
 }

@@ -48,6 +48,26 @@ func here(avg float64, rated, shown int) string {
 	return strings.Join(parts, " · ")
 }
 
+// lbMembers is a film's rating among the server's linked letterboxd
+// members, or "".
+func lbMembers(avg float64, n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("**letterboxd here** %s %.1f · %d %s", stars(avg), avg, n, plural(n, "member", "members"))
+}
+
+// joined is lines, the empty ones left out.
+func joined(lines ...string) string {
+	var out []string
+	for _, l := range lines {
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 // halfStars is a rating as a member picks it: ½ to ★★★★★.
 func halfStars(h int) string {
 	return stars(float64(h) / 2)
@@ -68,7 +88,7 @@ func rateMenu(nid int64, f Film) discord.ContainerSubComponent {
 
 // wrapCard is a night's after-the-credits card: who came, what the server
 // thinks so far, the rating select and what changed for the enjoyers.
-func wrapCard(n night, f Film, cameBy []snowflake.ID, avg float64, rated int, gained, lost []snowflake.ID) discord.ContainerComponent {
+func wrapCard(n night, f Film, cameBy []snowflake.ID, avg float64, rated int, gained, lost []snowflake.ID, diary []diaryLine) discord.ContainerComponent {
 	text := head("after the credits") + "\n### " + f.Name()
 	if len(cameBy) > 0 {
 		text += "\n" + brand.Mention("mq_ticket") + " **came** " + mentions(cameBy) + " · " + strconv.Itoa(len(cameBy))
@@ -77,6 +97,9 @@ func wrapCard(n night, f Film, cameBy []snowflake.ID, avg float64, rated int, ga
 	}
 	if h := here(avg, rated, 0); h != "" {
 		text += "\n" + h
+	}
+	if l := logged(diary); l != "" {
+		text += "\n" + l
 	}
 	if r := ratings(f); r != "" {
 		text += "\n" + r
@@ -143,11 +166,12 @@ func (m *Module) wrapUp(ctx context.Context, n night, f Film) {
 		gained, lost = m.recount(ctx, n.guild)
 	}
 	avg, rated, _, _ := standing(ctx, m.db, n.guild, n.film)
+	diary, _ := diaryFor(ctx, m.db, n.guild, n.film, n.start)
 	if m.guard.Allow(n.guild, guard.MessageSend) != nil {
 		return
 	}
 	create := discord.MessageCreate{
-		Components:      []discord.LayoutComponent{wrapCard(n, f, cameBy, avg, rated, gained, lost)},
+		Components:      []discord.LayoutComponent{wrapCard(n, f, cameBy, avg, rated, gained, lost, diary)},
 		Flags:           discord.MessageFlagIsComponentsV2,
 		AllowedMentions: core.NoPings(),
 	}
@@ -366,8 +390,12 @@ func (m *Module) rewrap(ctx context.Context, n night, f Film) {
 		return
 	}
 	avg, rated, _, _ := standing(ctx, m.db, n.guild, n.film)
+	diary, err := diaryFor(ctx, m.db, n.guild, n.film, n.start)
+	if err != nil {
+		return
+	}
 	_, err = m.client().UpdateMessage(n.channel, n.wrap, discord.MessageUpdate{
-		Components:      &[]discord.LayoutComponent{wrapCard(n, f, cameBy, avg, rated, gained, lost)},
+		Components:      &[]discord.LayoutComponent{wrapCard(n, f, cameBy, avg, rated, gained, lost, diary)},
 		AllowedMentions: core.NoPings(),
 	}, rest.WithCtx(ctx))
 	m.guard.Report(n.guild, guard.Struggling(err))

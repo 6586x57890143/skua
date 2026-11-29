@@ -54,6 +54,11 @@ type Module struct {
 	// reminding are the nights whose interested members are being dmed:
 	// apart from busy, so a night's own steps never wait on the dms.
 	reminding map[int64]bool
+	// lbTrouble is what letterboxd last said when it failed, "" when it
+	// answers; linked how many members link letterboxd in each server, so
+	// only those servers hear of it.
+	lbTrouble string
+	linked    map[snowflake.ID]int
 	// trouble is the last thing that went wrong in a server, for /help.
 	trouble map[snowflake.ID]string
 	films   map[int64]Film
@@ -78,6 +83,9 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, key strin
 	}
 	var err error
 	if m.set, err = loadSettings(ctx, db); err != nil {
+		return nil, err
+	}
+	if m.linked, err = linkedCounts(ctx, db); err != nil {
 		return nil, err
 	}
 	if m.hosts, err = loadHosts(ctx, db); err != nil {
@@ -107,7 +115,7 @@ func (*Module) Help() core.Help {
 	return core.Help{
 		Color: brand.ColorInfo,
 		Line:  "movie nights: the film, the event, the pings and the thread",
-		About: "an admin picks the movie channel and the movie role on this page, and makes hosts with /movie host, each with a role of their own for whoever wants their nights. a host runs /movie night with a film and a time the way you'd type it, fri 8pm or tomorrow 21:00, and she posts the film's card in the movie channel with its poster, its backdrop and what it's about, makes the server's event with the backdrop as its cover and pings the host's role and the movie role. an hour before, or when an admin says on this page, she dms whoever pressed interested on the event. when it starts she pings them again and opens a spoiler thread on the card, and when the film's runtime is up the night is done. whoever sat in the night's voice channel through half the film, or an hour, came, and the card she posts after the credits says who and takes everyone's rating, half stars like letterboxd. whoever came to three of the last five nights is a real ass movie enjoyer, with a role of its own in red carpet and gold, until they stop coming; an admin can pick the role and the bar on this page. the ping me button hands out the host's role, and anyone can take or drop the movie role from /movie next, which also gives the next nights as a calendar file. moving, starting, ending or cancelling a night's event in discord does it to the night. /movie film shows any film and what the server made of it, /movie log keeps a film you watched on your own, and /movie history shows what the server has shown, by host. film data and art come from tmdb, the database letterboxd is built on, and every card shows the film's letterboxd rating and links its letterboxd page to log it there. this product uses the tmdb api but is not endorsed or certified by tmdb",
+		About: "an admin picks the movie channel and the movie role on this page, and makes hosts with /movie host, each with a role of their own for whoever wants their nights. a host runs /movie night with a film and a time the way you'd type it, fri 8pm or tomorrow 21:00, and she posts the film's card in the movie channel with its poster, its backdrop and what it's about, makes the server's event with the backdrop as its cover and pings the host's role and the movie role. an hour before, or when an admin says on this page, she dms whoever pressed interested on the event. when it starts she pings them again and opens a spoiler thread on the card, and when the film's runtime is up the night is done. whoever sat in the night's voice channel through half the film, or an hour, came, and the card she posts after the credits says who and takes everyone's rating, half stars like letterboxd. whoever came to three of the last five nights is a real ass movie enjoyer, with a role of its own in red carpet and gold, until they stop coming; an admin can pick the role and the bar on this page. the ping me button hands out the host's role, and anyone can take or drop the movie role from /movie next, which also gives the next nights as a calendar file. moving, starting, ending or cancelling a night's event in discord does it to the night. /movie film shows any film and what the server made of it, /movie log keeps a film you watched on your own, /movie history shows what the server has shown, by host, and /movie letterboxd links your letterboxd: she reads your diary every 20 minutes, and the films you log there show on the cards of the nights you watched them and in the server's letterboxd rating. film data and art come from tmdb, the database letterboxd is built on, and every card shows the film's letterboxd rating and links its letterboxd page to log it there. this product uses the tmdb api but is not endorsed or certified by tmdb",
 	}
 }
 
@@ -126,7 +134,10 @@ func (m *Module) Report(guild snowflake.ID) core.Report {
 			next = &n
 		}
 	}
-	trouble := m.trouble[guild]
+	trouble, lbTrouble := m.trouble[guild], m.lbTrouble
+	if m.linked[guild] == 0 {
+		lbTrouble = ""
+	}
 	m.mu.Unlock()
 	r := core.Report{Controls: m.controls(guild, s)}
 	if s.channel == 0 {
@@ -142,6 +153,9 @@ func (m *Module) Report(guild snowflake.ID) core.Report {
 	}
 	if trouble != "" {
 		r.Notes = append(r.Notes, "-# "+trouble)
+	}
+	if lbTrouble != "" {
+		r.Notes = append(r.Notes, "-# letterboxd isn't answering skua, so linked diaries wait: "+clip(lbTrouble, 80))
 	}
 	return r
 }
@@ -230,6 +244,10 @@ func (m *Module) Commands() []core.Command {
 					film,
 					discord.ApplicationCommandOptionString{Name: "rating", Description: "out of five, in half stars", Choices: rateChoices()},
 				}},
+				discord.ApplicationCommandOptionSubCommand{Name: "letterboxd", Description: "link your letterboxd, so the films you log there show here", Options: []discord.ApplicationCommandOption{
+					discord.ApplicationCommandOptionString{Name: "name", Description: "your letterboxd username, or off to unlink", Required: true, MaxLength: &maxText},
+					discord.ApplicationCommandOptionUser{Name: "member", Description: "unlink someone else's (admins, with off)"},
+				}},
 				discord.ApplicationCommandOptionSubCommand{Name: "history", Description: "the nights this server has shown", Options: []discord.ApplicationCommandOption{
 					discord.ApplicationCommandOptionUser{Name: "host", Description: "only this host's nights"},
 				}},
@@ -268,6 +286,14 @@ func (m *Module) command(ctx context.Context, e *events.ApplicationCommandIntera
 		return m.schedule(ctx, e)
 	case "log":
 		return m.logCommand(ctx, e)
+	case "letterboxd":
+		if u, ok := d.OptUser("member"); ok && u.ID != e.User().ID {
+			if strings.ToLower(strings.TrimSpace(d.String("name"))) != "off" {
+				return core.Tell("you can only link your own letterboxd; an admin can unlink someone's with off")
+			}
+			return m.unlinkFor(ctx, e, u.ID)
+		}
+		return m.linkCommand(ctx, e)
 	case "history":
 		return m.historyCommand(ctx, e)
 	case "host":
@@ -446,8 +472,12 @@ func (m *Module) filmCommand(ctx context.Context, e *events.ApplicationCommandIn
 	if err != nil {
 		m.log.Warn("marquee: reading a film's standing", "err", err)
 	}
+	lbAvg, lbN, err := lbHere(ctx, m.db, *e.GuildID(), f.ID)
+	if err != nil {
+		m.log.Warn("marquee: reading a film's letterboxd standing", "err", err)
+	}
 	_, err = m.client().UpdateInteractionResponse(e.ApplicationID(), e.Token(), discord.MessageUpdate{
-		Components:      &[]discord.LayoutComponent{filmCard(f, here(avg, rated, shown))},
+		Components:      &[]discord.LayoutComponent{filmCard(f, joined(here(avg, rated, shown), lbMembers(lbAvg, lbN)))},
 		Flags:           new(discord.MessageFlagIsComponentsV2),
 		AllowedMentions: core.NoPings(),
 	}, rest.WithCtx(ctx))
