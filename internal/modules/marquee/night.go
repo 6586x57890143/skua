@@ -1,0 +1,609 @@
+package marquee
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
+
+	"github.com/6586x57890143/skua/internal/brand"
+	"github.com/6586x57890143/skua/internal/core"
+	"github.com/6586x57890143/skua/internal/guard"
+	"github.com/6586x57890143/skua/internal/when"
+)
+
+const (
+	// slack is how long a night runs past its film: settling in, the
+	// credits, the talk after.
+	slack = 20 * time.Minute
+	// guessRuntime is a film's length when TMDB doesn't know it.
+	guessRuntime = 2 * time.Hour
+	// leastAhead is how soon a night may start after it's scheduled.
+	leastAhead = time.Minute
+)
+
+// runtime is how long f runs.
+func runtime(f Film) time.Duration {
+	if f.Runtime <= 0 {
+		return guessRuntime
+	}
+	return time.Duration(f.Runtime) * time.Minute
+}
+
+// length is a runtime as a card says it: "1h 52m".
+func length(minutes int) string {
+	if minutes <= 0 {
+		return ""
+	}
+	if minutes < 60 {
+		return strconv.Itoa(minutes) + "m"
+	}
+	return fmt.Sprintf("%dh %dm", minutes/60, minutes%60)
+}
+
+// about is a film's facts line: "dir. Name · 1h 52m · drama, crime".
+func about(f Film) string {
+	var parts []string
+	if f.Director != "" {
+		parts = append(parts, "dir. "+f.Director)
+	}
+	if l := length(f.Runtime); l != "" {
+		parts = append(parts, l)
+	}
+	if len(f.Genres) > 0 {
+		g := f.Genres
+		if len(g) > 3 {
+			g = g[:3]
+		}
+		parts = append(parts, strings.Join(g, ", "))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// filmText is a film's title, facts and synopsis.
+func filmText(f Film, synopsis int) string {
+	var b strings.Builder
+	b.WriteString("### " + f.Name())
+	if f.Tagline != "" {
+		b.WriteString("\n-# " + clip(f.Tagline, 120))
+	}
+	if a := about(f); a != "" {
+		b.WriteString("\n" + a)
+	}
+	if len(f.Cast) > 0 {
+		b.WriteString("\n**with** " + strings.Join(f.Cast, ", "))
+	}
+	if f.Overview != "" && synopsis > 0 {
+		b.WriteString("\n\n" + clip(f.Overview, synopsis))
+	}
+	return b.String()
+}
+
+// withPoster is text beside the film's poster, or the text alone.
+func withPoster(text string, f Film) discord.ContainerSubComponent {
+	if p := f.PosterURL(); p != "" {
+		return discord.NewSection(discord.NewTextDisplay(text)).WithAccessory(discord.NewThumbnail(p))
+	}
+	return discord.NewTextDisplay(text)
+}
+
+// links are a film's link buttons: letterboxd, to log it there, and the
+// trailer.
+func links(f Film) []discord.InteractiveComponent {
+	out := []discord.InteractiveComponent{discord.NewLinkButton("log on letterboxd", f.Letterboxd()).WithEmoji(emojiOf("mq_diary"))}
+	if t := f.TrailerURL(); t != "" {
+		out = append(out, discord.NewLinkButton("trailer", t))
+	}
+	return out
+}
+
+// filmCard is /movie film: everything about one film.
+func filmCard(f Film) discord.ContainerComponent {
+	head := "**marquee** · film"
+	if e := brand.Mention("mod_marquee"); e != "" {
+		head = e + " " + head
+	}
+	text := head + "\n" + filmText(f, 700)
+	if f.Score > 0 {
+		text += fmt.Sprintf("\n-# tmdb ★ %.1f/10", f.Score)
+	}
+	parts := []discord.ContainerSubComponent{withPoster(text, f)}
+	if b := f.BackdropURL(); b != "" {
+		parts = append(parts, discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: b}}))
+	}
+	parts = append(parts, discord.NewActionRow(links(f)...))
+	return discord.NewContainer(parts...).WithAccentColor(brand.ColorInfo)
+}
+
+// nightSection is a night in short: the film, when and who, by its poster.
+func nightSection(n night, f Film) discord.ContainerSubComponent {
+	text := "### " + f.Name() + "\n" + stamp(n.start) + "\n**host** <@" + n.host.String() + ">"
+	if n.voice != 0 {
+		text += " · **in** <#" + n.voice.String() + ">"
+	}
+	if a := about(f); a != "" {
+		text += "\n-# " + a
+	}
+	return withPoster(text, f)
+}
+
+// nightCard is a night's card in the movie channel, as it stands now.
+func nightCard(n night, f Film, guild snowflake.ID, roleButton snowflake.ID) discord.ContainerComponent {
+	what, color := "movie night", brand.ColorInfo
+	when := stamp(n.start)
+	switch n.state {
+	case live:
+		what, color = "now showing", brand.ColorOK
+		when = "started <t:" + strconv.FormatInt(n.start.Unix(), 10) + ":R> · ends about <t:" + strconv.FormatInt(n.end.Unix(), 10) + ":t>"
+	case done:
+		what, color = "shown", brand.ColorInfo
+		when = "shown <t:" + strconv.FormatInt(n.start.Unix(), 10) + ":D>"
+	case cancelled:
+		what, color = "called off", brand.ColorNotice
+		when = "~~" + stamp(n.start) + "~~"
+	}
+	head := "**marquee** · " + what
+	if e := brand.Mention("mod_marquee"); e != "" {
+		head = e + " " + head
+	}
+	text := head + "\n" + filmText(f, 400) + "\n\n" + when + "\n**host** <@" + n.host.String() + ">"
+	if n.voice != 0 {
+		text += " · **in** <#" + n.voice.String() + ">"
+	}
+	parts := []discord.ContainerSubComponent{withPoster(text, f)}
+	if b := f.BackdropURL(); b != "" && n.state != cancelled {
+		parts = append(parts, discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: b}}))
+	}
+	row := links(f)
+	if n.event != 0 && (n.state == scheduled || n.state == live) {
+		row = append(row, discord.NewLinkButton("event", "https://discord.com/events/"+guild.String()+"/"+n.event.String()))
+	}
+	if roleButton != 0 && n.state != cancelled {
+		row = append(row, discord.NewSecondaryButton("ping me", id+":role:"+roleButton.String()).WithEmoji(emojiOf("mq_bell")))
+	}
+	parts = append(parts, discord.NewActionRow(row...))
+	nid := strconv.FormatInt(n.id, 10)
+	switch n.state {
+	case scheduled:
+		parts = append(parts, discord.NewActionRow(
+			discord.NewSecondaryButton("start now", id+":night:"+nid+":start").WithEmoji(emojiOf("mq_clap")),
+			discord.NewSecondaryButton("move", id+":night:"+nid+":move"),
+			discord.NewSecondaryButton("call off", id+":night:"+nid+":cancel"),
+		))
+	case live:
+		parts = append(parts, discord.NewActionRow(discord.NewSecondaryButton("end", id+":night:"+nid+":end")))
+	}
+	return discord.NewContainer(parts...).WithAccentColor(color)
+}
+
+// pings is the roles a night pings: its host's and the movie role.
+func (m *Module) pings(n night) []snowflake.ID {
+	var out []snowflake.ID
+	if r := m.hostRole(n.guild, n.host); r != 0 {
+		out = append(out, r)
+	}
+	if r := m.settingsOf(n.guild).movieRole; r != 0 && (len(out) == 0 || out[0] != r) {
+		out = append(out, r)
+	}
+	return out
+}
+
+// pingLine is the roles as a line that pings them, and the mentions that
+// let it ping exactly those and nobody else.
+func pingLine(roles []snowflake.ID, text string) (string, *discord.AllowedMentions) {
+	var b strings.Builder
+	for _, r := range roles {
+		b.WriteString("<@&" + r.String() + "> ")
+	}
+	b.WriteString(text)
+	return b.String(), &discord.AllowedMentions{Parse: []discord.AllowedMentionType{}, Roles: roles}
+}
+
+// buttonRole is the role a night's ping me button hands out: the host's,
+// or else the movie role.
+func (m *Module) buttonRole(n night) snowflake.ID {
+	if r := m.hostRole(n.guild, n.host); r != 0 {
+		return r
+	}
+	return m.settingsOf(n.guild).movieRole
+}
+
+// schedule is /movie night.
+func (m *Module) schedule(ctx context.Context, e *events.ApplicationCommandInteractionCreate) error {
+	guild, user := *e.GuildID(), e.User().ID
+	d := e.SlashCommandInteractionData()
+	s := m.settingsOf(guild)
+	if s.channel == 0 {
+		return core.Tell("an admin needs to pick the movie channel on marquee's /help page first")
+	}
+	admin := m.Admin != nil && m.Admin(e)
+	host := user
+	if u, ok := d.OptUser("host"); ok && u.ID != user {
+		if !admin {
+			return core.Tell("only admins can schedule a night for someone else")
+		}
+		host = u.ID
+	}
+	if !admin && !m.isHost(guild, user) {
+		return core.Tell("only hosts schedule nights; an admin makes you one with /movie host")
+	}
+	tz := when.Known(d.String("zone"))
+	if d.String("zone") != "" && tz == "" {
+		return core.Tell("skua doesn't know that timezone; pick one from the list")
+	}
+	if tz == "" {
+		tz = zoneOf(ctx, m.db, user)
+	}
+	now := m.now()
+	rd, ok := when.Canonical(d.String("when"), now, when.Zone(tz))
+	if !ok || !rd.Rule.Once() {
+		return core.Tell("skua can't read that as one time; try fri 8pm or 7 dec 20:30")
+	}
+	if rd.At.Sub(now) < leastAhead || rd.At.Sub(now) > when.HorizonYr {
+		return core.Tell("pick a time between a minute and a year from now")
+	}
+	var voice snowflake.ID
+	if c, ok := d.OptChannel("voice"); ok {
+		voice = c.ID
+	}
+	if err := e.DeferCreateMessage(true); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	f, err := m.filmFor(ctx, d.String("film"))
+	if err != nil {
+		return m.answer(ctx, e.ApplicationID(), e.Token(), tellOr(err, "skua couldn't reach tmdb; try again in a bit"))
+	}
+	n, err := insertNight(ctx, m.db, night{guild: guild, host: host, film: f.ID, start: rd.At, end: rd.At.Add(runtime(f) + slack), voice: voice, channel: s.channel})
+	if err != nil {
+		return err
+	}
+	n, err = m.announce(ctx, n, f)
+	if err != nil {
+		// The card never went out: nobody knows of this night, so it isn't one.
+		if _, cerr := claim(ctx, m.db, n.id, scheduled, cancelled, now); cerr != nil {
+			m.log.Warn("marquee: calling off a night that couldn't be posted", "err", cerr)
+		}
+		return m.answer(ctx, e.ApplicationID(), e.Token(), tellOr(err, "skua couldn't post in <#"+s.channel.String()+">; she needs to see it and send messages there"))
+	}
+	m.hold(n)
+	text := "✓ **" + f.Name() + "** is on for " + stamp(n.start) + ", card in <#" + s.channel.String() + ">"
+	if n.event == 0 {
+		text += "\n-# no event: skua needs manage events to make one"
+	}
+	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorOK, "marquee", "", text))
+}
+
+// announce posts a night's card with its pings and makes its event.
+func (m *Module) announce(ctx context.Context, n night, f Film) (night, error) {
+	r := m.client()
+	if r == nil {
+		return n, errors.New("marquee: not connected")
+	}
+	if err := m.guard.Allow(n.guild, guard.MessageSend); err != nil {
+		return n, core.Tell("skua has posted too much here this hour; try again in a bit")
+	}
+	line, mentions := pingLine(m.pings(n), "")
+	parts := []discord.LayoutComponent{nightCard(n, f, n.guild, m.buttonRole(n))}
+	if line = strings.TrimSpace(line); line != "" {
+		parts = append([]discord.LayoutComponent{discord.NewTextDisplay(line)}, parts...)
+	}
+	msg, err := r.CreateMessage(n.channel, discord.MessageCreate{
+		Components: parts, Flags: discord.MessageFlagIsComponentsV2, AllowedMentions: mentions,
+	}, rest.WithCtx(ctx))
+	m.guard.Report(n.guild, guard.Struggling(err))
+	if err != nil {
+		if forbidden(err) {
+			return n, core.Tell("skua can't post in <#" + n.channel.String() + ">; she needs to see it and send messages there")
+		}
+		return n, err
+	}
+	n.card = msg.ID
+	n.event = m.makeEvent(ctx, n, f)
+	if err := setPosted(ctx, m.db, n.id, n.card, n.event); err != nil {
+		return n, err
+	}
+	if n.event != 0 {
+		// The card first went out before its event existed: now it links it.
+		m.redraw(ctx, n, f)
+	}
+	return n, nil
+}
+
+// makeEvent makes a night's server event, its cover the film's backdrop,
+// and is its id, or 0 when skua can't.
+func (m *Module) makeEvent(ctx context.Context, n night, f Film) snowflake.ID {
+	r := m.client()
+	if err := m.guard.Allow(n.guild, guard.EventWrite); err != nil {
+		return 0
+	}
+	ev := discord.GuildScheduledEventCreate{
+		Name:               clip(f.Name(), 100),
+		Description:        clip(eventText(f), 1000),
+		PrivacyLevel:       discord.ScheduledEventPrivacyLevelGuildOnly,
+		ScheduledStartTime: n.start,
+		ScheduledEndTime:   &n.end,
+		EntityType:         discord.ScheduledEventEntityTypeExternal,
+		EntityMetaData:     &discord.EntityMetaData{Location: "the movie channel"},
+	}
+	if n.voice != 0 {
+		ev.EntityType, ev.ChannelID, ev.EntityMetaData = discord.ScheduledEventEntityTypeVoice, n.voice, nil
+	}
+	if b := image(f.Backdrop, "w780"); b != "" {
+		if art, err := m.tmdb.art(ctx, b); err == nil {
+			ev.Image = discord.NewIconRaw(discord.IconTypeJPEG, art)
+		} else {
+			m.log.Warn("marquee: fetching an event's cover", "err", err)
+		}
+	}
+	made, err := r.CreateGuildScheduledEvent(n.guild, ev, rest.WithCtx(ctx), rest.WithReason("marquee: a movie night"))
+	m.guard.Report(n.guild, guard.Struggling(err))
+	if err != nil {
+		if forbidden(err) {
+			m.note(n.guild, "skua needs manage events to put movie nights in the server's events")
+		} else {
+			m.log.Warn("marquee: making an event", "guild", n.guild, "err", err)
+		}
+		return 0
+	}
+	return made.ID
+}
+
+// eventText is an event's description: the film's facts and synopsis.
+func eventText(f Film) string {
+	text := about(f)
+	if f.Overview != "" {
+		text += "\n\n" + f.Overview
+	}
+	return text + "\n\n" + f.Letterboxd()
+}
+
+// eventStatus moves a night's event on, if it has one.
+func (m *Module) eventStatus(ctx context.Context, n night, status discord.ScheduledEventStatus) {
+	if n.event == 0 {
+		return
+	}
+	if err := m.guard.Allow(n.guild, guard.EventWrite); err != nil {
+		return
+	}
+	_, err := m.client().UpdateGuildScheduledEvent(n.guild, n.event, discord.GuildScheduledEventUpdate{Status: &status}, rest.WithCtx(ctx), rest.WithReason("marquee: the night moved on"))
+	m.guard.Report(n.guild, guard.Struggling(err))
+	if err != nil && !gone(err) {
+		m.log.Warn("marquee: moving an event on", "guild", n.guild, "err", err)
+	}
+}
+
+// redraw edits a night's card to how the night stands. A card someone
+// deleted stays deleted.
+func (m *Module) redraw(ctx context.Context, n night, f Film) {
+	if n.card == 0 {
+		return
+	}
+	if err := m.guard.Allow(n.guild, guard.MessageSend); err != nil {
+		return
+	}
+	_, err := m.client().UpdateMessage(n.channel, n.card, discord.MessageUpdate{
+		Components:      &[]discord.LayoutComponent{nightCard(n, f, n.guild, m.buttonRole(n))},
+		AllowedMentions: core.NoPings(),
+	}, rest.WithCtx(ctx))
+	m.guard.Report(n.guild, guard.Struggling(err))
+	if err != nil && !gone(err) {
+		m.log.Warn("marquee: redrawing a card", "guild", n.guild, "err", err)
+	}
+}
+
+// begin starts a night: pings again, opens the thread, sets the event live.
+func (m *Module) begin(ctx context.Context, n night) error {
+	n, err := claim(ctx, m.db, n.id, scheduled, live, m.now())
+	if err != nil {
+		return err
+	}
+	m.hold(n)
+	f, err := m.film(ctx, n.film)
+	if err != nil {
+		f = Film{ID: n.film, Title: "the film"}
+	}
+	m.eventStatus(ctx, n, discord.ScheduledEventStatusActive)
+	where := ""
+	if n.voice != 0 {
+		where = " in <#" + n.voice.String() + ">"
+	}
+	line, mentions := pingLine(m.pings(n), brand.Mention("mq_clap")+" **"+f.Name()+"** is starting"+where)
+	if m.guard.Allow(n.guild, guard.MessageSend) == nil {
+		create := discord.MessageCreate{Content: strings.TrimSpace(line), AllowedMentions: mentions}
+		if n.card != 0 {
+			create.MessageReference = &discord.MessageReference{MessageID: &n.card, FailIfNotExists: false}
+		}
+		_, err := m.client().CreateMessage(n.channel, create, rest.WithCtx(ctx))
+		m.guard.Report(n.guild, guard.Struggling(err))
+		if err != nil {
+			m.log.Warn("marquee: the start ping", "guild", n.guild, "err", err)
+		}
+	}
+	if n.card != 0 && n.thread == 0 && m.guard.Allow(n.guild, guard.MessageSend) == nil {
+		th, err := m.client().CreateThreadFromMessage(n.channel, n.card, discord.ThreadCreateFromMessage{
+			Name: clip(f.Name(), 80) + " (spoilers)", AutoArchiveDuration: discord.AutoArchiveDuration1w,
+		}, rest.WithCtx(ctx), rest.WithReason("marquee: the night's talk"))
+		m.guard.Report(n.guild, guard.Struggling(err))
+		switch {
+		case err == nil:
+			n.thread = th.ID()
+			if err := setThread(ctx, m.db, n.id, n.thread); err != nil {
+				m.log.Warn("marquee: keeping a thread", "err", err)
+			}
+		case forbidden(err):
+			m.note(n.guild, "skua needs create public threads in the movie channel to open a night's thread")
+		default:
+			m.log.Warn("marquee: opening a thread", "guild", n.guild, "err", err)
+		}
+	}
+	m.redraw(ctx, n, f)
+	return nil
+}
+
+// finish ends a night that ran: the event is done and the card says shown.
+// A night that never started (skua was away through it) ends quietly.
+func (m *Module) finish(ctx context.Context, n night) error {
+	from := n.state
+	n, err := claim(ctx, m.db, n.id, from, done, m.now())
+	if err != nil {
+		return err
+	}
+	m.drop(n.id)
+	status := discord.ScheduledEventStatusCompleted
+	if from == scheduled {
+		// Discord only lets an event that never started be cancelled.
+		status = discord.ScheduledEventStatusCancelled
+	}
+	m.eventStatus(ctx, n, status)
+	f, err := m.film(ctx, n.film)
+	if err != nil {
+		f = Film{ID: n.film, Title: "the film"}
+	}
+	m.redraw(ctx, n, f)
+	return nil
+}
+
+// callOff cancels a night that hasn't started.
+func (m *Module) callOff(ctx context.Context, n night) error {
+	n, err := claim(ctx, m.db, n.id, scheduled, cancelled, m.now())
+	if err != nil {
+		return err
+	}
+	m.drop(n.id)
+	m.eventStatus(ctx, n, discord.ScheduledEventStatusCancelled)
+	f, err := m.film(ctx, n.film)
+	if err != nil {
+		f = Film{ID: n.film, Title: "the film"}
+	}
+	m.redraw(ctx, n, f)
+	return nil
+}
+
+// control is a night's own buttons, for its host and the server's admins.
+func (m *Module) control(ctx context.Context, e *events.ComponentInteractionCreate, parts []string) error {
+	if len(parts) != 4 {
+		return core.Tell("that button is from an older skua")
+	}
+	nid, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil {
+		return core.Tell("that button is from an older skua")
+	}
+	n, err := getNight(ctx, m.db, nid)
+	if err != nil || n.guild != *e.GuildID() {
+		return core.Tell("skua has no such night")
+	}
+	if e.User().ID != n.host && (m.Admin == nil || !m.Admin(e)) {
+		return core.Tell("only the night's host or an admin can do that")
+	}
+	if parts[3] == "move" {
+		if n.state != scheduled {
+			return core.Tell("that night already started")
+		}
+		return e.Modal(discord.ModalCreate{
+			CustomID: moveID + ":" + parts[2],
+			Title:    "move this night",
+			Components: []discord.LayoutComponent{
+				discord.NewLabel("when", discord.TextInputComponent{CustomID: "when", Style: discord.TextInputStyleShort, Required: true, MaxLength: 100, Placeholder: "fri 8pm or 7 dec 20:30"}),
+			},
+		})
+	}
+	if err := e.DeferCreateMessage(true); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if !m.take(n.id) {
+		return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorNotice, "marquee", "", "skua is already moving that night on"))
+	}
+	defer m.release(n.id)
+	var text string
+	switch parts[3] {
+	case "start":
+		err, text = m.begin(ctx, n), "✓ started"
+	case "end":
+		err, text = m.finish(ctx, n), "✓ ended"
+	case "cancel":
+		err, text = m.callOff(ctx, n), "✓ called off"
+	default:
+		return m.answer(ctx, e.ApplicationID(), e.Token(), tellOr(nil, "that button is from an older skua"))
+	}
+	if errors.Is(err, errGone) {
+		return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorNotice, "marquee", "", "that night already moved on"))
+	}
+	if err != nil {
+		return err
+	}
+	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorOK, "marquee", "", text))
+}
+
+// moved is the move form: a new time for a night that hasn't started.
+func (m *Module) moved(ctx context.Context, e *events.ModalSubmitInteractionCreate) error {
+	nid, err := strconv.ParseInt(strings.TrimPrefix(e.Data.CustomID, moveID+":"), 10, 64)
+	if err != nil || e.GuildID() == nil {
+		return core.Tell("that form is from an older skua")
+	}
+	n, err := getNight(ctx, m.db, nid)
+	if err != nil || n.guild != *e.GuildID() {
+		return core.Tell("skua has no such night")
+	}
+	if e.User().ID != n.host && (m.Admin == nil || !m.Admin(e)) {
+		return core.Tell("only the night's host or an admin can move it")
+	}
+	now := m.now()
+	rs := when.Read(e.Data.Text("when"), now, when.Zone(zoneOf(ctx, m.db, e.User().ID)))
+	if len(rs) == 0 || !rs[0].Rule.Once() {
+		return core.Tell("skua can't read that as one time; try fri 8pm or 7 dec 20:30")
+	}
+	start := rs[0].At
+	if start.Sub(now) < leastAhead || start.Sub(now) > when.HorizonYr {
+		return core.Tell("pick a time between a minute and a year from now")
+	}
+	if err := e.DeferCreateMessage(true); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	f, err := m.film(ctx, n.film)
+	if err != nil {
+		f = Film{ID: n.film, Title: "the film"}
+	}
+	n, err = retime(ctx, m.db, n.id, start, start.Add(runtime(f)+slack))
+	if errors.Is(err, errGone) {
+		return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorNotice, "marquee", "", "that night already started"))
+	}
+	if err != nil {
+		return err
+	}
+	m.hold(n)
+	if n.event != 0 && m.guard.Allow(n.guild, guard.EventWrite) == nil {
+		_, err := m.client().UpdateGuildScheduledEvent(n.guild, n.event, discord.GuildScheduledEventUpdate{ScheduledStartTime: &n.start, ScheduledEndTime: &n.end}, rest.WithCtx(ctx), rest.WithReason("marquee: the night moved"))
+		m.guard.Report(n.guild, guard.Struggling(err))
+		if err != nil && !gone(err) {
+			m.log.Warn("marquee: moving an event", "err", err)
+		}
+	}
+	m.redraw(ctx, n, f)
+	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorOK, "marquee", "", "✓ moved to "+stamp(n.start)))
+}
+
+// forbidden is a 403: skua lacks a permission.
+func forbidden(err error) bool {
+	re, ok := errors.AsType[*rest.Error](err)
+	return ok && re.Response != nil && re.Response.StatusCode == http.StatusForbidden
+}
+
+// gone is a 404: what skua would change was deleted.
+func gone(err error) bool {
+	re, ok := errors.AsType[*rest.Error](err)
+	return ok && re.Response != nil && re.Response.StatusCode == http.StatusNotFound
+}

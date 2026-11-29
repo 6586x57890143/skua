@@ -366,6 +366,20 @@ var moduleGlyphs = map[string][]string{
 		".ww......ww.",
 		"............",
 	}),
+	"marquee": doubleSocialGlyph([]string{ // drawn on the grid: a cinema marquee, its bulbs lit
+		"w.w.w..w.w.w",
+		"............",
+		"wwwwwwwwwwww",
+		"w..........w",
+		"w.ww.ww.ww.w",
+		"w..........w",
+		"wwwwwwwwwwww",
+		"............",
+		"w.w.w..w.w.w",
+		"............",
+		"...w....w...",
+		"...w....w...",
+	}),
 	"remind": doubleSocialGlyph([]string{ // drawn on the grid: an alarm clock
 		"............",
 		".ww......ww.",
@@ -1024,6 +1038,11 @@ func gameIcons(out string) {
 		img := image.NewNRGBA(image.Rect(0, 0, emojiSize, emojiSize))
 		drawScaled(img, g, 0, 0, pixel.IconInks, emojiSize/pixel.IconCells)
 		mustWrite(filepath.Join(out, "cnt_"+name+".png"), img)
+	}
+	for name, g := range pixel.Marquee {
+		img := image.NewNRGBA(image.Rect(0, 0, emojiSize, emojiSize))
+		drawScaled(img, g, 0, 0, pixel.IconInks, emojiSize/pixel.IconCells)
+		mustWrite(filepath.Join(out, "mq_"+name+".png"), img)
 	}
 }
 
