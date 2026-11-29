@@ -33,7 +33,6 @@ type Film struct {
 	// Letterboxd's page for it and its members' average, out of 5.
 	LBPage   string  `json:"lb_page,omitempty"`
 	LBRating float64 `json:"lb_rating,omitempty"`
-	LBCount  int64   `json:"lb_count,omitempty"`
 }
 
 // Name is "Title (Year)".

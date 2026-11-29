@@ -366,7 +366,7 @@ func (m *Module) film(ctx context.Context, fid int64) (Film, error) {
 		}
 		return Film{}, ferr
 	}
-	f.LBPage, f.LBRating, f.LBCount = m.tmdb.letterboxd(ctx, fid)
+	f.LBPage, f.LBRating = m.tmdb.letterboxd(ctx, fid)
 	if err := keepFilm(ctx, m.db, f, now); err != nil {
 		m.log.Warn("marquee: keeping a film", "err", err)
 	}

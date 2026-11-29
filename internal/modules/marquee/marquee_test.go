@@ -659,14 +659,14 @@ func TestNightFromStartToEnd(t *testing.T) {
 		t.Fatalf("mentions %+v", card.AllowedMentions)
 	}
 	text := textOf(card.Components)
-	for _, want := range []string{"<@&61> <@&60>", "## Fight Club (1999)", "-# Mischief. Mayhem. Soap.", "**starts** <t:", "dir. David Fincher", "**host** <@5> · **in** <#41>", "[log on letterboxd]http", "/film/fight-club/", "**letterboxd** ★★★★½ 4.27", "[trailer]", "[ping me]marquee:role:61", "/img/w1280/b.jpg", "[start now]marquee:night:"} {
+	for _, want := range []string{"<@&61> <@&60>", "## Fight Club (1999)", "-# Mischief. Mayhem. Soap.", "**starts** <t:", "dir. David Fincher", "**host** <@5> · **in** <#41>", "[log on letterboxd]http", "/film/fight-club/", "**letterboxd** ★★★★½ 4.3", "[trailer]", "[ping me]marquee:role:61", "/img/w1280/b.jpg", "[start now]marquee:night:"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("card lacks %q:\n%s", want, text)
 		}
 	}
 	// The event: in the voice channel, the backdrop its cover.
 	ev := tb.r.events[0]
-	if ev.EntityType != discord.ScheduledEventEntityTypeVoice || ev.ChannelID != voiceID || ev.Image == nil || !ev.ScheduledStartTime.Equal(start) || !strings.Contains(ev.Description, "/film/fight-club/") || !strings.Contains(ev.Description, "★★★★½ 4.27 on letterboxd") {
+	if ev.EntityType != discord.ScheduledEventEntityTypeVoice || ev.ChannelID != voiceID || ev.Image == nil || !ev.ScheduledStartTime.Equal(start) || !strings.Contains(ev.Description, "/film/fight-club/") || !strings.Contains(ev.Description, "★★★★½ 4.3 on letterboxd") {
 		t.Fatalf("%+v", ev)
 	}
 	// Its edit links the event, and never pings.
@@ -1067,7 +1067,7 @@ func TestNextAndFilm(t *testing.T) {
 	// The film card on its own.
 	f, _ := tb.m.film(context.Background(), 550)
 	card := textOf([]discord.LayoutComponent{filmCard(f)})
-	if !strings.Contains(card, "**letterboxd** ★★★★½ 4.27 · 6.4m ratings · **tmdb** 8.4/10") || !strings.Contains(card, "/film/fight-club/") || !strings.Contains(card, "**with** Edward Norton, Brad Pitt, Helena Bonham Carter") {
+	if !strings.Contains(card, "**letterboxd** ★★★★½ 4.3 · **tmdb** 8.4/10") || !strings.Contains(card, "/film/fight-club/") || !strings.Contains(card, "**with** Edward Norton, Brad Pitt, Helena Bonham Carter") {
 		t.Fatal(card)
 	}
 }
@@ -1219,15 +1219,10 @@ func TestPings(t *testing.T) {
 	}
 }
 
-func TestStarsAndCounts(t *testing.T) {
+func TestStars(t *testing.T) {
 	for r, want := range map[float64]string{4.27: "★★★★½", 4.24: "★★★★", 0.5: "½", 5: "★★★★★", 3.75: "★★★★"} {
 		if got := stars(r); got != want {
 			t.Errorf("%v: %q", r, got)
-		}
-	}
-	for n, want := range map[int64]string{6385159: "6.4m", 2000000: "2m", 12400: "12.4k", 999: "999"} {
-		if got := many(n); got != want {
-			t.Errorf("%d: %q", n, got)
 		}
 	}
 	if ratings(Film{}) != "" || ratings(Film{Score: 7}) != "**tmdb** 7.0/10" {
@@ -1236,10 +1231,10 @@ func TestStarsAndCounts(t *testing.T) {
 	// A film Letterboxd has no page or no rating for goes without.
 	srv, _ := tmdbServer(t)
 	c := newTMDB("k")
-	if page, avg, n := c.letterboxd(context.Background(), 1); page != "" || avg != 0 || n != 0 {
-		t.Fatalf("%q %v %d", page, avg, n)
+	if page, avg := c.letterboxd(context.Background(), 1); page != "" || avg != 0 {
+		t.Fatalf("%q %v", page, avg)
 	}
-	if page, avg, n := c.letterboxd(context.Background(), 550); page != srv.URL+"/film/fight-club/" || avg != 4.27 || n != 6385159 {
-		t.Fatalf("%q %v %d", page, avg, n)
+	if page, avg := c.letterboxd(context.Background(), 550); page != srv.URL+"/film/fight-club/" || avg != 4.27 {
+		t.Fatalf("%q %v", page, avg)
 	}
 }

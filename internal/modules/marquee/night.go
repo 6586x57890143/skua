@@ -416,7 +416,7 @@ func (m *Module) makeEvent(ctx context.Context, n night, f Film) snowflake.ID {
 func eventText(f Film) string {
 	text := about(f)
 	if f.LBRating > 0 {
-		text += fmt.Sprintf("\n%s %.2f on letterboxd", stars(f.LBRating), f.LBRating)
+		text += fmt.Sprintf("\n%s %.1f on letterboxd", stars(f.LBRating), f.LBRating)
 	}
 	if f.Overview != "" {
 		text += "\n\n" + f.Overview
