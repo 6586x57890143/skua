@@ -13,6 +13,7 @@ import (
 
 	"github.com/6586x57890143/skua/internal/brand"
 	"github.com/6586x57890143/skua/internal/core"
+	"github.com/6586x57890143/skua/internal/when"
 )
 
 // /reminders is a member's agenda: everything they have waiting, by day,
@@ -67,19 +68,19 @@ func dayWord(t, now time.Time, loc *time.Location) string {
 }
 
 // short is the rule as the agenda tags a line with.
-func (r rule) short() string {
+func short(r when.Rule) string {
 	switch {
-	case r.once():
+	case r.Once():
 		return ""
-	case r.mday > 0:
+	case r.MDay > 0:
 		return "monthly"
-	case r.mask == everyDay:
+	case r.Mask == when.EveryDay:
 		return "daily"
-	case r.mask == weekdays:
+	case r.Mask == when.Weekdays:
 		return "weekdays"
-	case r.mask == weekends:
+	case r.Mask == when.Weekends:
 		return "weekends"
-	case bits(r.mask) == 1:
+	case when.Bits(r.Mask) == 1:
 		return "weekly"
 	}
 	return "some days"
@@ -95,7 +96,7 @@ func (m *Module) agendaPanel(ctx context.Context, user snowflake.ID, note string
 	if err != nil {
 		return discord.MessageCreate{}, err
 	}
-	now, loc := m.now(), zone(who.tz)
+	now, loc := m.now(), when.Zone(who.tz)
 	more := len(rs) > shown
 	rs = rs[:min(len(rs), shown)]
 
@@ -123,7 +124,7 @@ func (m *Module) agendaPanel(ctx context.Context, user snowflake.ID, note string
 			last = d
 		}
 		b.WriteString(stamp(r.due, "t") + " · " + r.text)
-		if s := r.r.short(); s != "" {
+		if s := short(r.r); s != "" {
 			b.WriteString(" · " + s)
 		}
 		b.WriteString("\n")
@@ -144,7 +145,7 @@ func (m *Module) agendaPanel(ctx context.Context, user snowflake.ID, note string
 		opts := make([]discord.StringSelectMenuOption, 0, len(rs))
 		for _, r := range rs {
 			desc := strings.ToLower(r.due.In(loc).Format("Mon 2 Jan 15:04"))
-			if s := r.r.short(); s != "" {
+			if s := short(r.r); s != "" {
 				desc += " · " + s
 			}
 			opts = append(opts, discord.StringSelectMenuOption{Label: clip(r.text, 100), Value: strconv.FormatInt(r.id, 10), Description: desc})
@@ -420,7 +421,7 @@ var abbreviations = map[string]string{
 // city ("new york"), as the start of one, and only then anywhere in a
 // name, so "est" is never Creston.
 func findZone(q string) string {
-	if z := known(q); z != "" {
+	if z := when.Known(q); z != "" {
 		return z
 	}
 	q = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(q)), " ", "_")
@@ -436,7 +437,7 @@ func findZone(q string) string {
 		func(z string) bool { return strings.HasPrefix(city(z), q) },
 		func(z string) bool { return strings.Contains(strings.ToLower(z), q) },
 	} {
-		for _, z := range zoneNames {
+		for _, z := range when.ZoneNames {
 			if match(z) {
 				return z
 			}
@@ -455,7 +456,7 @@ func (m *Module) setZone(ctx context.Context, e *events.ModalSubmitInteractionCr
 	if err := m.keepZone(ctx, e.User().ID, z); err != nil {
 		return err
 	}
-	c, err := m.settingsCard(ctx, e.User().ID, "✓ zone "+strings.ToLower(z)+", "+m.now().In(zone(z)).Format("15:04")+" there now")
+	c, err := m.settingsCard(ctx, e.User().ID, "✓ zone "+strings.ToLower(z)+", "+m.now().In(when.Zone(z)).Format("15:04")+" there now")
 	if err != nil {
 		return err
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/skua/internal/core/coretest"
+	"github.com/6586x57890143/skua/internal/when"
 )
 
 // restOf is the REST an interaction posts a team's card with.
@@ -405,7 +406,7 @@ func TestGroupReminders(t *testing.T) {
 	if err := enlist(ctx, m.db, tid, u+1, false); err != nil {
 		t.Fatal(err)
 	}
-	m.fire(ctx, m.add(t, reminder{guild: g, owner: u, due: now, target: "team", targetID: snowflake.ID(tid), r: rule{mask: everyDay, at: 600}}))
+	m.fire(ctx, m.add(t, reminder{guild: g, owner: u, due: now, target: "team", targetID: snowflake.ID(tid), r: when.Rule{Mask: when.EveryDay, At: 600}}))
 	if s := p.all(); !strings.Contains(text(s[2].msg), "nobody's on this team yet") || !strings.Contains(text(s[2].msg), "every day at 10:00") {
 		t.Fatalf("empty team %q", text(s[2].msg))
 	}

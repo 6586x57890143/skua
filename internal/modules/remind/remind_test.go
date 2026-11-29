@@ -25,6 +25,7 @@ import (
 	"github.com/6586x57890143/skua/internal/core/coretest"
 	"github.com/6586x57890143/skua/internal/guard"
 	"github.com/6586x57890143/skua/internal/store"
+	"github.com/6586x57890143/skua/internal/when"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -321,7 +322,7 @@ func TestFailedSendRetriesThenGivesUp(t *testing.T) {
 
 func TestRepeatMovesOnAndSkipsWhatItMissed(t *testing.T) {
 	m, c, p, g, u := fresh(t)
-	r := m.add(t, reminder{guild: g, owner: u, due: at(11, 2, 9, 0), r: rule{mask: everyDay, at: 540}, target: "channel"})
+	r := m.add(t, reminder{guild: g, owner: u, due: at(11, 2, 9, 0), r: when.Rule{Mask: when.EveryDay, At: 540}, target: "channel"})
 	c.t = at(11, 2, 9, 0)
 	m.fire(context.Background(), r)
 	if got := m.row(t, r.id); got.state != "pending" || !got.due.Equal(at(11, 3, 9, 0)) {
@@ -675,7 +676,7 @@ func TestCardButtons(t *testing.T) {
 	}
 
 	// a repeat's snooze is a one-off copy; the repeat keeps its turn
-	rep := m.add(t, reminder{guild: g, owner: u, due: now, r: rule{mask: everyDay, at: 600}})
+	rep := m.add(t, reminder{guild: g, owner: u, due: now, r: when.Rule{Mask: when.EveryDay, At: 600}})
 	out, err = click(t, m, u, "remind:snz:"+itoa(rep.id)+":"+itoa(now.UnixMilli())+":10", made, nil)
 	if err != nil || !m.row(t, rep.id).due.Equal(now) {
 		t.Fatalf("repeat snooze moved it: %v", err)
@@ -721,7 +722,7 @@ func TestSetCardControls(t *testing.T) {
 	if err != nil || !strings.Contains(out, "✓ repeat weekdays at 17:00") {
 		t.Fatalf("rep: %v %q", err, out)
 	}
-	if got := m.row(t, r.id); got.r != (rule{mask: weekdays, at: 17 * 60}) {
+	if got := m.row(t, r.id); got.r != (when.Rule{Mask: when.Weekdays, At: 17 * 60}) {
 		t.Fatalf("rule %+v", got.r)
 	}
 	out, err = click(t, m, u, "remind:rep:"+sid, now, pick("never"))
@@ -767,7 +768,7 @@ func TestEditForm(t *testing.T) {
 	if err != nil || !strings.Contains(out, "### call the bank") || !strings.Contains(out, "✓ changed") {
 		t.Fatalf("submit: %v %q", err, out)
 	}
-	if got := m.row(t, r.id); got.r != (rule{mask: weekdays, at: 540}) || got.text != "call the bank" {
+	if got := m.row(t, r.id); got.r != (when.Rule{Mask: when.Weekdays, At: 540}) || got.text != "call the bank" {
 		t.Fatalf("row %+v", got)
 	}
 	for _, c := range [][3]string{{f.CustomID, "x", "banana"}, {f.CustomID, "x", "t:1"}, {f.CustomID, " ", "in 5m"}, {"remind-edit:x", "x", "in 5m"}, {"remind-edit:1", "x", "in 5m"}} {
@@ -824,7 +825,7 @@ func TestAutocomplete(t *testing.T) {
 	if got := autocomplete(t, m, u, "tz", "new york", ""); len(got) != 1 || got[0].(discord.AutocompleteChoiceString).Value != "America/New_York" || !strings.HasSuffix(got[0].(discord.AutocompleteChoiceString).Name, " now") {
 		t.Fatalf("tz %+v", got)
 	}
-	if got := autocomplete(t, m, u, "tz", "", ""); len(got) != len(common) {
+	if got := autocomplete(t, m, u, "tz", "", ""); len(got) != len(when.Common) {
 		t.Fatalf("tz empty %d", len(got))
 	}
 	if got := autocomplete(t, m, u, "tz", "a", ""); len(got) != 25 {
@@ -833,18 +834,18 @@ func TestAutocomplete(t *testing.T) {
 }
 
 func TestZones(t *testing.T) {
-	if len(zoneNames) < 400 {
-		t.Fatalf("only %d zones", len(zoneNames))
+	if len(when.ZoneNames) < 400 {
+		t.Fatalf("only %d zones", len(when.ZoneNames))
 	}
-	for _, z := range zoneNames {
+	for _, z := range when.ZoneNames {
 		if _, err := time.LoadLocation(z); err != nil {
 			t.Errorf("%s: %v", z, err)
 		}
 	}
-	if zone("mars/olympus") != time.UTC || zone("") != time.UTC || zone("Local") != time.UTC {
+	if when.Zone("mars/olympus") != time.UTC || when.Zone("") != time.UTC || when.Zone("Local") != time.UTC {
 		t.Fatal("a bad zone isn't utc")
 	}
-	if known("asia/TOKYO") != "Asia/Tokyo" || known("Local") != "" {
+	if when.Known("asia/TOKYO") != "Asia/Tokyo" || when.Known("Local") != "" {
 		t.Fatal("known")
 	}
 	if clip("abcdef", 3) != "abc" || clip("ab", 3) != "ab" {
@@ -922,7 +923,7 @@ func TestRefusedSendIsNotRetried(t *testing.T) {
 func TestNewZoneMovesRepeats(t *testing.T) {
 	m, _, _, g, u := fresh(t)
 	ctx := context.Background()
-	rep := m.add(t, reminder{guild: g, owner: u, due: time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC), r: rule{mask: weekdays, at: 540}, tz: "UTC"})
+	rep := m.add(t, reminder{guild: g, owner: u, due: time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC), r: when.Rule{Mask: when.Weekdays, At: 540}, tz: "UTC"})
 	one := m.add(t, reminder{guild: g, owner: u, due: now.Add(time.Hour), tz: "UTC"})
 	if err := m.keepZone(ctx, u, "Europe/Berlin"); err != nil {
 		t.Fatal(err)
@@ -985,7 +986,7 @@ func TestNoFallbackWhereTheOwnerCantPost(t *testing.T) {
 func TestAGoneOwnersReminderIsDropped(t *testing.T) {
 	m, _, p, g, u := fresh(t)
 	p.dmErr = &rest.Error{Code: rest.JSONErrorCodeCannotSendMessagesToThisUserDueToHavingNoMutualGuilds}
-	r := m.add(t, reminder{guild: g, owner: u, due: now, r: rule{mask: everyDay, at: 9 * 60}})
+	r := m.add(t, reminder{guild: g, owner: u, due: now, r: when.Rule{Mask: when.EveryDay, At: 9 * 60}})
 	m.fire(context.Background(), r)
 	if s := p.all(); len(s) != 0 {
 		t.Fatalf("posted %+v", s)
@@ -1006,3 +1007,22 @@ func TestScreenedText(t *testing.T) {
 		t.Fatalf("%q %v", got, err)
 	}
 }
+
+// What the form fills in reads back as the same reminder.
+func TestTypedReadsBack(t *testing.T) {
+	for _, r := range []when.Rule{{}, {Mask: when.EveryDay, At: 450}, {Mask: when.Weekdays, At: 540}, {Mask: when.Weekends, At: 600}, {Mask: 1<<2 | 1<<4, At: 1080}, {MDay: 15, At: 480}} {
+		rem := reminder{due: at(11, 20, 7, 30), r: r, tz: "Europe/Berlin"}
+		got := when.Read(typed(rem), now, berlin)
+		if len(got) == 0 || got[0].Rule != r || r.Once() && !got[0].At.Equal(rem.due) {
+			t.Errorf("%+v typed as %q read back as %+v", r, typed(rem), got)
+		}
+	}
+}
+
+// Times in the zone the tests read in, as internal/when's tests have them.
+var (
+	berlin = when.Zone("Europe/Berlin")
+	now    = time.Date(2026, 11, 2, 10, 0, 0, 0, berlin)
+)
+
+func at(mo time.Month, d, h, mi int) time.Time { return time.Date(2026, mo, d, h, mi, 0, 0, berlin) }

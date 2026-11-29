@@ -17,6 +17,9 @@ func TestIconsSitOnTheirGrid(t *testing.T) {
 	for name, g := range Reactions {
 		all["reaction "+name] = g
 	}
+	for name, g := range Marquee {
+		all["marquee "+name] = g
+	}
 	for name, g := range all {
 		if len(g) != IconCells {
 			t.Errorf("%s: %d rows", name, len(g))

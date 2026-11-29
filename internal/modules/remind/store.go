@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/6586x57890143/skua/internal/when"
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -25,7 +26,7 @@ type reminder struct {
 	targetID              snowflake.ID
 	text                  string
 	due                   time.Time
-	r                     rule
+	r                     when.Rule
 	tz                    string
 	state                 string
 	created               time.Time
@@ -43,17 +44,17 @@ func scan(row pgx.Row) (reminder, error) {
 	var mask, mday, at int16
 	err := row.Scan(&r.id, &guild, &owner, &channel, &r.target, &target, &r.text, &r.due, &mask, &mday, &at, &r.tz, &r.state, &r.created)
 	r.guild, r.owner, r.channel, r.targetID = snowflake.ID(guild), snowflake.ID(owner), snowflake.ID(channel), snowflake.ID(target)
-	r.r = rule{mask: uint8(mask), mday: int(mday), at: int(at)}
+	r.r = when.Rule{Mask: uint8(mask), MDay: int(mday), At: int(at)}
 	return r, err
 }
 
-func (r reminder) loc() *time.Location { return zone(r.tz) }
+func (r reminder) loc() *time.Location { return when.Zone(r.tz) }
 
 func insert(ctx context.Context, db DB, r reminder) (int64, error) {
 	var id int64
 	err := db.QueryRow(ctx, `insert into remind (guild_id, owner_id, channel_id, target, target_id, text, due_at, mask, mday, at_min, tz)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
-		int64(r.guild), int64(r.owner), int64(r.channel), r.target, int64(r.targetID), r.text, r.due, int16(r.r.mask), int16(r.r.mday), int16(r.r.at), r.tz).Scan(&id)
+		int64(r.guild), int64(r.owner), int64(r.channel), r.target, int64(r.targetID), r.text, r.due, int16(r.r.Mask), int16(r.r.MDay), int16(r.r.At), r.tz).Scan(&id)
 	return id, err
 }
 
@@ -91,7 +92,7 @@ func dueBy(ctx context.Context, db DB, t time.Time) ([]reminder, error) {
 func claim(ctx context.Context, db DB, r reminder, next time.Time) (bool, error) {
 	var tag pgconn.CommandTag
 	var err error
-	if r.r.once() {
+	if r.r.Once() {
 		tag, err = db.Exec(ctx, "update remind set state = 'sending', sent_at = now() where id = $1 and due_at = $2 and state = 'pending'", r.id, r.due)
 	} else {
 		tag, err = db.Exec(ctx, "update remind set due_at = $3 where id = $1 and due_at = $2 and state = 'pending'", r.id, r.due, next)
@@ -157,7 +158,7 @@ func tidyUp(ctx context.Context, db DB, now time.Time) error {
 // owner's id matches.
 func reschedule(ctx context.Context, db DB, r reminder) (bool, error) {
 	tag, err := db.Exec(ctx, "update remind set text = $3, due_at = $4, mask = $5, mday = $6, at_min = $7, state = 'pending' where id = $1 and owner_id = $2",
-		r.id, int64(r.owner), r.text, r.due, int16(r.r.mask), int16(r.r.mday), int16(r.r.at))
+		r.id, int64(r.owner), r.text, r.due, int16(r.r.Mask), int16(r.r.MDay), int16(r.r.At))
 	return err == nil && tag.RowsAffected() == 1, err
 }
 

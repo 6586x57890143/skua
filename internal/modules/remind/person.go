@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/6586x57890143/skua/internal/when"
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/jackc/pgx/v5"
 )
@@ -90,7 +91,7 @@ func (p person) quiet(t time.Time) bool {
 	if p.quietFrom < 0 || p.quietTo < 0 || p.quietFrom == p.quietTo {
 		return false
 	}
-	l := t.In(zone(p.tz))
+	l := t.In(when.Zone(p.tz))
 	mm := l.Hour()*60 + l.Minute()
 	if p.quietFrom < p.quietTo {
 		return mm >= p.quietFrom && mm < p.quietTo
@@ -100,7 +101,7 @@ func (p person) quiet(t time.Time) bool {
 
 // quietEnd is when the quiet hours t falls in are over.
 func (p person) quietEnd(t time.Time) time.Time {
-	loc := zone(p.tz)
+	loc := when.Zone(p.tz)
 	l := t.In(loc)
 	end := time.Date(l.Year(), l.Month(), l.Day(), p.quietTo/60, p.quietTo%60, 0, 0, loc)
 	if !end.After(t) {

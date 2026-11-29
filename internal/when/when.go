@@ -1,4 +1,4 @@
-package remind
+package when
 
 import (
 	"fmt"
@@ -11,35 +11,35 @@ import (
 	"github.com/6586x57890143/skua/internal/core"
 )
 
-// rule is when a reminder comes back: on the weekdays in mask (bit d is
+// Rule is when a reminder comes back: on the weekdays in mask (bit d is
 // time.Weekday d), or on day mday of every month, at minute at of the
-// day in the reminder's own zone. The zero rule is a reminder that fires
+// day in the reminder's own zone. The zero Rule is a reminder that fires
 // once.
-type rule struct {
-	mask uint8
-	mday int
-	at   int
+type Rule struct {
+	Mask uint8
+	MDay int
+	At   int
 }
 
 const (
-	everyDay  uint8 = 0x7f
-	weekdays  uint8 = 0x3e
-	weekends  uint8 = 0x41
+	EveryDay  uint8 = 0x7f
+	Weekdays  uint8 = 0x3e
+	Weekends  uint8 = 0x41
 	morning         = 9 * 60
-	horizonYr       = 366 * 24 * time.Hour
+	HorizonYr       = 366 * 24 * time.Hour
 )
 
-func (r rule) once() bool { return r.mask == 0 && r.mday == 0 }
+func (r Rule) Once() bool { return r.Mask == 0 && r.MDay == 0 }
 
-// next is the rule's first occurrence after t. Each candidate is built from
+// Next is the rule's first occurrence after t. Each candidate is built from
 // the wall clock in loc, so a daily 09:00 stays 09:00 across a DST change;
 // a wall time a change skips lands where time.Date normalises it.
-func (r rule) next(t time.Time, loc *time.Location) time.Time {
+func (r Rule) Next(t time.Time, loc *time.Location) time.Time {
 	l := t.In(loc)
-	if r.mday > 0 {
+	if r.MDay > 0 {
 		for i := range 14 {
 			mo := l.Month() + time.Month(i)
-			c := time.Date(l.Year(), mo, min(r.mday, daysIn(l.Year(), mo)), r.at/60, r.at%60, 0, 0, loc)
+			c := time.Date(l.Year(), mo, min(r.MDay, daysIn(l.Year(), mo)), r.At/60, r.At%60, 0, 0, loc)
 			if c.After(t) {
 				return c
 			}
@@ -47,8 +47,8 @@ func (r rule) next(t time.Time, loc *time.Location) time.Time {
 		return time.Time{}
 	}
 	for i := range 9 {
-		c := time.Date(l.Year(), l.Month(), l.Day()+i, r.at/60, r.at%60, 0, 0, loc)
-		if r.mask&(1<<c.Weekday()) != 0 && c.After(t) {
+		c := time.Date(l.Year(), l.Month(), l.Day()+i, r.At/60, r.At%60, 0, 0, loc)
+		if r.Mask&(1<<c.Weekday()) != 0 && c.After(t) {
 			return c
 		}
 	}
@@ -58,33 +58,33 @@ func (r rule) next(t time.Time, loc *time.Location) time.Time {
 func daysIn(y int, m time.Month) int { return time.Date(y, m+1, 0, 0, 0, 0, 0, time.UTC).Day() }
 
 // String is the rule as a member reads it: "weekdays at 09:00".
-func (r rule) String() string {
-	at := fmt.Sprintf("%02d:%02d", r.at/60, r.at%60)
+func (r Rule) String() string {
+	at := fmt.Sprintf("%02d:%02d", r.At/60, r.At%60)
 	switch {
-	case r.once():
+	case r.Once():
 		return "never"
-	case r.mday > 0:
-		return "the " + ordinal(r.mday) + " of each month at " + at
-	case r.mask == everyDay:
+	case r.MDay > 0:
+		return "the " + Ordinal(r.MDay) + " of each month at " + at
+	case r.Mask == EveryDay:
 		return "every day at " + at
-	case r.mask == weekdays:
+	case r.Mask == Weekdays:
 		return "weekdays at " + at
-	case r.mask == weekends:
+	case r.Mask == Weekends:
 		return "weekends at " + at
 	}
 	var days []string
 	for d := range 7 {
-		if r.mask&(1<<((d+1)%7)) != 0 { // monday first
-			days = append(days, dayNames[(d+1)%7][:3])
+		if r.Mask&(1<<((d+1)%7)) != 0 { // monday first
+			days = append(days, DayNames[(d+1)%7][:3])
 		}
 	}
 	return "every " + strings.Join(days, ", ") + " at " + at
 }
 
-// value is the rule as an autocomplete choice carries it back.
-func (r rule) value() string { return fmt.Sprintf("r:%d:%d:%d", r.mask, r.mday, r.at) }
+// Value is the rule as an autocomplete choice carries it back.
+func (r Rule) Value() string { return fmt.Sprintf("r:%d:%d:%d", r.Mask, r.MDay, r.At) }
 
-func ordinal(n int) string {
+func Ordinal(n int) string {
 	suffix := "th"
 	switch {
 	case n%100 >= 11 && n%100 <= 13:
@@ -99,7 +99,7 @@ func ordinal(n int) string {
 }
 
 var (
-	dayNames   = [7]string{"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"}
+	DayNames   = [7]string{"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"}
 	monthNames = [12]string{"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"}
 	units      = map[string]time.Duration{
 		"s": time.Second, "sec": time.Second, "secs": time.Second, "second": time.Second, "seconds": time.Second,
@@ -115,26 +115,26 @@ var (
 	named   = map[string]int{"noon": 12 * 60, "midnight": 0, "morning": morning, "afternoon": 15 * 60, "evening": 18 * 60, "tonight": 20 * 60, "night": 20 * 60}
 )
 
-// reading is one way to take what a member typed: the first time it
+// Reading is one way to take what a member typed: the first time it
 // fires, and the rule it comes back by.
-type reading struct {
-	at time.Time
-	r  rule
+type Reading struct {
+	At   time.Time
+	Rule Rule
 }
 
-// value is the reading as an autocomplete choice carries it back, so the
+// Value is the reading as an autocomplete choice carries it back, so the
 // command fires at exactly the time the member picked.
-func (rd reading) value() string {
-	if rd.r.once() {
-		return "t:" + strconv.FormatInt(rd.at.Unix(), 10)
+func (rd Reading) Value() string {
+	if rd.Rule.Once() {
+		return "t:" + strconv.FormatInt(rd.At.Unix(), 10)
 	}
-	return rd.r.value()
+	return rd.Rule.Value()
 }
 
-// label is the reading as the autocomplete list shows it, in loc:
+// Label is the reading as the autocomplete list shows it, in loc:
 // "fri 7 nov 17:00 cet · in 4d 2h".
-func (rd reading) label(now time.Time, loc *time.Location) string {
-	l := rd.at.In(loc)
+func (rd Reading) Label(now time.Time, loc *time.Location) string {
+	l := rd.At.In(loc)
 	zone := strings.ToLower(l.Format("MST"))
 	if strings.HasPrefix(zone, "+") || strings.HasPrefix(zone, "-") {
 		zone = "utc" + zone
@@ -143,41 +143,41 @@ func (rd reading) label(now time.Time, loc *time.Location) string {
 	if l.Year() != now.In(loc).Year() {
 		when = strings.ToLower(l.Format("Mon 2 Jan 2006 15:04")) + " " + zone
 	}
-	in := "in " + inWords(rd.at.Sub(now))
-	if !rd.r.once() {
-		return rd.r.String() + " " + zone + " · first " + in
+	in := "in " + InWords(rd.At.Sub(now))
+	if !rd.Rule.Once() {
+		return rd.Rule.String() + " " + zone + " · first " + in
 	}
 	return when + " · " + in
 }
 
-// inWords is how far off something is, never "0s".
-func inWords(d time.Duration) string {
+// InWords is how far off something is, never "0s".
+func InWords(d time.Duration) string {
 	if d < time.Second {
 		return "a moment"
 	}
 	return core.Duration(d)
 }
 
-// read is every sensible way to take s as a time after now in loc,
+// Read is every sensible way to take s as a time after now in loc,
 // likeliest first, at most five. It reads the choice values autocomplete hands back,
 // spans ("in 20m", "1h30m"), clock times ("5pm", "17:30", "noon"), days
 // ("tomorrow", "fri", "7 nov", "2026-11-07") in either order around a time,
 // and repeats ("every weekday at 9", "every mon, wed 18:00", "every month
 // on the 1st"). A word it doesn't know reads as nothing, so a guess is
 // never offered as an answer. A bare hour under 13 is offered both ways.
-func read(s string, now time.Time, loc *time.Location) []reading {
+func Read(s string, now time.Time, loc *time.Location) []Reading {
 	s = strings.Join(strings.Fields(strings.ToLower(strings.ReplaceAll(s, ",", " "))), " ")
 	if s == "" {
 		return nil
 	}
-	if rd, ok := canonical(s, now, loc); ok {
-		return []reading{rd}
+	if rd, ok := Canonical(s, now, loc); ok {
+		return []Reading{rd}
 	}
-	if d, ok := spanOf(s); ok {
-		if d <= 0 || d > horizonYr {
+	if d, ok := SpanOf(s); ok {
+		if d <= 0 || d > HorizonYr {
 			return nil
 		}
-		return []reading{{at: now.Add(d).Truncate(time.Second)}}
+		return []Reading{{At: now.Add(d).Truncate(time.Second)}}
 	}
 	every := false
 	words := strings.Fields(s)
@@ -201,35 +201,35 @@ func read(s string, now time.Time, loc *time.Location) []reading {
 	return onces(p, now, loc)
 }
 
-// canonical reads a value autocomplete handed back.
-func canonical(s string, now time.Time, loc *time.Location) (reading, bool) {
+// Canonical reads a value autocomplete handed back.
+func Canonical(s string, now time.Time, loc *time.Location) (Reading, bool) {
 	switch {
 	case strings.HasPrefix(s, "t:"):
 		n, err := strconv.ParseInt(s[2:], 10, 64)
 		if err != nil {
-			return reading{}, false
+			return Reading{}, false
 		}
-		return reading{at: time.Unix(n, 0)}, true
+		return Reading{At: time.Unix(n, 0)}, true
 	case strings.HasPrefix(s, "r:"):
 		f := strings.Split(s[2:], ":")
 		if len(f) != 3 {
-			return reading{}, false
+			return Reading{}, false
 		}
 		mask, e1 := strconv.Atoi(f[0])
 		mday, e2 := strconv.Atoi(f[1])
 		at, e3 := strconv.Atoi(f[2])
-		if e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask > int(everyDay) || mday < 0 || mday > 31 || at < 0 || at >= 24*60 || (mask == 0) == (mday == 0) {
-			return reading{}, false
+		if e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask > int(EveryDay) || mday < 0 || mday > 31 || at < 0 || at >= 24*60 || (mask == 0) == (mday == 0) {
+			return Reading{}, false
 		}
-		r := rule{mask: uint8(mask), mday: mday, at: at}
-		return reading{at: r.next(now, loc), r: r}, true
+		r := Rule{Mask: uint8(mask), MDay: mday, At: at}
+		return Reading{At: r.Next(now, loc), Rule: r}, true
 	}
-	return reading{}, false
+	return Reading{}, false
 }
 
-// spanOf reads s as a stretch of time from now: "in 20m", "1h 30m", "an
+// SpanOf reads s as a stretch of time from now: "in 20m", "1h 30m", "an
 // hour".
-func spanOf(s string) (time.Duration, bool) {
+func SpanOf(s string) (time.Duration, bool) {
 	s = strings.TrimPrefix(s, "in ")
 	m := span.FindAllStringSubmatchIndex(s, -1)
 	if len(m) == 0 {
@@ -253,10 +253,10 @@ func spanOf(s string) (time.Duration, bool) {
 				return 0, false
 			}
 		}
-		if time.Duration(n) > horizonYr/unit {
+		if time.Duration(n) > HorizonYr/unit {
 			return 0, false
 		}
-		if total += time.Duration(n) * unit; total > horizonYr {
+		if total += time.Duration(n) * unit; total > HorizonYr {
 			return 0, false
 		}
 	}
@@ -298,13 +298,13 @@ func parts(words []string, every bool) (parsed, bool) {
 			if !every {
 				return p, false
 			}
-			p.mask |= everyDay
+			p.mask |= EveryDay
 			continue
 		case "weekday", "weekdays":
-			p.mask |= weekdays
+			p.mask |= Weekdays
 			continue
 		case "weekend", "weekends":
-			p.mask |= weekends
+			p.mask |= Weekends
 			continue
 		case "week":
 			p.week = true
@@ -442,7 +442,7 @@ func dayOf(w string) (time.Weekday, bool) {
 	if len(w) < 3 {
 		return 0, false
 	}
-	for d, name := range dayNames {
+	for d, name := range DayNames {
 		if strings.HasPrefix(name, w) || w == "thurs" && d == 4 || w == "tues" && d == 2 {
 			return time.Weekday(d), true
 		}
@@ -464,8 +464,8 @@ func monthOf(w string) (time.Month, bool) {
 
 // onces are the one-off readings of p: each time it could mean, on the
 // day it names or the next day that time comes round.
-func onces(p parsed, now time.Time, loc *time.Location) []reading {
-	if p.month || p.week || p.mday != 0 || bits(p.mask) > 1 {
+func onces(p parsed, now time.Time, loc *time.Location) []Reading {
+	if p.month || p.week || p.mday != 0 || Bits(p.mask) > 1 {
 		return nil
 	}
 	times := p.times
@@ -473,7 +473,7 @@ func onces(p parsed, now time.Time, loc *time.Location) []reading {
 		times = []int{morning}
 	}
 	l := now.In(loc)
-	var out []reading
+	var out []Reading
 	for _, at := range times {
 		var t time.Time
 		day := func(y int, m time.Month, d int) time.Time {
@@ -494,21 +494,21 @@ func onces(p parsed, now time.Time, loc *time.Location) []reading {
 		case p.date != nil:
 			t = day(p.date.Year(), p.date.Month(), p.date.Day())
 		case p.mask != 0:
-			t = rule{mask: p.mask, at: at}.next(now, loc)
+			t = Rule{Mask: p.mask, At: at}.Next(now, loc)
 		case p.day >= 0:
 			t = day(l.Year(), l.Month(), l.Day()+p.day)
 		default:
-			t = rule{mask: everyDay, at: at}.next(now, loc)
+			t = Rule{Mask: EveryDay, At: at}.Next(now, loc)
 		}
-		if t.After(now) && t.Sub(now) <= horizonYr {
-			out = append(out, reading{at: t})
+		if t.After(now) && t.Sub(now) <= HorizonYr {
+			out = append(out, Reading{At: t})
 		}
 	}
 	return tidy(out)
 }
 
 // repeats are the readings of an "every" p.
-func repeats(p parsed, now time.Time, loc *time.Location) []reading {
+func repeats(p parsed, now time.Time, loc *time.Location) []Reading {
 	if p.date != nil || p.day >= 0 {
 		return nil
 	}
@@ -516,42 +516,42 @@ func repeats(p parsed, now time.Time, loc *time.Location) []reading {
 	if len(times) == 0 {
 		times = []int{morning}
 	}
-	var out []reading
+	var out []Reading
 	for _, at := range times {
-		r := rule{at: at}
+		r := Rule{At: at}
 		switch {
 		case p.month || p.mday != 0:
 			if p.mask != 0 || p.week {
 				return nil
 			}
-			r.mday = p.mday
-			if r.mday == 0 {
-				r.mday = now.In(loc).Day()
+			r.MDay = p.mday
+			if r.MDay == 0 {
+				r.MDay = now.In(loc).Day()
 			}
 		case p.mask != 0:
-			r.mask = p.mask
+			r.Mask = p.mask
 		case p.week:
-			r.mask = 1 << now.In(loc).Weekday()
+			r.Mask = 1 << now.In(loc).Weekday()
 		default:
 			return nil
 		}
-		out = append(out, reading{at: r.next(now, loc), r: r})
+		out = append(out, Reading{At: r.Next(now, loc), Rule: r})
 	}
 	return tidy(out)
 }
 
 // tidy drops repeated readings and keeps five, likeliest first.
-func tidy(rs []reading) []reading {
-	var out []reading
+func tidy(rs []Reading) []Reading {
+	var out []Reading
 	for _, r := range rs {
-		if !slices.ContainsFunc(out, func(o reading) bool { return o.at.Equal(r.at) && o.r == r.r }) {
+		if !slices.ContainsFunc(out, func(o Reading) bool { return o.At.Equal(r.At) && o.Rule == r.Rule }) {
 			out = append(out, r)
 		}
 	}
 	return out[:min(len(out), 5)]
 }
 
-func bits(m uint8) int {
+func Bits(m uint8) int {
 	n := 0
 	for ; m != 0; m &= m - 1 {
 		n++

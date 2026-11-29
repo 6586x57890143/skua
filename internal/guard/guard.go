@@ -76,6 +76,9 @@ const (
 	Count
 	// CountTimeout is one member timed out for breaking a count.
 	CountTimeout
+	// EventWrite is one of the server's scheduled events made, changed or
+	// deleted: a movie night's calendar entry.
+	EventWrite
 	opCount
 )
 
@@ -124,6 +127,8 @@ var caps = [opCount]int64{
 	Count: 7200,
 	// One per broken run, and a run takes more than a few seconds to break.
 	CountTimeout: 120,
+	// A night makes one, starts it and ends it: a handful a night.
+	EventWrite: 60,
 }
 
 const (

@@ -43,6 +43,7 @@ import (
 	"github.com/6586x57890143/skua/internal/modules/forever"
 	"github.com/6586x57890143/skua/internal/modules/games"
 	"github.com/6586x57890143/skua/internal/modules/help"
+	"github.com/6586x57890143/skua/internal/modules/marquee"
 	"github.com/6586x57890143/skua/internal/modules/notify"
 	"github.com/6586x57890143/skua/internal/modules/pace"
 	"github.com/6586x57890143/skua/internal/modules/perf"
@@ -341,6 +342,18 @@ func run(log *slog.Logger) error {
 	// remind keeps every reminder in the database, so it runs only with one.
 	if purgeDB != nil {
 		all = append(all, remind.New(log, g, purgeDB, func(i discord.Interaction) bool { return router.Admin(i) }))
+	}
+	// marquee keeps its nights in the database and its films come from
+	// TMDB, so it runs only with both; without a key it isn't offered.
+	if purgeDB != nil {
+		if key := os.Getenv("SKUA_TMDB_KEY"); key == "" {
+			log.Warn("marquee is off: SKUA_TMDB_KEY is unset")
+		} else if mq, err := marquee.New(ctx, log, g, purgeDB, key); err != nil {
+			log.Error("marquee is off: it couldn't load", "err", err)
+		} else {
+			mq.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
+			all = append(all, mq)
+		}
 	}
 	// /pp keeps every member's standing in the database, so it runs only
 	// with one. Its daily pools are seeded from the token, a secret skua
