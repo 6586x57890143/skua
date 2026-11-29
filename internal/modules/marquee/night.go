@@ -557,15 +557,18 @@ func (m *Module) finish(ctx context.Context, n night) error {
 	return nil
 }
 
-// callOff cancels a night that hasn't started.
-func (m *Module) callOff(ctx context.Context, n night) error {
+// callOff cancels a night that hasn't started, and its event unless the
+// event is what was cancelled.
+func (m *Module) callOff(ctx context.Context, n night, event bool) error {
 	n, err := claim(ctx, m.db, n.id, scheduled, cancelled, m.now())
 	if err != nil {
 		return err
 	}
 	m.drop(n.id)
 	m.tally(n.id)
-	m.eventStatus(ctx, n, discord.ScheduledEventStatusCancelled)
+	if event {
+		m.eventStatus(ctx, n, discord.ScheduledEventStatusCancelled)
+	}
 	f, err := m.film(ctx, n.film)
 	if err != nil {
 		f = Film{ID: n.film, Title: "the film"}
@@ -618,7 +621,7 @@ func (m *Module) control(ctx context.Context, e *events.ComponentInteractionCrea
 	case "end":
 		err, text = m.finish(ctx, n), "✓ ended"
 	case "cancel":
-		err, text = m.callOff(ctx, n), "✓ called off"
+		err, text = m.callOff(ctx, n, true), "✓ called off"
 	default:
 		return m.answer(ctx, e.ApplicationID(), e.Token(), tellOr(nil, "that button is from an older skua"))
 	}

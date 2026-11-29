@@ -31,13 +31,19 @@ create table marquee_log (
 create unique index marquee_log_night on marquee_log (night_id, user_id) where night_id is not null;
 create index marquee_log_member on marquee_log (guild_id, user_id, watched_on desc);
 
--- Who skua gave the enjoyer role, so she only ever takes back her own.
+-- Who skua gave the enjoyer role and which role it was, so she only ever
+-- takes back her own, and the right one after an admin picks another.
 create table marquee_enjoyer (
 	guild_id bigint      not null,
 	user_id  bigint      not null,
+	role_id  bigint      not null,
 	since    timestamptz not null,
 	primary key (guild_id, user_id)
 );
 
--- The card posted when a night ends, which its ratings update.
-alter table marquee_night add column wrap_id bigint not null default 0;
+-- The card posted when a night ends, which its ratings update, and who
+-- became an enjoyer or let it lapse that night, which the card keeps saying.
+alter table marquee_night
+	add column wrap_id bigint   not null default 0,
+	add column gained  bigint[] not null default '{}',
+	add column lost    bigint[] not null default '{}';

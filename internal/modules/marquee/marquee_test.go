@@ -137,6 +137,7 @@ type fake struct {
 	failEdit   error
 	failThread error
 	features   []discord.GuildFeature
+	failAdd    error
 	made       []discord.RoleCreate
 	deleted    int
 	guildRoles []discord.Role
@@ -223,6 +224,9 @@ func (f *fake) AddMemberRole(_, user, role snowflake.ID, opts ...rest.RequestOpt
 	defer f.mu.Unlock()
 	if f.failRole != nil {
 		return f.failRole
+	}
+	if f.failAdd != nil {
+		return f.failAdd
 	}
 	f.roles = append(f.roles, "add "+role.String())
 	f.reasons = append(f.reasons, coretest.Reason(opts...))

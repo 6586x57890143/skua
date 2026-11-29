@@ -8,16 +8,24 @@ import (
 	"github.com/disgoorg/snowflake/v2"
 )
 
-// keepSeen writes how long each member sat in a night's voice channel, and
-// whether it counted: need seconds or more.
-func keepSeen(ctx context.Context, db DB, nid int64, seconds map[snowflake.ID]int, need int) error {
+// keepSeen writes how long each member sat in a night's voice channel. A
+// count only grows: of two skuas during a deploy, the one that saw more
+// wins. Whether it counted is settled by settle, never here.
+func keepSeen(ctx context.Context, db DB, nid int64, seconds map[snowflake.ID]int) error {
 	for user, sec := range seconds {
-		if _, err := db.Exec(ctx, `insert into marquee_seen (night_id, user_id, seconds, attended) values ($1, $2, $3, $4)
-			on conflict (night_id, user_id) do update set seconds = $3, attended = $4`, nid, int64(user), sec, need > 0 && sec >= need); err != nil {
+		if _, err := db.Exec(ctx, `insert into marquee_seen (night_id, user_id, seconds) values ($1, $2, $3)
+			on conflict (night_id, user_id) do update set seconds = greatest(marquee_seen.seconds, excluded.seconds)`, nid, int64(user), sec); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// settle marks who came to a night from every count kept of it: need
+// seconds or more.
+func settle(ctx context.Context, db DB, nid int64, need int) error {
+	_, err := db.Exec(ctx, `update marquee_seen set attended = seconds >= $2 where night_id = $1`, nid, need)
+	return err
 }
 
 // seenOf is what was counted of a night so far, to go on from after a restart.
@@ -62,9 +70,34 @@ func ids(ctx context.Context, db DB, sql string, args ...any) ([]snowflake.ID, e
 	return out, rows.Err()
 }
 
-func setWrap(ctx context.Context, db DB, nid int64, wrap snowflake.ID) error {
-	_, err := db.Exec(ctx, `update marquee_night set wrap_id = $2 where id = $1`, nid, int64(wrap))
+// setWrap keeps a night's wrap card and who became an enjoyer or let it
+// lapse that night, which the card keeps saying when it's redrawn.
+func setWrap(ctx context.Context, db DB, nid int64, wrap snowflake.ID, gained, lost []snowflake.ID) error {
+	_, err := db.Exec(ctx, `update marquee_night set wrap_id = $2, gained = $3, lost = $4 where id = $1`, nid, int64(wrap), int64s(gained), int64s(lost))
 	return err
+}
+
+// changes are who became an enjoyer and who let it lapse the night nid ended.
+func changes(ctx context.Context, db DB, nid int64) (gained, lost []snowflake.ID, err error) {
+	var g, l []int64
+	err = db.QueryRow(ctx, `select gained, lost from marquee_night where id = $1`, nid).Scan(&g, &l)
+	return snowflakes(g), snowflakes(l), err
+}
+
+func int64s(xs []snowflake.ID) []int64 {
+	out := make([]int64, len(xs))
+	for i, x := range xs {
+		out[i] = int64(x)
+	}
+	return out
+}
+
+func snowflakes(xs []int64) []snowflake.ID {
+	out := make([]snowflake.ID, len(xs))
+	for i, x := range xs {
+		out[i] = snowflake.ID(x)
+	}
+	return out
 }
 
 // rate keeps a member's rating of a film, and logs the watch when it was a
@@ -85,7 +118,7 @@ func rate(ctx context.Context, db DB, guild, user snowflake.ID, film int64, half
 
 // logWatch keeps a film a member watched on their own.
 func logWatch(ctx context.Context, db DB, guild, user snowflake.ID, film int64, at time.Time) error {
-	_, err := db.Exec(ctx, `insert into marquee_log (guild_id, user_id, tmdb_id, watched_on, at) values ($1, $2, $3, $4::date, $4)`,
+	_, err := db.Exec(ctx, `insert into marquee_log (guild_id, user_id, tmdb_id, watched_on, at) values ($1, $2, $3, ($4::timestamptz)::date, $4)`,
 		int64(guild), int64(user), film, at)
 	return err
 }
@@ -109,10 +142,22 @@ func streak(ctx context.Context, db DB, guild snowflake.ID, need, of int) (map[s
 	return set(got), err
 }
 
-// enjoyers is who skua gave the enjoyer role in a server.
-func enjoyers(ctx context.Context, db DB, guild snowflake.ID) (map[snowflake.ID]bool, error) {
-	got, err := ids(ctx, db, `select user_id from marquee_enjoyer where guild_id = $1`, int64(guild))
-	return set(got), err
+// enjoyers is who skua gave the enjoyer role in a server, and which role.
+func enjoyers(ctx context.Context, db DB, guild snowflake.ID) (map[snowflake.ID]snowflake.ID, error) {
+	rows, err := db.Query(ctx, `select user_id, role_id from marquee_enjoyer where guild_id = $1`, int64(guild))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[snowflake.ID]snowflake.ID{}
+	for rows.Next() {
+		var u, r int64
+		if err := rows.Scan(&u, &r); err != nil {
+			return nil, err
+		}
+		out[snowflake.ID(u)] = snowflake.ID(r)
+	}
+	return out, rows.Err()
 }
 
 func set(xs []snowflake.ID) map[snowflake.ID]bool {
@@ -123,9 +168,9 @@ func set(xs []snowflake.ID) map[snowflake.ID]bool {
 	return out
 }
 
-func setEnjoyer(ctx context.Context, db DB, guild, user snowflake.ID, on bool, at time.Time) error {
+func setEnjoyer(ctx context.Context, db DB, guild, user, role snowflake.ID, on bool, at time.Time) error {
 	if on {
-		_, err := db.Exec(ctx, `insert into marquee_enjoyer (guild_id, user_id, since) values ($1, $2, $3) on conflict do nothing`, int64(guild), int64(user), at)
+		_, err := db.Exec(ctx, `insert into marquee_enjoyer (guild_id, user_id, role_id, since) values ($1, $2, $3, $4) on conflict do nothing`, int64(guild), int64(user), int64(role), at)
 		return err
 	}
 	_, err := db.Exec(ctx, `delete from marquee_enjoyer where guild_id = $1 and user_id = $2`, int64(guild), int64(user))
@@ -146,7 +191,7 @@ func history(ctx context.Context, db DB, guild, host snowflake.ID, limit int) ([
 			(select count(*) from marquee_seen s where s.night_id = n.id and s.attended),
 			coalesce((select avg(half_stars) from marquee_rating r where r.guild_id = n.guild_id and r.tmdb_id = n.tmdb_id), 0)::float8,
 			(select count(*) from marquee_rating r where r.guild_id = n.guild_id and r.tmdb_id = n.tmdb_id)
-		from marquee_night n where n.guild_id = $1 and n.state = 'done' and ($2 = 0 or n.host_id = $2)
+		from marquee_night n where n.guild_id = $1 and n.state = 'done' and ($2::bigint = 0 or n.host_id = $2)
 		order by n.start_at desc limit $3`, int64(guild), int64(host), limit)
 	if err != nil {
 		return nil, err
@@ -170,7 +215,7 @@ func history(ctx context.Context, db DB, guild, host snowflake.ID, limit int) ([
 // totals is a server's shown nights and hours, of one host or all (0).
 func totals(ctx context.Context, db DB, guild, host snowflake.ID) (nights int, hours float64, err error) {
 	err = db.QueryRow(ctx, `select count(*), coalesce(sum(extract(epoch from (ended_at - started_at))), 0)::float8 / 3600
-		from marquee_night where guild_id = $1 and state = 'done' and ($2 = 0 or host_id = $2)`, int64(guild), int64(host)).Scan(&nights, &hours)
+		from marquee_night where guild_id = $1 and state = 'done' and ($2::bigint = 0 or host_id = $2)`, int64(guild), int64(host)).Scan(&nights, &hours)
 	return nights, hours, err
 }
 

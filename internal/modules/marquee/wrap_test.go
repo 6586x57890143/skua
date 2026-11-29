@@ -3,6 +3,7 @@ package marquee
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/6586x57890143/skua/internal/core/coretest"
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 )
 
@@ -54,14 +56,75 @@ func (tb *table) watchNight(t *testing.T, sitters ...snowflake.ID) night {
 
 func TestNeed(t *testing.T) {
 	base := time.Unix(0, 0)
-	if got := need(night{start: base, end: base.Add(100*time.Minute + slack)}); got != 50*60 {
+	later := base.Add(24 * time.Hour)
+	if got := need(night{start: base, end: base.Add(100*time.Minute + slack)}, later); got != 50*60 {
 		t.Fatalf("half of 100 minutes: %d", got)
 	}
-	if got := need(night{start: base, end: base.Add(4*time.Hour + slack)}); got != 3600 {
+	if got := need(night{start: base, end: base.Add(4*time.Hour + slack)}, later); got != 3600 {
 		t.Fatalf("an hour at most: %d", got)
 	}
-	if got := need(night{start: base, end: base.Add(slack)}); got != 60 {
+	if got := need(night{start: base, end: base.Add(slack)}, later); got != 60 {
 		t.Fatalf("a minute at least: %d", got)
+	}
+	// Ended 40 minutes into a two hour film: half of the 40.
+	if got := need(night{start: base, end: base.Add(2*time.Hour + slack)}, base.Add(40*time.Minute)); got != 20*60 {
+		t.Fatalf("ended early: %d", got)
+	}
+}
+
+// Another skua's counts, written before it lost the night to this one,
+// still count; a late write never takes back who came.
+func TestCameFromEveryCount(t *testing.T) {
+	tb := newTable(t)
+	tb.setUp(t)
+	ctx := context.Background()
+	n := tb.schedule(t, tb.clock.Add(time.Hour))
+	// The other skua counted ann through the film and wrote it.
+	if err := keepSeen(ctx, tb.db, n.id, map[snowflake.ID]int{ann: 5000}); err != nil {
+		t.Fatal(err)
+	}
+	// This one saw only bo, briefly, and wraps the night.
+	tb.m.watch[n.id] = map[snowflake.ID]int{bo: 60, ann: 30}
+	tb.clock = n.start
+	if err := tb.m.begin(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := getNight(ctx, tb.db, n.id)
+	tb.clock = live.end
+	if err := tb.m.finish(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	cameBy, err := came(ctx, tb.db, n.id)
+	if err != nil || len(cameBy) != 1 || cameBy[0] != ann {
+		t.Fatalf("%v %v", err, cameBy)
+	}
+	// A write landing after the wrap neither shrinks a count nor clears it.
+	if err := keepSeen(ctx, tb.db, n.id, map[snowflake.ID]int{ann: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if cameBy, _ := came(ctx, tb.db, n.id); len(cameBy) != 1 {
+		t.Fatal("a late write took back who came")
+	}
+}
+
+// What was counted before a restart adds to what's counted after it.
+func TestResumeAdds(t *testing.T) {
+	tb := newTable(t)
+	tb.setUp(t)
+	ctx := context.Background()
+	n := tb.schedule(t, tb.clock.Add(time.Hour))
+	if err := keepSeen(ctx, tb.db, n.id, map[snowflake.ID]int{ann: 3000}); err != nil {
+		t.Fatal(err)
+	}
+	tb.m.watch[n.id] = map[snowflake.ID]int{ann: 15}
+	if err := tb.m.resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tb.m.resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := tb.m.watch[n.id][ann]; got != 3015 {
+		t.Fatalf("%d", got)
 	}
 }
 
@@ -332,8 +395,8 @@ func TestLogAndHistory(t *testing.T) {
 	if err != nil || !strings.Contains(got, "1 night") || !strings.Contains(got, "**Fight Club (1999)** <t:") || !strings.Contains(got, "· <@5> · 2 came · ★★★½ 3.5") {
 		t.Fatalf("%v %q", err, got)
 	}
-	got, _ = tb.run(t, sub("history", []any{opt("host", 6, "8")}, func(p map[string]any) {
-		p["data"].(map[string]any)["resolved"] = map[string]any{"users": map[string]any{"8": map[string]any{"id": "8", "username": "s"}}}
+	got, _ = tb.run(t, sub("history", []any{opt("host", 6, "175928847299117063")}, func(p map[string]any) {
+		p["data"].(map[string]any)["resolved"] = map[string]any{"users": map[string]any{"175928847299117063": map[string]any{"id": "175928847299117063", "username": "s"}}}
 	}))
 	if !strings.Contains(got, "nothing shown yet") {
 		t.Fatal(got)
@@ -428,5 +491,103 @@ func TestEventChangedInDiscord(t *testing.T) {
 	wait()
 	if got, _ := getNight(ctx, tb.db, n2.id); got.state != cancelled {
 		t.Fatal(got.state)
+	}
+}
+
+// The first rating keeps the card's enjoyer lines.
+func TestRatingKeepsTheEnjoyerLines(t *testing.T) {
+	tb := newTable(t)
+	tb.setUp(t)
+	s := tb.m.settingsOf(guildID)
+	s.need, s.of = 1, 3
+	tb.m.set[guildID] = s
+	n := tb.watchNight(t, ann)
+	if _, err := tb.press(t, "marquee:rate:"+strconv.FormatInt(n.id, 10), func(p map[string]any) {
+		p["data"] = map[string]any{"custom_id": "marquee:rate:" + strconv.FormatInt(n.id, 10), "component_type": 3, "values": []any{"8"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if last := textOf(*tb.r.edits[len(tb.r.edits)-1].Components); !strings.Contains(last, "<@201> is a real ass movie enjoyer now") || !strings.Contains(last, "**here** ★★★★ 4.0") {
+		t.Fatal(last)
+	}
+}
+
+// A deleted enjoyer role isn't given, isn't announced, and is made anew
+// next time.
+func TestDeletedEnjoyerRole(t *testing.T) {
+	tb := newTable(t)
+	tb.setUp(t)
+	s := tb.m.settingsOf(guildID)
+	s.need, s.of, s.enjoyerRole = 1, 3, 88
+	tb.m.set[guildID] = s
+	tb.r.failAdd = &rest.Error{Response: &http.Response{StatusCode: http.StatusNotFound}, Code: 10011}
+	tb.watchNight(t, ann)
+	if text := textOf(tb.r.posts[len(tb.r.posts)-1].Components); strings.Contains(text, "enjoyer now") {
+		t.Fatal(text)
+	}
+	if tb.m.settingsOf(guildID).enjoyerRole != 0 {
+		t.Fatal("kept a deleted role")
+	}
+	tb.r.failAdd = nil
+	tb.watchNight(t, ann)
+	if len(tb.r.made) != 1 || !strings.Contains(strings.Join(tb.r.roles, ","), "add 77") {
+		t.Fatalf("%v %v", tb.r.made, tb.r.roles)
+	}
+}
+
+// A lapse takes back the role it gave, after an admin picked another.
+func TestLapseTakesTheRoleItGave(t *testing.T) {
+	tb := newTable(t)
+	tb.setUp(t)
+	s := tb.m.settingsOf(guildID)
+	s.need, s.of, s.enjoyerRole = 1, 1, 88
+	tb.m.set[guildID] = s
+	tb.watchNight(t, ann)
+	s = tb.m.settingsOf(guildID)
+	s.enjoyerRole = 99
+	tb.m.set[guildID] = s
+	tb.watchNight(t, bo)
+	got := strings.Join(tb.r.roles, ",")
+	if !strings.Contains(got, "remove 88") || strings.Contains(got, "remove 99") || !strings.Contains(got, "add 99") {
+		t.Fatal(got)
+	}
+}
+
+// A night cancelled in Discord leaves the cancelled event be.
+func TestCancelledInDiscordLeavesTheEvent(t *testing.T) {
+	tb := newTable(t)
+	tb.setUp(t)
+	n := tb.schedule(t, tb.clock.Add(time.Hour))
+	before := len(tb.r.updates)
+	tb.m.OnEvent(&events.GuildScheduledEventUpdate{GenericGuildScheduledEvent: &events.GenericGuildScheduledEvent{
+		GuildScheduled: discord.GuildScheduledEvent{ID: n.event, GuildID: guildID, Status: discord.ScheduledEventStatusCancelled},
+	}})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, _ := getNight(context.Background(), tb.db, n.id); got.state == cancelled {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitIdle(t, tb.m)
+	if len(tb.r.updates) != before {
+		t.Fatalf("patched a cancelled event: %+v", tb.r.updates[before:])
+	}
+}
+
+// A log keeps when it was made, not midnight.
+func TestLogKeepsItsTime(t *testing.T) {
+	tb := newTable(t)
+	tb.clock = time.Date(2026, 12, 1, 21, 37, 0, 0, time.UTC)
+	if err := logWatch(context.Background(), tb.db, guildID, memberID, 550, tb.clock); err != nil {
+		t.Fatal(err)
+	}
+	var at time.Time
+	var on time.Time
+	if err := tb.db.QueryRow(context.Background(), `select at, watched_on from marquee_log where user_id = 5`).Scan(&at, &on); err != nil {
+		t.Fatal(err)
+	}
+	if !at.Equal(tb.clock) || on.Format("2006-01-02") != "2026-12-01" {
+		t.Fatalf("%v %v", at, on)
 	}
 }

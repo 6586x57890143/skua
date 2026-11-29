@@ -42,8 +42,7 @@ func (m *Module) eventChanged(ev discord.GuildScheduledEvent, deleted bool) {
 		switch {
 		case deleted || ev.Status == discord.ScheduledEventStatusCancelled:
 			if n.state == scheduled {
-				n.event = 0 // gone already: nothing to cancel
-				err = m.callOff(ctx, n)
+				err = m.callOff(ctx, n, false)
 			}
 		case ev.Status == discord.ScheduledEventStatusActive && n.state == scheduled:
 			err = m.begin(ctx, n)

@@ -32,6 +32,12 @@ func (m *Module) run(ctx context.Context) {
 	m.mu.Lock()
 	m.sampled = last
 	m.mu.Unlock()
+	// What was counted before a restart, before anything new is.
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	if err := m.resume(rctx); err != nil {
+		m.log.Warn("marquee: reading who's watching", "err", err)
+	}
+	cancel()
 	for {
 		m.sample(m.now())
 		m.due(ctx)

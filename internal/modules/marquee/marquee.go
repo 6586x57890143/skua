@@ -60,6 +60,7 @@ type Module struct {
 	seats   map[snowflake.ID]map[snowflake.ID]snowflake.ID
 	bots    map[snowflake.ID]bool
 	watch   map[int64]map[snowflake.ID]int
+	resumed map[int64]bool
 	sampled time.Time
 }
 
@@ -70,7 +71,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, key strin
 		log: log, guard: g, db: db, tmdb: newTMDB(key), now: time.Now,
 		set: map[snowflake.ID]settings{}, hosts: map[snowflake.ID]map[snowflake.ID]snowflake.ID{},
 		nights: map[int64]night{}, busy: map[int64]bool{}, trouble: map[snowflake.ID]string{}, films: map[int64]Film{},
-		seats: map[snowflake.ID]map[snowflake.ID]snowflake.ID{}, bots: map[snowflake.ID]bool{}, watch: map[int64]map[snowflake.ID]int{},
+		seats: map[snowflake.ID]map[snowflake.ID]snowflake.ID{}, bots: map[snowflake.ID]bool{}, watch: map[int64]map[snowflake.ID]int{}, resumed: map[int64]bool{},
 	}
 	var err error
 	if m.set, err = loadSettings(ctx, db); err != nil {

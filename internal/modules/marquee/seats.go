@@ -21,9 +21,13 @@ const (
 )
 
 // need is how long a member has to sit in for a night to count: half the
-// film, an hour at most.
-func need(n night) int {
-	half := int(n.end.Sub(n.start)-slack) / 2 / int(time.Second)
+// film, or of what ran of it when the night ended early, an hour at most.
+func need(n night, ended time.Time) int {
+	ran := n.end.Sub(n.start) - slack
+	if early := ended.Sub(n.start); early < ran {
+		ran = early
+	}
+	half := int(ran / 2 / time.Second)
 	return min(max(half, 60), 3600)
 }
 
@@ -131,19 +135,21 @@ func (m *Module) keepWatch(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 	for nid, w := range pending {
-		if err := keepSeen(ctx, m.db, nid, w, 0); err != nil {
+		if err := keepSeen(ctx, m.db, nid, w); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// resume reads back what was counted of the open nights before a restart.
+// resume reads back what was counted of each open night before a restart,
+// once per night, and adds it to what's been counted since.
 func (m *Module) resume(ctx context.Context) error {
 	m.mu.Lock()
 	var nids []int64
 	for nid, n := range m.nights {
-		if _, have := m.watch[nid]; !have && n.voice != 0 {
+		if !m.resumed[nid] && n.voice != 0 {
+			m.resumed[nid] = true
 			nids = append(nids, nid)
 		}
 	}
@@ -154,8 +160,13 @@ func (m *Module) resume(ctx context.Context) error {
 			return err
 		}
 		m.mu.Lock()
-		if _, have := m.watch[nid]; !have && len(w) > 0 {
-			m.watch[nid] = w
+		if len(w) > 0 {
+			if m.watch[nid] == nil {
+				m.watch[nid] = map[snowflake.ID]int{}
+			}
+			for u, sec := range w {
+				m.watch[nid][u] += sec
+			}
 		}
 		m.mu.Unlock()
 	}

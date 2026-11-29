@@ -2,6 +2,7 @@ package marquee
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -124,9 +125,13 @@ func plural(n int, one, many string) string {
 // written, who counts as an enjoyer recounted, and the wrap card posted.
 func (m *Module) wrapUp(ctx context.Context, n night, f Film) {
 	seconds := m.tally(n.id)
-	if n.voice != 0 && len(seconds) > 0 {
-		if err := keepSeen(ctx, m.db, n.id, seconds, need(n)); err != nil {
+	if n.voice != 0 {
+		if err := keepSeen(ctx, m.db, n.id, seconds); err != nil {
 			m.log.Warn("marquee: keeping who came", "night", n.id, "err", err)
+		}
+		// From every count kept of it, this skua's and any other's.
+		if err := settle(ctx, m.db, n.id, need(n, m.now())); err != nil {
+			m.log.Warn("marquee: settling who came", "night", n.id, "err", err)
 		}
 	}
 	cameBy, err := came(ctx, m.db, n.id)
@@ -155,7 +160,7 @@ func (m *Module) wrapUp(ctx context.Context, n night, f Film) {
 		m.log.Warn("marquee: posting a wrap card", "guild", n.guild, "err", err)
 		return
 	}
-	if err := setWrap(ctx, m.db, n.id, msg.ID); err != nil {
+	if err := setWrap(ctx, m.db, n.id, msg.ID, gained, lost); err != nil {
 		m.log.Warn("marquee: keeping a wrap card", "err", err)
 	}
 }
@@ -176,7 +181,7 @@ func (m *Module) recount(ctx context.Context, guild snowflake.ID) (gained, lost 
 		return nil, nil
 	}
 	for u := range now {
-		if !had[u] {
+		if _, has := had[u]; !has {
 			gained = append(gained, u)
 		}
 	}
@@ -185,14 +190,17 @@ func (m *Module) recount(ctx context.Context, guild snowflake.ID) (gained, lost 
 			lost = append(lost, u)
 		}
 	}
+	// Made only when someone earns it; a lapse takes back the role it gave.
+	var role snowflake.ID
+	if len(gained) > 0 {
+		if role, err = m.enjoyerRole(ctx, guild); err != nil {
+			m.note(guild, "skua couldn't make the enjoyer role: she needs manage roles, or an admin picks one below")
+			gained = nil
+		}
+	}
 	slices.Sort(gained)
 	slices.Sort(lost)
 	if len(gained)+len(lost) == 0 {
-		return nil, nil
-	}
-	role, err := m.enjoyerRole(ctx, guild)
-	if err != nil {
-		m.note(guild, "skua couldn't make the enjoyer role: she needs manage roles, or an admin picks one below")
 		return nil, nil
 	}
 	at := m.now()
@@ -203,21 +211,34 @@ func (m *Module) recount(ctx context.Context, guild snowflake.ID) (gained, lost 
 				break
 			}
 			opts := []rest.RequestOpt{rest.WithCtx(ctx), rest.WithReason("marquee: the movie night streak")}
+			// A lapse takes back the role it gave, even after an admin
+			// picked another.
+			r := role
+			if !on {
+				r = had[u]
+			}
 			var err error
 			if on {
-				err = m.client().AddMemberRole(guild, u, role, opts...)
+				err = m.client().AddMemberRole(guild, u, r, opts...)
 			} else {
-				err = m.client().RemoveMemberRole(guild, u, role, opts...)
+				err = m.client().RemoveMemberRole(guild, u, r, opts...)
 			}
 			m.guard.Report(guild, guard.Struggling(err))
-			if err != nil && !gone(err) {
+			switch {
+			case err == nil, !on && gone(err):
+				// Taken, or already gone with its role or its member.
+			case on && unknownRole(err):
+				// The role was deleted: the next recount makes another.
+				m.forgetEnjoyerRole(ctx, guild, r)
+				continue
+			default:
 				if forbidden(err) {
 					m.note(guild, "skua can't hand out the enjoyer role: she needs manage roles above it")
 				}
 				m.log.Warn("marquee: the enjoyer role", "guild", guild, "err", err)
 				continue
 			}
-			if err := setEnjoyer(ctx, m.db, guild, u, on, at); err != nil {
+			if err := setEnjoyer(ctx, m.db, guild, u, r, on, at); err != nil {
 				m.log.Warn("marquee: keeping an enjoyer", "err", err)
 				continue
 			}
@@ -263,6 +284,29 @@ func (m *Module) enjoyerRole(ctx context.Context, guild snowflake.ID) (snowflake
 	m.set[guild] = s
 	m.mu.Unlock()
 	return made.ID, saveSettings(ctx, m.db, guild, s)
+}
+
+// forgetEnjoyerRole drops a deleted enjoyer role from the settings, so the
+// next recount makes another.
+func (m *Module) forgetEnjoyerRole(ctx context.Context, guild, role snowflake.ID) {
+	m.mu.Lock()
+	s, ok := m.set[guild]
+	if !ok || s.enjoyerRole != role {
+		m.mu.Unlock()
+		return
+	}
+	s.enjoyerRole = 0
+	m.set[guild] = s
+	m.mu.Unlock()
+	if err := saveSettings(ctx, m.db, guild, s); err != nil {
+		m.log.Warn("marquee: forgetting a deleted role", "err", err)
+	}
+}
+
+// unknownRole is Discord's 404 for a role that no longer exists.
+func unknownRole(err error) bool {
+	re, ok := errors.AsType[*rest.Error](err)
+	return ok && re.Code == 10011
 }
 
 // enjoyerIcon is the role's icon: skua's mq_enjoyer art.
@@ -317,9 +361,13 @@ func (m *Module) rewrap(ctx context.Context, n night, f Film) {
 	if err != nil {
 		return
 	}
+	gained, lost, err := changes(ctx, m.db, n.id)
+	if err != nil {
+		return
+	}
 	avg, rated, _, _ := standing(ctx, m.db, n.guild, n.film)
 	_, err = m.client().UpdateMessage(n.channel, n.wrap, discord.MessageUpdate{
-		Components:      &[]discord.LayoutComponent{wrapCard(n, f, cameBy, avg, rated, nil, nil)},
+		Components:      &[]discord.LayoutComponent{wrapCard(n, f, cameBy, avg, rated, gained, lost)},
 		AllowedMentions: core.NoPings(),
 	}, rest.WithCtx(ctx))
 	m.guard.Report(n.guild, guard.Struggling(err))
