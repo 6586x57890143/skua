@@ -598,6 +598,25 @@ func (k *kick) resolve(ctx context.Context, account string) (string, string, err
 	return cs[0].Slug, cs[0].Slug, nil
 }
 
+// frame is the live stream's preview as kick's own site links it, "" when
+// it doesn't answer, so the public API's stream.thumbnail is the fallback.
+// Kick moved its previews to web.kick.com/api/v1/channels/<id>/thumbnail.jpeg,
+// keyed by its internal channel id, which the public API doesn't return.
+func (k *kick) frame(ctx context.Context, slug string) string {
+	var res struct {
+		Data struct {
+			Thumbnail struct {
+				Src string `json:"src"`
+			} `json:"thumbnail"`
+		} `json:"data"`
+	}
+	h := http.Header{"Accept": {"application/json"}}
+	if _, err := get(ctx, k.app.c, k.site+"/api/v2/channels/"+url.PathEscape(slug)+"/livestream", h, &res); err != nil {
+		return ""
+	}
+	return res.Data.Thumbnail.Src
+}
+
 func (k *kick) check(ctx context.Context, accounts []string) (map[string][]item, error) {
 	got := map[string][]item{}
 	var errs []error
@@ -617,7 +636,7 @@ func (k *kick) check(ctx context.Context, accounts []string) (map[string][]item,
 			start, _ := time.Parse(time.RFC3339, c.Stream.Start)
 			got[c.Slug] = []item{{
 				ID: "live:" + first(c.Stream.Start, "on"), Title: c.Title, URL: "https://kick.com/" + c.Slug,
-				Image: c.Stream.Thumbnail, Author: c.Slug, Detail: c.Category.Name, Started: start,
+				Image: first(k.frame(ctx, c.Slug), c.Stream.Thumbnail), Author: c.Slug, Detail: c.Category.Name, Started: start,
 				Viewers: c.Stream.Viewers,
 			}}
 		}

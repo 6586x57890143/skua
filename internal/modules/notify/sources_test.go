@@ -357,6 +357,20 @@ func TestKick(t *testing.T) {
 	if k.every() != time.Minute {
 		t.Fatal("every")
 	}
+
+	// The site's preview wins over the public API's when it answers.
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/channels/bird/livestream" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"thumbnail":{"src":"https://web.kick.com/api/v1/channels/9/thumbnail.jpeg?height=720"}}}`))
+	}))
+	defer site.Close()
+	k.site = site.URL
+	if got, err = k.check(ctx, []string{"bird"}); err != nil || got["bird"][0].Image != "https://web.kick.com/api/v1/channels/9/thumbnail.jpeg?height=720" {
+		t.Fatalf("site preview: %+v %v", got["bird"], err)
+	}
 }
 
 func TestSourcesFollowConfig(t *testing.T) {
