@@ -80,7 +80,10 @@ type member struct {
 	feats int64
 	// firstRoll is their place on the first roll, 0 for none: see rollFirst.
 	firstRoll int64
-	luck      luck
+	// seasonRoll is their place on the last season's roll, 0 for none:
+	// see rollSeason.
+	seasonRoll int64
+	luck       luck
 	// dispatchDay is the day they last had the morning's dispatch, in
 	// memory: after a restart they may get the day's again.
 	dispatchDay int64
@@ -369,6 +372,8 @@ func (st *state) rollServer(s *server, today int64) {
 		if now, _ := st.bal().Season(today); before != now {
 			if before == 0 {
 				s.rollFirst()
+			} else {
+				s.rollSeason(before)
 			}
 			st.seasonTurn(s)
 		}

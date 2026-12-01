@@ -145,6 +145,12 @@ counting house to hang beside the roll. The counting house has never
 written another roll like it, and says it never will, because there are
 no years before the seasons left to close.
 
+What it does write is shorter. When a season is called closed, the clerks
+copy the ten names at the top of its race onto a season's roll, and take
+the first roll's ribbons down from beside it to lend them out again, each
+stamped with its new place. The ten wear them through the first fortnight
+of the next season, and then the ribbons go back on their nails.
+
 ### The hearth
 
 Beside the pot stands **the hearth**, a public fire tended by the herons of

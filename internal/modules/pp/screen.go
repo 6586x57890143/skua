@@ -50,6 +50,9 @@ type Sheet struct {
 	// pinned beside the portrait with the place on it, worn through the
 	// first season's first week.
 	FirstRoll int
+	// SeasonRoll is their place on the last season's roll, 0 for none:
+	// the same ribbon, worn through the next season's first two weeks.
+	SeasonRoll int
 }
 
 // Buff is one buff as the status screen shows it: its icon and its word.
@@ -165,6 +168,9 @@ func statusCanvas(s Sheet) *pixel.Canvas {
 	}
 	if s.FirstRoll > 0 && wornRoll(s.Season, s.Week) {
 		drawRoll(c, s.FirstRoll, rollAt)
+	}
+	if s.SeasonRoll > 0 && wornSeasonRoll(s.Season, s.Week) {
+		drawRoll(c, s.SeasonRoll, rollAt)
 	}
 
 	// The lines sit 19 apart, a gauge centred on its label's x-height.

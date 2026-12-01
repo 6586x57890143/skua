@@ -461,6 +461,9 @@ func (m *Module) status(guild snowflake.ID, who *discord.ResolvedMember, buttons
 	if sh.FirstRoll > 0 && wornRoll(sh.Season, sh.Week) {
 		alt += fmt.Sprintf(", %s on the first roll", ordinal(sh.FirstRoll))
 	}
+	if sh.SeasonRoll > 0 && wornSeasonRoll(sh.Season, sh.Week) {
+		alt += fmt.Sprintf(", %s on season %d's roll", ordinal(sh.SeasonRoll), sh.Season-1)
+	}
 	return discord.MessageCreate{
 		Components: []discord.LayoutComponent{brand.Card(brand.ColorNotice, "pp", "status", turnsOver(today)+m.bellLine(guild),
 			discord.NewMediaGallery(screenItem(pic, alt)))},
@@ -612,7 +615,7 @@ func (m *Module) sheet(s *server, mem *member, guild, user snowflake.ID, today i
 		Portrait: Portrait(ClassOf(mem.class)), Rung: mem.rung,
 		Class: ClassOf(mem.class), Level: l, Into: into, Need: need, Total: mem.total, Purse: mem.purse,
 		Vigor: vigor, Phase: phase, Season: season, Week: week, Held: held(mem.quests),
-		Laurels: int(mem.laurels), FirstRoll: int(mem.firstRoll),
+		Laurels: int(mem.laurels), FirstRoll: int(mem.firstRoll), SeasonRoll: int(mem.seasonRoll),
 	}
 	for _, w := range []struct {
 		on   bool
