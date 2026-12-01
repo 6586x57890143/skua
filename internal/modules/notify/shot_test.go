@@ -175,6 +175,37 @@ func TestAStreamCarriesItsPicture(t *testing.T) {
 	}
 }
 
+// A host that refuses a link it doesn't know, as kick's does, still gets
+// its frame onto the card, on its own link.
+func TestAStrictHostStillGivesItsFrame(t *testing.T) {
+	src := newFake()
+	m := module(t, src)
+	m.follows = []follow{{guild: 1, channel: 10, platform: "fake", account: "bird", name: "Bird"}}
+	red := color.RGBA{200, 40, 40, 255}
+	f := &frames{have: map[string]image.Image{}}
+	m.fetchFrame = func(ctx context.Context, u string) (image.Image, error) {
+		if strings.Contains(u, "&t=") {
+			return nil, errors.New("400 invalid request parameters")
+		}
+		return f.fetch(ctx, u)
+	}
+	p := &poster{}
+	ctx := context.Background()
+	stream := item{ID: "live:1", Title: "on air", URL: "https://p/1", Author: "bird", Image: "https://web.kick.com/api/v1/channels/9/thumbnail.jpeg?height=720"}
+	src.show("bird")
+	m.poll(ctx, p, "fake", src)
+	src.show("bird", stream)
+	m.poll(ctx, p, "fake", src)
+	f.add(stream.Image, red)
+	m.poll(ctx, p, "fake", src)
+	if len(p.edits) != 1 {
+		t.Fatalf("the frame goes on: %d", len(p.edits))
+	}
+	if _, mid := decoded(t, p.edits[0].msg.Files); !near(mid, red) {
+		t.Fatalf("on the frame: %v", mid)
+	}
+}
+
 // A new title goes on at once; a refused edit is logged; a server with
 // notify off gets none.
 func TestAStreamPictureFollowsItsTitle(t *testing.T) {

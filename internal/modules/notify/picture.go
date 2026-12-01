@@ -93,8 +93,12 @@ func (m *Module) freshen(ctx context.Context, p Poster, k key, it item) {
 	if now.Started.IsZero() {
 		now.Started = was.Started
 	}
-	// A fresh frame, on a new link so no cache hands back an old one.
+	// A fresh frame, on a new link so no cache hands back an old one, or
+	// on its own link from a host that refuses one it doesn't know (kick).
 	base, _ := m.frame(ctx, bust(it.Image, m.now()))
+	if base == nil {
+		base, _ = m.frame(ctx, it.Image)
+	}
 	m.mu.Lock()
 	if base != nil {
 		m.frames[s] = base
