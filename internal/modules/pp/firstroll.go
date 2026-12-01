@@ -41,6 +41,42 @@ func (s *server) rollFirst() {
 	s.dirty = true
 }
 
+// A season's roll: at every turn after the first, the ten highest on the
+// race just run are entered on its roll, and wear the first roll's ribbon
+// through the first seasonRollWeeks weeks of the next season. Each turn
+// takes it afresh, so it only ever holds the season just gone.
+const seasonRollWeeks = 2
+
+// wornSeasonRoll is whether a season's roll's ribbon is worn in season's
+// week: the season after the one it was taken for, its first two weeks.
+func wornSeasonRoll(season, week int64) bool { return season >= 2 && week <= seasonRollWeeks }
+
+// rollSeason takes the roll of the season before: every member's place on
+// its race, kept for the first firstRollPlaces. It runs at the turn,
+// before any member rolls into the new season and their season's pp
+// starts over. s.mu held.
+func (s *server) rollSeason(before int64) {
+	var users []*member
+	var scores []int64
+	for _, m := range s.members {
+		users = append(users, m)
+		if m.season == before {
+			scores = append(scores, m.seasonPP)
+		} else {
+			scores = append(scores, 0)
+		}
+	}
+	for i, place := range Places(scores) {
+		if place > firstRollPlaces {
+			place = 0
+		}
+		if users[i].seasonRoll != int64(place) {
+			users[i].seasonRoll, users[i].dirty = int64(place), true
+		}
+	}
+	s.dirty = true
+}
+
 // The ribbon is a painting, sprites/roll.png: a pewter rosette with an
 // empty dark middle over two sea-green tails, each with a bone stripe. It's
 // drawn the way a sprite of the time was, every material on a hard ramp of

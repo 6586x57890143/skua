@@ -134,6 +134,9 @@ func (m *Module) notes(s *server, user snowflake.ID, mem *member, today int64) [
 	if season, week := m.st.bal().Season(today); mem.firstRoll > 0 && wornRoll(season, week) {
 		out = append(out, fmt.Sprintf("you're %s on the first roll; wear its ribbon this week", ordinal(int(mem.firstRoll))))
 	}
+	if season, week := m.st.bal().Season(today); mem.seasonRoll > 0 && wornSeasonRoll(season, week) {
+		out = append(out, fmt.Sprintf("you're %s on season %d's roll; wear its ribbon these two weeks", ordinal(int(mem.seasonRoll)), season-1))
+	}
 	if l, into, need := m.st.bal().Level(mem.total); need-into <= need/10 {
 		out = append(out, fmt.Sprintf("a raven has you %s pp off level %d", grouped((need-into+unit-1)/unit), l+1))
 	}

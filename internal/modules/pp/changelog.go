@@ -11,6 +11,13 @@ type Entry struct {
 
 // Changelog is newest first.
 var Changelog = []Entry{{
+	Version: "0.19.1",
+	Date:    "2026-12-01",
+	Balance: "e7259f",
+	Lines: []string{
+		"season rolls: when a season ends the ten highest on its race are entered on its roll, and wear the first roll's ribbon beside their portrait with their place on it through the next season's first two weeks. season 1's ten wear theirs now",
+	},
+}, {
 	Version: "0.19.0",
 	Date:    "2026-11-02",
 	Balance: "3c9934",
