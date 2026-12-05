@@ -110,7 +110,7 @@ func (*Module) Help() core.Help {
 		Color: brand.ColorInfo,
 		Line:  "counting together, and the games to come",
 		About: "an admin picks up to three channels on this page for counting, each with its own rules. members count up one number a message and nobody counts twice in a row. a count can be a sum, with powers, roots, factorials and gamma, as long as it comes out whole. a wrong number ends the run unless a save covers it: everyone earns one for every hundred of their own counts, and the channel earns one for every 250 in a run. two people sending the same number at once is a tie, not a miss, and she reads back whatever was counted while she was away.\n\n" +
-			"the rulesets are standard, hardcore with no saves, lives with three misses a run, solo where one member may count alone with a cooldown, brain where every count is a sum, and fizzbuzz, binary, hex and roman. the arcade layer adds combos, a hidden bounty number after every hundred, a boss stretch of ten different members before every thousand and levels. it never changes the count. a run can also time out whoever breaks it, doubling with each break in a week, for anyone discord lets her time out. every run is a sha256 chain, so a result can be checked.\n\n" +
+			"the rulesets are standard, hardcore with no saves, lives with three misses a run, solo where one member may count alone with a cooldown, brain where every count is a sum, and fizzbuzz, binary, hex and roman. the arcade layer adds combos, a hidden bounty number after every hundred, a boss stretch of ten different members before every thousand and levels. it never changes the count. a run can also time out whoever breaks it, a minute for every count of the run and at least half an hour, doubling with each break in a week, for anyone discord lets her time out. a member counts once they have been in the server two weeks; before that she marks their messages with a chick and skips them. every run is a sha256 chain, so a result can be checked.\n\n" +
 			"**/count** shows the run, the board for the month and all time and where you stand, with a proof that checks the run link by link. **/recount** starts a channel from a number, for a server moving from another bot",
 	}
 }
@@ -128,7 +128,7 @@ var (
 var options = []struct{ value, label, about string }{
 	{"arcade", "arcade", "combos, bounties, the boss stretch and levels"},
 	{"solo", "solo", "one member may count twice in a row"},
-	{"timeout", "timeouts", "the breaker sits out 10m, doubling; needs moderate members"},
+	{"timeout", "timeouts", "the breaker sits out a minute per count, doubling; needs moderate members"},
 }
 
 // press is a button on a /count card, anyone's, or a control on the

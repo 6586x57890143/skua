@@ -38,12 +38,30 @@ const (
 	// baseTimeout is the first timeout for breaking a run, and the least:
 	// a channel switched on when it was 10m gets 30m too.
 	baseTimeout = 30 * time.Minute
+	// perCount is what each count of the broken run adds to the first
+	// timeout: breaking a run of 500 costs 500 minutes.
+	perCount = time.Minute
+	// maxTimeout is Discord's longest timeout, 28 days, less a minute so
+	// the call lands inside it.
+	maxTimeout = 28*24*time.Hour - time.Minute
+	// settle is how long a member is in the server before they may count,
+	// so a fresh join can't break a run.
+	settle = 14 * 24 * time.Hour
 )
 
 // ladder is a breaker's timeout: the base, at least baseTimeout, doubled
-// for each break of theirs in the last week, up to a day.
+// for each break of theirs in the last week, up to Discord's 28 days.
 func ladder(base time.Duration) sanction.Ladder {
-	return sanction.Ladder{Base: max(base, baseTimeout), Doublings: 7, Max: 24 * time.Hour, Window: 7 * 24 * time.Hour}
+	return sanction.Ladder{Base: max(base, baseTimeout), Doublings: 7, Max: maxTimeout, Window: 7 * 24 * time.Hour}
+}
+
+// newcomer is a member who joined under settle ago. A message without a
+// join date, as a read back one is, plays.
+//
+// ponytail: the read back after an outage carries no member, so a newcomer
+// counting while she was away still counts; fetch members there if it matters.
+func newcomer(msg discord.Message, now time.Time) bool {
+	return msg.Member != nil && msg.Member.JoinedAt != nil && now.Sub(*msg.Member.JoinedAt) < settle
 }
 
 // OnEvent plays a message in a counting channel, calls out a count deleted
@@ -72,6 +90,12 @@ func playable(msg discord.Message) bool {
 // what she missed in its channel, after that.
 func (m *Module) message(r rest.Rest, guild snowflake.ID, msg discord.Message) {
 	if !playable(msg) {
+		return
+	}
+	if newcomer(msg, m.now()) {
+		if _, ok := m.en.Channel(uint64(msg.ChannelID)); ok {
+			m.react(r, guild, msg.ChannelID, msg.ID, reactNew)
+		}
 		return
 	}
 	if v, ok := m.catching.Load(msg.ChannelID); ok {
@@ -151,6 +175,7 @@ var (
 	reactBounty = reaction{key: "cnt_bounty", fallback: "🪙"}
 	reactBoss   = reaction{key: "cnt_boss", fallback: "⚔️"}
 	reactLevel  = reaction{key: "cnt_level", fallback: "⬆️"}
+	reactNew    = reaction{fallback: "🐣"} // too new to the server to count
 )
 
 // reactions is what a verdict wears.
@@ -226,7 +251,7 @@ func (m *Module) broken(r rest.Rest, guild snowflake.ID, msg discord.Message, v 
 		body += "that was a new best\n"
 	}
 	if v.Timeout > 0 {
-		switch d, err := m.timeout(r, guild, msg, v.Timeout); {
+		switch d, err := m.timeout(r, guild, msg, max(v.Timeout, time.Duration(v.Length)*perCount)); {
 		case err == nil && d > 0:
 			body += fmt.Sprintf("%s sits out %s\n", who, core.Duration(d))
 		case forbidden(err):
@@ -237,7 +262,8 @@ func (m *Module) broken(r rest.Rest, guild snowflake.ID, msg discord.Message, v 
 	m.say(r, guild, msg.ChannelID, "", m.card(brand.ColorError, "count", body))
 }
 
-// timeout sits the breaker out on the ladder: the channel's base, doubled
+// timeout sits the breaker out on the ladder: the channel's base or a
+// minute per count of the run they broke, whichever is longer, doubled
 // for each run of theirs broken in the last week. Discord refuses to time
 // out the owner and anyone above skua, and then nothing happens.
 //

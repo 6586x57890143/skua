@@ -801,3 +801,44 @@ func TestOldTimeoutTakesTheFloor(t *testing.T) {
 		t.Fatalf("%v", l.Base)
 	}
 }
+
+// A long run costs its breaker a minute a count, not the 30m floor.
+func TestTimeoutScalesWithTheRun(t *testing.T) {
+	r := count.Standard()
+	r.Timeout = baseTimeout
+	tb := newTable(t, r)
+	tb.count(90)
+	tb.say(7, "1")
+	if len(tb.r.timeouts) != 1 || tb.r.timeouts[0] != 90*time.Minute {
+		t.Fatalf("timeouts %v", tb.r.timeouts)
+	}
+	if l := ladder(400 * time.Hour); l.For(3) != maxTimeout {
+		t.Fatalf("%v", l.For(3))
+	}
+}
+
+// A member under two weeks in the server is marked and skipped; one past
+// it counts.
+func TestNewcomerCantCount(t *testing.T) {
+	tb := newTable(t, count.Standard())
+	tb.count(3)
+	join := func(user int, text string, ago time.Duration) discord.Message {
+		msg := tb.msg(user, text)
+		at := tb.r.now.Add(-ago)
+		msg.Member = &discord.Member{JoinedAt: &at}
+		tb.m.OnEvent(tb.event(msg))
+		tb.m.Wait(5 * time.Second)
+		return msg
+	}
+	fresh := join(9, "99", 24*time.Hour)
+	if s, _ := tb.m.en.Channel(chanID); s.N != 3 {
+		t.Fatalf("a newcomer moved the count to %d", s.N)
+	}
+	if got := tb.r.reactions(); got[len(got)-1] != fresh.ID.String()+" 🐣" {
+		t.Fatalf("%v", got)
+	}
+	join(9, "4", 15*24*time.Hour)
+	if s, _ := tb.m.en.Channel(chanID); s.N != 4 {
+		t.Fatalf("a settled member didn't count: %d", s.N)
+	}
+}
