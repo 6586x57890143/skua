@@ -53,6 +53,8 @@ type fakeRest struct {
 	getErr    error
 	gate      chan struct{} // when set, reading back waits on it
 	updates   []discord.MessageUpdate
+	deletes   []snowflake.ID
+	deleteErr error
 	now       time.Time
 }
 
@@ -69,6 +71,13 @@ func (f *fakeRest) AddReaction(_, msg snowflake.ID, emoji string, _ ...rest.Requ
 	defer f.mu.Unlock()
 	f.reacts = append(f.reacts, msg.String()+" "+emoji)
 	return f.reactErr
+}
+
+func (f *fakeRest) DeleteMessage(_, msg snowflake.ID, _ ...rest.RequestOpt) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deletes = append(f.deletes, msg)
+	return f.deleteErr
 }
 
 func (f *fakeRest) CreateMessage(_ snowflake.ID, m discord.MessageCreate, _ ...rest.RequestOpt) (*discord.Message, error) {
@@ -820,8 +829,8 @@ func TestTimeoutScalesWithTheRun(t *testing.T) {
 	}
 }
 
-// A member under two weeks in the server is marked and skipped; one past
-// it counts.
+// A member under two weeks in the server is deleted, or marked where she
+// can't delete, and skipped; one past it counts.
 func TestNewcomerCantCount(t *testing.T) {
 	tb := newTable(t, count.Standard())
 	tb.count(3)
@@ -837,7 +846,15 @@ func TestNewcomerCantCount(t *testing.T) {
 	if s, _ := tb.m.en.Channel(chanID); s.N != 3 {
 		t.Fatalf("a newcomer moved the count to %d", s.N)
 	}
-	if got := tb.r.reactions(); got[len(got)-1] != fresh.ID.String()+" 🐣" {
+	tb.r.mu.Lock()
+	deleted := slices.Equal(tb.r.deletes, []snowflake.ID{fresh.ID})
+	tb.r.deleteErr = errors.New("forbidden")
+	tb.r.mu.Unlock()
+	if !deleted {
+		t.Fatalf("newcomer not deleted: %v", tb.r.deletes)
+	}
+	marked := join(9, "99", 24*time.Hour)
+	if got := tb.r.reactions(); got[len(got)-1] != marked.ID.String()+" 🐣" {
 		t.Fatalf("%v", got)
 	}
 	join(9, "4", 15*24*time.Hour)

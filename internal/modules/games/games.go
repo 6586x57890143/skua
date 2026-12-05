@@ -100,9 +100,10 @@ func (*Module) Want() intents.Want {
 }
 
 // Perms is reacting to a count, reading the history it reacts in and
-// what she misses while away, and saying when a run breaks.
+// what she misses while away, saying when a run breaks and deleting a
+// newcomer's count.
 func (*Module) Perms() discord.Permissions {
-	return discord.PermissionViewChannel | discord.PermissionSendMessages | discord.PermissionAddReactions | discord.PermissionReadMessageHistory
+	return discord.PermissionViewChannel | discord.PermissionSendMessages | discord.PermissionAddReactions | discord.PermissionReadMessageHistory | discord.PermissionManageMessages
 }
 
 func (*Module) Help() core.Help {
@@ -110,7 +111,7 @@ func (*Module) Help() core.Help {
 		Color: brand.ColorInfo,
 		Line:  "counting together, and the games to come",
 		About: "an admin picks up to three channels on this page for counting, each with its own rules. members count up one number a message and nobody counts twice in a row. a count can be a sum, with powers, roots, factorials and gamma, as long as it comes out whole. a wrong number ends the run unless a save covers it: everyone earns one for every hundred of their own counts, and the channel earns one for every 250 in a run. two people sending the same number at once is a tie, not a miss, and she reads back whatever was counted while she was away.\n\n" +
-			"the rulesets are standard, hardcore with no saves, lives with three misses a run, solo where one member may count alone with a cooldown, brain where every count is a sum, and fizzbuzz, binary, hex and roman. the arcade layer adds combos, a hidden bounty number after every hundred, a boss stretch of ten different members before every thousand and levels. it never changes the count. a run can also time out whoever breaks it, three hours plus ten minutes for each of the run's first hundred counts and a minute for each after, doubling with each break in a week, for anyone discord lets her time out. a member counts once they have been in the server two weeks; before that she marks their messages with a chick and skips them. every run is a sha256 chain, so a result can be checked.\n\n" +
+			"the rulesets are standard, hardcore with no saves, lives with three misses a run, solo where one member may count alone with a cooldown, brain where every count is a sum, and fizzbuzz, binary, hex and roman. the arcade layer adds combos, a hidden bounty number after every hundred, a boss stretch of ten different members before every thousand and levels. it never changes the count. a run can also time out whoever breaks it, three hours plus ten minutes for each of the run's first hundred counts and a minute for each after, doubling with each break in a week, for anyone discord lets her time out. a member counts once they have been in the server two weeks; before that she deletes their messages, or marks them with a chick where she can't. every run is a sha256 chain, so a result can be checked.\n\n" +
 			"**/count** shows the run, the board for the month and all time and where you stand, with a proof that checks the run link by link. **/recount** starts a channel from a number, for a server moving from another bot",
 	}
 }

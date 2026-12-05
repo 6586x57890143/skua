@@ -103,7 +103,7 @@ func (m *Module) message(r rest.Rest, guild snowflake.ID, msg discord.Message) {
 	}
 	if newcomer(msg, m.now()) {
 		if _, ok := m.en.Channel(uint64(msg.ChannelID)); ok {
-			m.react(r, guild, msg.ChannelID, msg.ID, reactNew)
+			m.wg.Go(func() { m.unsay(r, guild, msg) })
 		}
 		return
 	}
@@ -184,7 +184,7 @@ var (
 	reactBounty = reaction{key: "cnt_bounty", fallback: "🪙"}
 	reactBoss   = reaction{key: "cnt_boss", fallback: "⚔️"}
 	reactLevel  = reaction{key: "cnt_level", fallback: "⬆️"}
-	reactNew    = reaction{fallback: "🐣"} // too new to the server to count
+	reactNew    = reaction{fallback: "🐣"} // too new to count, where she can't delete
 )
 
 // reactions is what a verdict wears.
@@ -461,6 +461,20 @@ func (m *Module) add(r rest.Rest, guild, channel snowflake.ID, j job) {
 	if forbidden(err) {
 		m.refused.Store(channel, m.now().Add(refuseFor))
 	}
+}
+
+// unsay deletes a newcomer's message, or marks it where she may not.
+func (m *Module) unsay(r rest.Rest, guild snowflake.ID, msg discord.Message) {
+	if m.guard.Allow(guild, guard.Count) == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), callBy)
+		err := r.DeleteMessage(msg.ChannelID, msg.ID, rest.WithCtx(ctx), rest.WithReason("games: too new to the server to count"))
+		cancel()
+		m.guard.Done(guild, err)
+		if err == nil {
+			return
+		}
+	}
+	m.react(r, guild, msg.ChannelID, msg.ID, reactNew)
 }
 
 // backlog holds a channel's live messages while skua reads back what she
