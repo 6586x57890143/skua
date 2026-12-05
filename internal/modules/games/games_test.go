@@ -233,18 +233,18 @@ func TestBreakPostsACardAndTimesOut(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 	said := tb.r.said()
-	for _, want := range []string{"<@7> said **\\*\\*5\\*\\***, but it was **4**", "run", "3", "sits out 30m", "start again at **1**"} {
+	for _, want := range []string{"<@7> said **\\*\\*5\\*\\***, but it was **4**", "run", "3", "sits out", "start again at **1**"} {
 		if !strings.Contains(said, want) {
 			t.Fatalf("card lacks %q:\n%s", want, said)
 		}
 	}
-	if len(tb.r.timeouts) != 1 || tb.r.timeouts[0] != 30*time.Minute {
+	if len(tb.r.timeouts) != 1 || tb.r.timeouts[0] != 3*time.Hour+30*time.Minute {
 		t.Fatalf("timeouts %v", tb.r.timeouts)
 	}
 	// Breaking again in the week doubles it.
 	tb.say(7, "1")
 	tb.say(7, "2")
-	if tb.r.timeouts[1] != time.Hour {
+	if tb.r.timeouts[1] != 2*(3*time.Hour+10*time.Minute) {
 		t.Fatalf("timeouts %v", tb.r.timeouts)
 	}
 	if !strings.Contains(tb.r.said(), "counted twice in a row") {
@@ -366,7 +366,7 @@ func TestTimeoutThatCantBeServed(t *testing.T) {
 	tb.r.memberErr = nil
 	tb.count(2)
 	tb.say(7, "9")
-	if len(tb.r.timeouts) != 2 || tb.r.timeouts[1] != baseTimeout {
+	if len(tb.r.timeouts) != 2 || tb.r.timeouts[1] != runTimeout(2) {
 		t.Fatalf("%v", tb.r.timeouts)
 	}
 }
@@ -792,24 +792,27 @@ func TestFailedFlushKeepsTheJournal(t *testing.T) {
 	}
 }
 
-// A channel that switched timeouts on at the old 10m gets the 30m floor.
+// A channel that switched timeouts on at the old 10m gets the 3h floor.
 func TestOldTimeoutTakesTheFloor(t *testing.T) {
-	if l := ladder(10 * time.Minute); l.Base != 30*time.Minute {
+	if l := ladder(10 * time.Minute); l.Base != 3*time.Hour {
 		t.Fatalf("%v", l.Base)
 	}
-	if l := ladder(time.Hour); l.Base != time.Hour {
+	if l := ladder(5 * time.Hour); l.Base != 5*time.Hour {
 		t.Fatalf("%v", l.Base)
 	}
 }
 
-// A long run costs its breaker a minute a count, not the 30m floor.
+// A run's first hundred counts cost ten minutes each, the rest one.
 func TestTimeoutScalesWithTheRun(t *testing.T) {
 	r := count.Standard()
 	r.Timeout = baseTimeout
 	tb := newTable(t, r)
 	tb.count(90)
 	tb.say(7, "1")
-	if len(tb.r.timeouts) != 1 || tb.r.timeouts[0] != 90*time.Minute {
+	if len(tb.r.timeouts) != 1 || tb.r.timeouts[0] != 3*time.Hour+900*time.Minute {
+		t.Fatalf("timeouts %v", tb.r.timeouts)
+	}
+	if runTimeout(0) != 3*time.Hour || runTimeout(500) != 3*time.Hour+1400*time.Minute {
 		t.Fatalf("timeouts %v", tb.r.timeouts)
 	}
 	if l := ladder(400 * time.Hour); l.For(3) != maxTimeout {

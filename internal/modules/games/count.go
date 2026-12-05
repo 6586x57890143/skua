@@ -35,12 +35,15 @@ const (
 	// catchPages is how many pages of a hundred she reads back per channel
 	// after being away.
 	catchPages = 5
-	// baseTimeout is the first timeout for breaking a run, and the least:
-	// a channel switched on when it was 10m gets 30m too.
-	baseTimeout = 30 * time.Minute
-	// perCount is what each count of the broken run adds to the first
-	// timeout: breaking a run of 500 costs 500 minutes.
-	perCount = time.Minute
+	// baseTimeout is the least timeout for breaking a run: a channel
+	// switched on at the old 10m or 30m gets 3h too.
+	baseTimeout = 3 * time.Hour
+	// A broken run adds early counts at a heavy rate and the rest at a
+	// light one: a run of 50 costs 3h+500m, 100 costs 3h+1000m, 500 costs
+	// 3h+1400m.
+	earlyCounts = 100
+	earlyRate   = 10 * time.Minute
+	lateRate    = time.Minute
 	// maxTimeout is Discord's longest timeout, 28 days, less a minute so
 	// the call lands inside it.
 	maxTimeout = 28*24*time.Hour - time.Minute
@@ -48,6 +51,12 @@ const (
 	// so a fresh join can't break a run.
 	settle = 14 * 24 * time.Hour
 )
+
+// runTimeout is the first timeout for breaking a run of n counts.
+func runTimeout(n int64) time.Duration {
+	early := min(max(n, 0), earlyCounts)
+	return baseTimeout + time.Duration(early)*earlyRate + time.Duration(max(n-earlyCounts, 0))*lateRate
+}
 
 // ladder is a breaker's timeout: the base, at least baseTimeout, doubled
 // for each break of theirs in the last week, up to Discord's 28 days.
@@ -251,7 +260,7 @@ func (m *Module) broken(r rest.Rest, guild snowflake.ID, msg discord.Message, v 
 		body += "that was a new best\n"
 	}
 	if v.Timeout > 0 {
-		switch d, err := m.timeout(r, guild, msg, max(v.Timeout, time.Duration(v.Length)*perCount)); {
+		switch d, err := m.timeout(r, guild, msg, max(v.Timeout, runTimeout(v.Length))); {
 		case err == nil && d > 0:
 			body += fmt.Sprintf("%s sits out %s\n", who, core.Duration(d))
 		case forbidden(err):
@@ -262,8 +271,8 @@ func (m *Module) broken(r rest.Rest, guild snowflake.ID, msg discord.Message, v 
 	m.say(r, guild, msg.ChannelID, "", m.card(brand.ColorError, "count", body))
 }
 
-// timeout sits the breaker out on the ladder: the channel's base or a
-// minute per count of the run they broke, whichever is longer, doubled
+// timeout sits the breaker out on the ladder: 3h plus the run they broke
+// (see runTimeout), doubled
 // for each run of theirs broken in the last week. Discord refuses to time
 // out the owner and anyone above skua, and then nothing happens.
 //
