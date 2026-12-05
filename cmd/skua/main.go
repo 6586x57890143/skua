@@ -39,6 +39,7 @@ import (
 	"github.com/6586x57890143/skua/internal/intents"
 	"github.com/6586x57890143/skua/internal/modules/armada"
 	"github.com/6586x57890143/skua/internal/modules/bird"
+	"github.com/6586x57890143/skua/internal/modules/check"
 	"github.com/6586x57890143/skua/internal/modules/fix"
 	"github.com/6586x57890143/skua/internal/modules/forever"
 	"github.com/6586x57890143/skua/internal/modules/games"
@@ -155,6 +156,15 @@ func run(log *slog.Logger) error {
 	toggles.OptIn(fix.Name)
 	toggles.OptIn(forever.Name)
 	pacer := pace.New(func(guild snowflake.ID) bool { return toggles.On(guild, pace.Name) })
+	// check answers cygnet from purge's index, so purge exists before the
+	// link too, and a server opts in to it.
+	toggles.OptIn(check.Name)
+	g := guard.New()
+	purger := purge.New(g, purgeDB, log, bootstrap)
+	probeRest := rest.New(rest.NewClient(token))
+	checker := check.New(func(guild snowflake.ID) bool { return toggles.On(guild, check.Name) }, func(ctx context.Context, guild snowflake.ID, since time.Time, users []snowflake.ID) (map[snowflake.ID]int, error) {
+		return purger.Active(ctx, probeRest, guild, since, users)
+	})
 
 	// The link to cygnet, the fleet's hub, only where it is configured. It
 	// runs on ctx, so a shutdown says goaway before the gateway closes.
@@ -184,6 +194,7 @@ func run(log *slog.Logger) error {
 		fleetLink = c
 		c.Handle("ping", func(context.Context, link.Call) (any, error) { return nil, nil })
 		c.Handle(pace.Method, pacer.Answer)
+		c.Handle(check.Method, checker.Answer)
 		// What cygnet installs skua with. Read once the modules are resolved;
 		// a call before then is refused busy, as the hub would for a full link.
 		c.Handle(link.ManifestMethod, func(context.Context, link.Call) (any, error) {
@@ -211,7 +222,6 @@ func run(log *slog.Logger) error {
 	}
 
 	// Ask the portal what is granted before choosing what to identify with.
-	probeRest := rest.New(rest.NewClient(token))
 	app, err := probeRest.GetCurrentApplication()
 	if err != nil {
 		return fmt.Errorf("reading application flags: %w", err)
@@ -224,7 +234,6 @@ func run(log *slog.Logger) error {
 	var router *core.Router
 	var running []core.Module
 	// One guard for every writer: its breaker is per guild across modules.
-	g := guard.New()
 	// One poster too: whisper and bird share each channel's webhook.
 	hooks := webhook.New(g)
 	// preen asks whisper who wrote a whisper, so its writer gets the flock.
@@ -254,10 +263,11 @@ func run(log *slog.Logger) error {
 		}),
 		whispers,
 		birds,
-		purge.New(g, purgeDB, log, bootstrap),
+		purger,
 		preener,
 		perf.New(obs.Default),
 		pacer,
+		checker,
 		help.New(func() []core.Module { return running }, func(i discord.Interaction) bool { return router.Admin(i) }, toggles),
 	}
 	// Embed metadata settings are optional; a bad endpoint only stops fix.
@@ -473,7 +483,7 @@ func run(log *slog.Logger) error {
 	// in a server.
 	man.App = app.ID.String()
 	// The verbs skua answers on the link besides manifest, as registered above.
-	man.Serves = []string{"ping", pace.Method}
+	man.Serves = []string{"ping", pace.Method, check.Method}
 	manifest.Store(&man)
 	if wrote, err := core.SyncInstall(probeRest, app, install); err != nil {
 		log.Warn("updating the install settings", "err", err)
