@@ -97,10 +97,12 @@ type Round struct {
 	Players []Player
 	// LobbyEnds is when joining closes; DrawAt when the draw is due.
 	LobbyEnds, DrawAt time.Time
-	// Drawn is the time Discord stamped on the draw edit.
+	// Drawn is the time Discord stamped on the draw edit, which shots are judged against.
 	Drawn time.Time
-	// first is when the first valid shot arrived, for Settle.
-	first time.Time
+	// drawnAt is when Drawn was called and first when the first valid shot arrived, both
+	// on the caller's clock, for Window and Settle: a host clock off from Discord's must
+	// not stretch a round or settle it before anyone could react.
+	drawnAt, first time.Time
 }
 
 func (r *Round) player(u uint64) *Player {
@@ -159,6 +161,9 @@ const (
 	Closed
 	// Cancelled is a lobby that closed short of Min; every ante comes back.
 	Cancelled
+	// Left is a player taken back out of a lobby with no credit, because their ante was
+	// never collected.
+	Left
 	// Steadied is the lobby closing into steady: show it.
 	Steadied
 	// DrawNow is the draw due: edit the card, then call Drawn or Abort.
@@ -219,13 +224,45 @@ type Engine struct {
 	live    atomic.Int64
 }
 
-// New is an engine on rules. intn draws the delay, uniform in [0, n); nil
-// is math/rand/v2.
+// New is an engine on rules, any zero field taken from Standard. intn draws the delay,
+// uniform in [0, n); nil is math/rand/v2.
 func New(r Rules, intn func(int64) int64) *Engine {
 	if intn == nil {
 		intn = rand.Int64N
 	}
-	return &Engine{rules: r, intn: intn}
+	return &Engine{rules: r.withDefaults(), intn: intn}
+}
+
+// withDefaults fills every zero field from Standard, so Rules{MaxStake: 500} is a working
+// engine rather than one where every Open is ErrFull and every Join is Full.
+func (r Rules) withDefaults() Rules {
+	d := Standard()
+	pick := func(v *time.Duration, def time.Duration) {
+		if *v <= 0 {
+			*v = def
+		}
+	}
+	pick(&r.Lobby, d.Lobby)
+	pick(&r.DelayMin, d.DelayMin)
+	pick(&r.DelayMax, d.DelayMax)
+	pick(&r.Settle, d.Settle)
+	pick(&r.Window, d.Window)
+	if r.Min <= 0 {
+		r.Min = d.Min
+	}
+	if r.Max <= 0 {
+		r.Max = d.Max
+	}
+	if r.BountyPer <= 0 {
+		r.BountyPer = d.BountyPer
+	}
+	if r.MaxStake <= 0 {
+		r.MaxStake = d.MaxStake
+	}
+	if r.Channels <= 0 {
+		r.Channels = d.Channels
+	}
+	return r
 }
 
 // Rules is the engine's rules.
@@ -337,6 +374,30 @@ func (e *Engine) Join(ch, user uint64, now time.Time) Verdict {
 	return v
 }
 
+// Leave takes user back out of ch's lobby with no credit. It is for a seat whose ante the
+// caller could not collect: Join and Open seat a player before the caller escrows, and an
+// unpaid seat left in would be paid out by a refund or counted in a pot. The host leaving
+// an empty lobby ends the round.
+func (e *Engine) Leave(ch, user uint64) Verdict {
+	v := Verdict{Kind: Ignored}
+	e.chans.Do(ch, func(s *State) {
+		r := s.round
+		if r == nil || r.Phase != Lobby {
+			return
+		}
+		i := slices.IndexFunc(r.Players, func(p Player) bool { return p.User == user })
+		if i < 0 {
+			return
+		}
+		r.Players = slices.Delete(r.Players, i, i+1)
+		v = Verdict{Kind: Left, Round: r.clone()}
+		if len(r.Players) == 0 {
+			e.end(s)
+		}
+	})
+	return v
+}
+
 // Tick moves ch's round on by the clock: closes the lobby, calls the draw,
 // settles. The caller runs it from its sweep.
 func (e *Engine) Tick(ch uint64, now time.Time) Verdict {
@@ -372,7 +433,7 @@ func (e *Engine) Tick(ch uint64, now time.Time) Verdict {
 			}
 		case Live:
 			if !r.first.IsZero() && now.Sub(r.first) >= e.rules.Settle ||
-				r.first.IsZero() && now.Sub(r.Drawn) >= e.rules.Window {
+				r.first.IsZero() && now.Sub(r.drawnAt) >= e.rules.Window {
 				v = e.settle(s)
 			}
 		}
@@ -399,7 +460,7 @@ func (e *Engine) Drawn(ch uint64, editedAt, now time.Time) Verdict {
 			return
 		}
 		r.Phase = Live
-		r.Drawn = editedAt
+		r.Drawn, r.drawnAt = editedAt, now
 		v.Kind = Drew
 		for i := range r.Players {
 			p := &r.Players[i]
@@ -542,16 +603,21 @@ func (e *Engine) settle(s *State) Verdict {
 		}
 	} else {
 		v.Winner = win.User
-		v.MS = win.At.Sub(r.Drawn).Milliseconds()
+		// At least 1: a shot in the draw's own millisecond is a real time, and 0 is what
+		// BestMS uses for none yet.
+		v.MS = max(win.At.Sub(r.Drawn).Milliseconds(), 1)
 		v.Pot = r.Stake * int64(len(r.Players))
 		v.Jackpot = s.Jackpot
 		s.Jackpot = 0
 		if played && slinger != win.User {
 			v.Bounty = e.rules.BountyPer * int64(s.Streak)
 		}
-		if slinger == win.User {
+		// The title changes hands only face to face: a gunslinger who sat the round out
+		// was not beaten and keeps the streak.
+		switch {
+		case slinger == win.User:
 			s.Streak++
-		} else {
+		case played || slinger == 0:
 			s.Gunslinger, s.Streak = win.User, 1
 		}
 		if pay := v.Pot + v.Jackpot + v.Bounty; pay > 0 {

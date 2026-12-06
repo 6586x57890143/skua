@@ -149,10 +149,11 @@ func TestEveryoneOutSettlesAtOnceAndFeedsTheJackpot(t *testing.T) {
 func TestNobodyFiringRefundsTheStillAndBurnsTheEarly(t *testing.T) {
 	e, drawn := table(t, 3, 10)
 	e.Shoot(1, 1, 1, drawn.Add(-ms(5)), drawn)
-	if v := e.Tick(1, drawn.Add(e.rules.Window-ms(1))); v.Kind != Ignored {
+	// table called Drawn at drawn+40ms on the caller's clock, which the window runs on.
+	if v := e.Tick(1, drawn.Add(ms(40)+e.rules.Window-ms(1))); v.Kind != Ignored {
 		t.Fatalf("settled inside the window: %v", v.Kind)
 	}
-	v := e.Tick(1, drawn.Add(e.rules.Window))
+	v := e.Tick(1, drawn.Add(ms(40)+e.rules.Window))
 	if v.Kind != Settled || v.Winner != 0 || v.Credits[2] != 10 || v.Credits[3] != 10 || v.Credits[1] != 0 {
 		t.Fatalf("window out = %+v", v)
 	}
@@ -362,5 +363,81 @@ func mustOpen(t *testing.T, e *Engine, guild, ch, host uint64, stake int64, now 
 	t.Helper()
 	if _, err := e.Open(guild, ch, host, stake, now); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAGunslingerWhoSitsOutKeepsTheTitle(t *testing.T) {
+	e := New(Standard(), fixed(0))
+	e.Restore(1, State{Guild: 9, Gunslinger: 7, Streak: 9})
+	mustOpen(t, e, 9, 1, 1, 0, t0)
+	e.Join(1, 2, t0)
+	lobby := t0.Add(e.rules.Lobby)
+	e.Tick(1, lobby)
+	e.Tick(1, lobby.Add(e.rules.DelayMin))
+	d := lobby.Add(e.rules.DelayMin)
+	e.Drawn(1, d, d)
+	e.Shoot(1, 2, 3, d.Add(ms(200)), d.Add(ms(200)))
+	v := e.Tick(1, d.Add(ms(200)+e.rules.Settle))
+	if v.Winner != 2 || v.Gunslinger != 7 || v.Streak != 9 || v.Bounty != 0 {
+		t.Fatalf("a round without the gunslinger = %+v, want 7 still on 9", v)
+	}
+}
+
+func TestLeaveTakesAnUnpaidSeatOutWithNoCredit(t *testing.T) {
+	e := New(Standard(), fixed(0))
+	mustOpen(t, e, 9, 1, 1, 50, t0)
+	e.Join(1, 2, t0)
+	if v := e.Leave(1, 2); v.Kind != Left || len(v.Credits) != 0 || len(v.Round.Players) != 1 {
+		t.Fatalf("leave = %+v", v)
+	}
+	if v := e.Abort(1); v.Credits[2] != 0 || v.Credits[1] != 50 {
+		t.Fatalf("abort after the leave = %+v, want only the host refunded", v)
+	}
+	mustOpen(t, e, 9, 1, 1, 50, t0)
+	if v := e.Leave(1, 1); v.Kind != Left || e.Live() != 0 {
+		t.Fatalf("the host leaving an empty lobby = %+v live %d", v, e.Live())
+	}
+	if _, r := e.Channel(1); r != nil {
+		t.Error("an empty lobby was left running")
+	}
+}
+
+func TestAZeroMillisecondWinIsStillABest(t *testing.T) {
+	e, drawn := table(t, 2, 0)
+	e.Shoot(1, 1, 1, drawn, drawn)
+	if v := e.Tick(1, drawn.Add(e.rules.Settle)); v.MS != 1 || !v.Best {
+		t.Fatalf("draw-millisecond win = %+v", v)
+	}
+	if e.Member(Who{9, 1}).BestMS != 1 {
+		t.Error("the best was not kept")
+	}
+}
+
+func TestTheWindowRunsOnTheCallersClock(t *testing.T) {
+	e := New(Standard(), fixed(0))
+	mustOpen(t, e, 9, 1, 1, 0, t0)
+	e.Join(1, 2, t0)
+	lobby := t0.Add(e.rules.Lobby)
+	e.Tick(1, lobby)
+	e.Tick(1, lobby.Add(e.rules.DelayMin))
+	// Discord's stamp is 7s behind the host clock: measured against it, the round would
+	// settle on the first tick before anyone could react.
+	local := lobby.Add(e.rules.DelayMin)
+	e.Drawn(1, local.Add(-7*time.Second), local)
+	if v := e.Tick(1, local.Add(ms(100))); v.Kind != Ignored {
+		t.Fatalf("a skewed stamp settled the round at once: %v", v.Kind)
+	}
+	if v := e.Tick(1, local.Add(e.rules.Window)); v.Kind != Settled {
+		t.Fatalf("the window on the caller's clock did not end it: %v", v.Kind)
+	}
+}
+
+func TestAPartRulesetTakesTheRestFromStandard(t *testing.T) {
+	e := New(Rules{MaxStake: 500}, fixed(0))
+	if _, err := e.Open(9, 1, 1, 400, t0); err != nil {
+		t.Fatalf("open on a part ruleset = %v", err)
+	}
+	if v := e.Join(1, 2, t0); v.Kind != Joined {
+		t.Fatalf("join on a part ruleset = %v", v.Kind)
 	}
 }

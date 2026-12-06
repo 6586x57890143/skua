@@ -90,7 +90,19 @@ jobs:
         with:
           version: v2.14.0
           working-directory: game
-      - run: go test -race -cover ./...
+      # The same per-package floor scripts/coverage.sh holds internal/ to.
+      - run: |
+          go test -race -cover ./... | tee /dev/stderr | awk '
+            /coverage:/ {
+              for (i = 1; i <= NF; i++) if ($i == "coverage:") pct = $(i + 1)
+              sub(/%/, "", pct)
+              if (pct + 0 < 85) { printf "::error::%s is at %s%%, under the 85%% floor\n", $2, pct; bad = 1 }
+            }
+            END { exit bad }'
+      - uses: golang/govulncheck-action@v1
+        with:
+          go-version-file: game/go.mod
+          work-dir: game
 
   secret-scan:
     runs-on: ubuntu-latest
