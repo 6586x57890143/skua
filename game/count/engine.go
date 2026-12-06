@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"time"
 
-	"github.com/6586x57890143/skua/internal/game"
+	"github.com/6586x57890143/skua/game"
 )
 
 // domain names counting's chains, so no other game's hash collides.

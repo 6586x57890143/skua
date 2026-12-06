@@ -72,6 +72,26 @@ jobs:
           check-latest: true
       - run: go test -race ./...
 
+  # game/ is its own module (tagged game/vX.Y.Z for the other birds), so
+  # ./... from the root does not reach it.
+  game:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: game
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: game/go.mod
+          check-latest: true
+      - run: go vet ./...
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.14.0
+          working-directory: game
+      - run: go test -race -cover ./...
+
   secret-scan:
     runs-on: ubuntu-latest
     permissions:
