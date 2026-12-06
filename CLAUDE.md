@@ -30,11 +30,16 @@ a code block grid (`core.Readout`), art on an exact pixel grid.
 - `internal/modules/*`: features. `status` is the reference module.
 - `internal/roles`: whether a self-pick role is safe to hand out (no permissions, below
   skua, no channel overwrites). notify's ping me and forever's role both ask it.
-- `internal/game`: the bird game library, no Discord in it, so any bird can carry it:
-  per-key state (`Table`), a write-behind (`Dirty`), a sha256 chain (`Link`), ranks,
-  seasons, levels and combos. `internal/game/count` is the counting engine. Every game,
-  peregrine's included once they move, lives in `internal/modules/games` on it; a new game
-  is a package beside `count`, never a new module.
+- `game/`: the bird game library, its own Go module
+  (`github.com/6586x57890143/skua/game`, tagged `game/vX.Y.Z`) so every bird imports it.
+  Stdlib only, no Discord and no store in it: per-key state (`Table`), a write-behind
+  (`Dirty`), a sha256 chain (`Link`), ranks, seasons, levels and combos. The engines are
+  packages in it: `count` (counting), `scramble` and `wheel` (from peregrine) and
+  `quickdraw` (a reaction duel). skua builds against the tree through a `replace`; other
+  birds require a tag, so tag `game/vX.Y.Z` after a change they need merges. CI tests it
+  in its own job, since `./...` from the root does not reach a nested module. Skua's
+  games live in `internal/modules/games` on it; a new game is a package beside `count`,
+  never a new module.
 - `internal/concord`: the slice of Armada's Concord protocol the `armada` bridge needs,
   ported from armada-discord-bridge's concord-core. `testdata/upstream.json` is made by
   upstream's own TypeScript; regenerate it rather than edit it. Changing what the fold

@@ -2,6 +2,7 @@
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
+COPY game/go.mod game/
 RUN go mod download
 COPY . .
 ARG TARGETOS

@@ -1,6 +1,6 @@
 // Package games is skua's games module: the Discord half of the games
-// built on internal/game, every bird game in one place. Counting is the
-// first. A game decides in internal/game and this package does the
+// built on the game module, every bird game in one place. Counting is the
+// first. A game decides in game/ and this package does the
 // talking: it reacts, posts the cards a channel should see and keeps what
 // was played in Postgres.
 //
@@ -28,10 +28,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/6586x57890143/skua/game"
+	"github.com/6586x57890143/skua/game/count"
 	"github.com/6586x57890143/skua/internal/brand"
 	"github.com/6586x57890143/skua/internal/core"
-	"github.com/6586x57890143/skua/internal/game"
-	"github.com/6586x57890143/skua/internal/game/count"
 	"github.com/6586x57890143/skua/internal/guard"
 	"github.com/6586x57890143/skua/internal/intents"
 )

@@ -22,9 +22,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/6586x57890143/skua/game"
+	"github.com/6586x57890143/skua/game/count"
 	"github.com/6586x57890143/skua/internal/core/coretest"
-	"github.com/6586x57890143/skua/internal/game"
-	"github.com/6586x57890143/skua/internal/game/count"
 	"github.com/6586x57890143/skua/internal/guard"
 	"github.com/6586x57890143/skua/internal/store"
 )

@@ -1,9 +1,10 @@
 module github.com/6586x57890143/skua
 
-go 1.27.2
+go 1.27.4
 
 require (
 	github.com/6586x57890143/cygnet/link v0.9.0
+	github.com/6586x57890143/skua/game v0.0.0-00010101000000-000000000000
 	github.com/HugoSmits86/nativewebp v1.3.0
 	github.com/bluenviron/mediacommon/v2 v2.10.0
 	github.com/btcsuite/btcd/btcec/v2 v2.5.1
@@ -57,3 +58,5 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )
+
+replace github.com/6586x57890143/skua/game => ./game

@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/6586x57890143/skua/internal/game"
-	"github.com/6586x57890143/skua/internal/game/count"
+	"github.com/6586x57890143/skua/game"
+	"github.com/6586x57890143/skua/game/count"
 )
 
 const (

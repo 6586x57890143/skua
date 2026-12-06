@@ -16,8 +16,8 @@ import (
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/6586x57890143/skua/game/count"
 	"github.com/6586x57890143/skua/internal/core/coretest"
-	"github.com/6586x57890143/skua/internal/game/count"
 	"github.com/6586x57890143/skua/internal/guard"
 )
 

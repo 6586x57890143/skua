@@ -14,10 +14,10 @@ import (
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/6586x57890143/skua/game"
+	"github.com/6586x57890143/skua/game/count"
 	"github.com/6586x57890143/skua/internal/brand"
 	"github.com/6586x57890143/skua/internal/core"
-	"github.com/6586x57890143/skua/internal/game"
-	"github.com/6586x57890143/skua/internal/game/count"
 )
 
 // boardRows is how many members a board shows, the member's own line in
