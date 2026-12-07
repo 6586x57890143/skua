@@ -256,6 +256,8 @@ func (m *mediaRelay) ready(ctx context.Context, key string, prepare func(context
 	if m.cachedID == key && time.Now().Before(m.until) {
 		return m.cached, nil
 	}
+	// Let the last clip go first: two long ones don't fit in memory at once.
+	m.cachedID, m.cached = "", nil
 	started := time.Now()
 	raw, err := prepare(ctx)
 	obs.Default.Add("fix media", obs.HTTP, time.Since(started))

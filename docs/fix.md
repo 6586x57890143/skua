@@ -330,7 +330,8 @@ The signed `/fix/media/kick/` route shares the configured `SKUA_HOOKS_URL` liste
 and `SKUA_HOOKS_SECRET`, using a separate signature namespace. Only Kick clip IDs
 issued by Skua are accepted. Every fetched segment stays in the exact clip CDN
 directory; redirects, encrypted/live playlists and external playlist URLs are
-rejected. Limits: 64 MiB input/output, 181 seconds, 128 segments, one preparation,
+rejected. Limits: 200 MiB input/output (a 180-second 1080p60 clip, Kick's only
+rendition, is about 155 MiB), 181 seconds, 128 segments, one preparation,
 two concurrent responses, a one-clip 15-minute memory cache and 20-second response
 write deadlines. HLS preparation requires the existing public hooks configuration;
 direct MP4 clips need none. Metadata contains no credential or secret.
