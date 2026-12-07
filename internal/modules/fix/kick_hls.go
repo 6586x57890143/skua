@@ -12,7 +12,9 @@ import (
 	"strings"
 )
 
-const mediaLimit = 64 << 20
+// mediaLimit fits Kick's longest clip: 180s of its only rendition, 1080p60
+// at up to about 1.1 MB/s.
+const mediaLimit = 200 << 20
 
 type clipSegment struct {
 	URL          string

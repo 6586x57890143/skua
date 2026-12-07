@@ -141,6 +141,7 @@ func remuxClip(ctx context.Context, src io.Reader) ([]byte, error) {
 	}
 	init := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 90000, Codec: vc}, {ID: 2, TimeScale: 90000, Codec: ac}}}
 	var dst seekablebuffer.Buffer
+	dst.Grow(payload + (len(video)+len(audio))*32 + 4096) // one allocation, not doublings
 	if err := init.Marshal(&dst); err != nil {
 		return nil, errMetadata
 	}
