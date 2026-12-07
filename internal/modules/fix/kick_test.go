@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -310,6 +311,37 @@ func TestClipByteRangeValidation(t *testing.T) {
 	}
 	if _, e := a.clipTransport(context.Background(), testCDN+"playlist.m3u8"); e == nil {
 		t.Fatal("transport")
+	}
+}
+
+// Kick's master.m3u8 lists subtitles and one rendition; she follows the
+// rendition, but only within the clip's own directory.
+func TestClipMasterPlaylist(t *testing.T) {
+	master := "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",URI=\"subtitles_en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1007529,SUBTITLES=\"subs\"\nplaylist.m3u8\n"
+	a := apiFor(t, func(r *http.Request) (*http.Response, error) {
+		switch path.Base(r.URL.Path) {
+		case "master.m3u8":
+			return response(master), nil
+		case "playlist.m3u8":
+			return response(testPlaylist), nil
+		}
+		v := response(strings.Repeat("x", 40))
+		return v, nil
+	})
+	src, e := a.clipTransport(context.Background(), testCDN+"master.m3u8")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if b, _ := io.ReadAll(src); len(b) != 40 {
+		t.Fatalf("%d bytes", len(b))
+	}
+	for _, bad := range []string{"../other/playlist.m3u8", "nested/playlist.m3u8", "https://evil.example/playlist.m3u8", "playlist.m3u8?x=y", "a.ts", ""} {
+		if v := clipVariant(testCDN+"master.m3u8", []byte(strings.Replace(master, "playlist.m3u8", bad, 1))); v != "" {
+			t.Fatalf("followed %q to %s", bad, v)
+		}
+	}
+	if clipVariant(testCDN+"playlist.m3u8", []byte(testPlaylist)) != "" {
+		t.Fatal("media playlist taken for a master")
 	}
 }
 

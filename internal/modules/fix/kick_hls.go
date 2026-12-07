@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 )
@@ -134,10 +135,40 @@ func (a *API) clipBytes(ctx context.Context, raw string, offset, size, limit int
 	return data, nil
 }
 
+// clipVariant is the first rendition a master playlist lists, held to the
+// same clip directory, or "" when raw is not a master playlist.
+func clipVariant(base string, raw []byte) string {
+	lines := strings.Split(string(raw), "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#EXT-X-STREAM-INF:") || i+1 >= len(lines) {
+			continue
+		}
+		u, _ := url.Parse(base)
+		r, err := url.Parse(strings.TrimSpace(lines[i+1]))
+		if u == nil || err != nil {
+			return ""
+		}
+		dest := u.ResolveReference(r)
+		dir := u.Path[:strings.LastIndex(u.Path, "/")+1]
+		if dest.String() == base || !kickMediaURL(dest.String()) || dest.RawQuery != "" || !strings.HasSuffix(dest.Path, ".m3u8") || path.Dir(dest.Path)+"/" != dir {
+			return ""
+		}
+		return dest.String()
+	}
+	return ""
+}
+
 func (a *API) clipTransport(ctx context.Context, media string) (io.Reader, error) {
 	raw, err := a.clipBytes(ctx, media, 0, 0, 64<<10)
 	if err != nil {
 		return nil, err
+	}
+	// Kick serves master.m3u8 as a master playlist now: follow it one level.
+	if v := clipVariant(media, raw); v != "" {
+		media = v
+		if raw, err = a.clipBytes(ctx, media, 0, 0, 64<<10); err != nil {
+			return nil, err
+		}
 	}
 	segments, err := clipSegments(media, raw)
 	if err != nil {
