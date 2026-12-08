@@ -173,9 +173,15 @@ parsed:
 		return structured
 	}
 	d := &fixData{}
-	if instagramHandle.MatchString(owner) {
-		d.Handle = owner
+	if !instagramHandle.MatchString(owner) {
+		owner = ""
+		if u, err := url.Parse(source); err == nil {
+			if parts := strings.Split(strings.Trim(u.Path, "/"), "/"); len(parts) == 3 && instagramHandle.MatchString(parts[0]) {
+				owner = parts[0] // og:url names the creator: /<handle>/reel/<code>/
+			}
+		}
 	}
+	d.Handle = owner
 	if match := instagramDescription.FindStringSubmatch(description); match != nil {
 		if d.Handle == "" {
 			d.Handle = match[1]

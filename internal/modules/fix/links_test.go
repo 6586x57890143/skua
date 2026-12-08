@@ -9,6 +9,27 @@ import (
 	"github.com/disgoorg/disgo/discord"
 )
 
+// The creator's name in front is dropped: FixEmbed refuses that form.
+func TestInstagramUserPostsAreCanonical(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://www.instagram.com/porcelyne.x/reel/Dgo8txSu0U9/?igsh=x": "https://instagram.com/reel/Dgo8txSu0U9/",
+		"https://instagram.com/creator/p/Ab_1":                           "https://instagram.com/p/Ab_1/",
+		"https://instagram.com/stories/reel/123/":                        "https://instagram.com/stories/reel/123/",
+	} {
+		if l, ok := Parse(raw); !ok || l.URL != want {
+			t.Errorf("Parse(%q) = %q, %v; want %q", raw, l.URL, ok, want)
+		}
+	}
+	for _, raw := range []string{"https://instagram.com/a/b/reel/Ab_1/", "https://instagram.com/creator/stories/Ab_1/"} {
+		if _, ok := Parse(raw); ok {
+			t.Errorf("Parse(%q) accepted", raw)
+		}
+	}
+	if instagramCode("https://www.instagram.com/porcelyne.x/reel/Dgo8txSu0U9/") != "Dgo8txSu0U9" {
+		t.Error("og:url under the creator's name not read")
+	}
+}
+
 func TestSupportedPosts(t *testing.T) {
 	cases := map[string]string{
 		"https://www.twitter.com/Test/status/123/photo/2?s=20#x":        "twitter",
