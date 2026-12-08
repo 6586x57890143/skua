@@ -28,6 +28,7 @@ func TestInstagramMetadata(t *testing.T) {
 		valid                               bool
 	}{
 		{name: "open graph", page: instagramHTML, author: "Creator", handle: "creator_name", caption: "Original caption & more", valid: true},
+		{name: "og:url under the creator", page: `<meta property='og:url' content='https://www.instagram.com/creator.x/reel/De5kQ-IJ60z/'><meta property='og:title' content='Creator on Instagram: &quot;Caption&quot;'>`, author: "Creator", handle: "creator.x", caption: "Caption", valid: true},
 		{name: "owner metadata", page: `<META PROPERTY='og:url' CONTENT='https://instagram.com/p/De5kQ-IJ60z/'><meta property='instapp:owner_user_name' content='creator'>`, author: "creator", handle: "creator", valid: true},
 		{name: "title only", page: `<meta property='og:url' content='https://instagram.com/p/De5kQ-IJ60z/'><meta property='og:title' content='Creator on Instagram: &quot;Caption&quot;'>`, author: "Creator", caption: "Caption", valid: true},
 		{name: "json ld", page: `<script type="application/ld+json">{"@type":"VideoObject","url":"https://www.instagram.com/reels/De5kQ-IJ60z/","description":"JSON caption","author":{"name":"JSON creator","url":"https://www.instagram.com/json_creator/"}}</script>`, author: "JSON creator", handle: "json_creator", caption: "JSON caption", valid: true},

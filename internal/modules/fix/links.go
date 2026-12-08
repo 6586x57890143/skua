@@ -21,8 +21,10 @@ var (
 	shortPath      = regexp.MustCompile(`^/[A-Za-z0-9_-]+/?$`)
 	commentID      = regexp.MustCompile(`^[A-Za-z0-9]+$`)
 	xPost          = regexp.MustCompile(`^/(?:([A-Za-z0-9_]{1,15})/status|i/(?:web/)?status)/([0-9]+)(?:/(?:photo|video)/[0-9]+)?(?:/en)?/?$`)
-	bskyPost       = regexp.MustCompile(`^/profile/([A-Za-z0-9.:-]+)/post/([A-Za-z0-9]+)(?:/en)?/?$`)
-	postPaths      = map[string]*regexp.Regexp{
+	// Instagram now names posts under their creator (og:url and shared links).
+	instagramUserPost = regexp.MustCompile(`^/[A-Za-z0-9._]{1,30}/((?:p|reel|reels|tv)/[A-Za-z0-9_-]+)/?$`)
+	bskyPost          = regexp.MustCompile(`^/profile/([A-Za-z0-9.:-]+)/post/([A-Za-z0-9]+)(?:/en)?/?$`)
+	postPaths         = map[string]*regexp.Regexp{
 		"instagram":  regexp.MustCompile(`^/(?:p|reel|reels|tv)/[A-Za-z0-9_-]+/?$|^/share/(?:p|reel)/[A-Za-z0-9_-]+/?$|^/stories/[A-Za-z0-9._]+/[0-9]+/?$`),
 		"reddit":     regexp.MustCompile(`^/(?:r/[^/]+/(?:comments|s)/[^/]+|comments/[^/]+)(?:/.*)?$`),
 		"threads":    regexp.MustCompile(`^/@?[^/]+/post/[A-Za-z0-9_-]+/?$|^/(?:share|t)/[A-Za-z0-9_-]+/?$`),
@@ -100,6 +102,9 @@ func Parse(raw string) (Link, bool) {
 			}
 			l.Platform = p
 		} else {
+			if m := instagramUserPost.FindStringSubmatch(u.Path); l.Platform == "instagram" && m != nil && !strings.HasPrefix(u.Path, "/stories/") && !strings.HasPrefix(u.Path, "/share/") {
+				u.Path = "/" + m[1] + "/"
+			}
 			if strings.HasSuffix(host, ".tumblr.com") {
 				l.Platform = "tumblr"
 			}

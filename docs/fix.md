@@ -103,8 +103,9 @@ When Instagram is still incomplete, one anonymous request to the exact post on
 budget and is skipped with less than 500 ms remaining. It follows no redirects,
 uses no login session and fetches no URLs found in the document. HTML is tokenized
 without building a DOM; Open Graph or JSON-LD must identify the exact shortcode.
-Login/challenge forms, generic shells, other posts and invalid author URLs
-contribute nothing. Direct recovery only fills missing identity and caption;
+Instagram now gives `og:url` under the creator (`/<handle>/reel/<code>/`); that
+form names the same post and supplies the handle. Login/challenge forms, generic
+shells, other posts and invalid author URLs contribute nothing. Direct recovery only fills missing identity and caption;
 provider media and sensitivity remain intact. Recovered cards credit
 `fixembed + instagram`. `/perf` records `fix instagram direct` separately with a
 one-second soft p99 target.
@@ -112,7 +113,8 @@ one-second soft p99 target.
 public service when `SKUA_FIX_LIVE=1`, accepting a partial preview only when its
 media is retained and it is explicitly marked incomplete.
 
-Supported link shapes are tested in `links_test.go`. YouTube support is for
+Supported link shapes are tested in `links_test.go`. Instagram links under the
+creator's name are rewritten to `/reel/<code>/`, the form FixEmbed accepts. YouTube support is for
 community posts, not ordinary videos that Discord already handles. Short links
 are resolved by the maintained metadata service, not by unrestricted local fetches.
 
