@@ -12,9 +12,10 @@
 // Money moves only through what a Verdict says: Debit when a player antes,
 // Credits when a round settles, is cancelled or is aborted. The engine never
 // holds a wallet; the caller escrows the ante at join and pays out credits.
-// Antes are zero sum. The bounty on a beaten gunslinger is the only gold the
-// engine mints, and a round nobody wins carries its burned antes into the
-// channel's jackpot for the next winner.
+// Antes are zero sum. The engine mints gold in two places only: the bounty on
+// a beaten gunslinger, and the purse of a house round (OpenHouse), which goes
+// to its winner and to nobody if nobody wins. A round nobody wins carries its
+// burned antes into the channel's jackpot for the next winner.
 //
 // Like the rest of the library it decides and never talks: nothing here
 // sends, stores or sleeps, and every time is passed in.
@@ -91,9 +92,12 @@ func (p Player) shot() bool { return p.ID != 0 }
 
 // Round is one round in a channel.
 type Round struct {
-	Phase   Phase
-	Host    uint64
-	Stake   int64
+	Phase Phase
+	// Host is who opened the round; zero is a house round, opened with nobody in it.
+	Host  uint64
+	Stake int64
+	// Purse is the gold a house round adds for its winner.
+	Purse   int64
 	Players []Player
 	// LobbyEnds is when joining closes; DrawAt when the draw is due.
 	LobbyEnds, DrawAt time.Time
@@ -198,8 +202,9 @@ type Verdict struct {
 	MS int64
 	// Best is the winner's personal best.
 	Best bool
-	// Pot is the antes the winner took; Jackpot the carried gold with it.
-	Pot, Jackpot int64
+	// Pot is the antes the winner took; Jackpot the carried gold with it; Purse a house
+	// round's prize, set only when somebody won it (what was offered is Round.Purse).
+	Pot, Jackpot, Purse int64
 	// Bounty is the gold minted for beating the gunslinger.
 	Bounty int64
 	// Gunslinger and Streak are the channel's after the round.
@@ -212,6 +217,11 @@ var (
 	ErrBusy  = errors.New("quickdraw: a round is already running here")
 	ErrStake = errors.New("quickdraw: that stake is out of range")
 	ErrFull  = errors.New("quickdraw: too many rounds running")
+	// ErrHost is Open with no host: a round nobody opened is OpenHouse's.
+	ErrHost = errors.New("quickdraw: a round needs a host; a house round is OpenHouse")
+	// ErrPurse is a purse below zero or above MaxStake times Max, the most a full table
+	// could ante, which keeps every payout far from overflowing.
+	ErrPurse = errors.New("quickdraw: that purse is out of range")
 )
 
 // Engine is every channel's quickdraw. It is safe for concurrent use: each
@@ -322,6 +332,23 @@ func (e *Engine) Live() int { return int(e.live.Load()) }
 
 // Open starts a lobby in ch with host in it, anteing stake.
 func (e *Engine) Open(guild, ch, host uint64, stake int64, now time.Time) (Verdict, error) {
+	if host == 0 {
+		return Verdict{}, ErrHost
+	}
+	return e.open(guild, ch, host, stake, 0, now)
+}
+
+// OpenHouse starts a lobby in ch that nobody is in yet: a round the caller started on its
+// own, with purse added to whatever the winner takes. The purse is minted, so the caller
+// decides how often a house round may open.
+func (e *Engine) OpenHouse(guild, ch uint64, stake, purse int64, now time.Time) (Verdict, error) {
+	if purse < 0 || purse > e.rules.MaxStake*int64(e.rules.Max) {
+		return Verdict{}, ErrPurse
+	}
+	return e.open(guild, ch, 0, stake, purse, now)
+}
+
+func (e *Engine) open(guild, ch, host uint64, stake, purse int64, now time.Time) (Verdict, error) {
 	if stake < 0 || stake > e.rules.MaxStake {
 		return Verdict{}, ErrStake
 	}
@@ -341,11 +368,16 @@ func (e *Engine) Open(guild, ch, host uint64, stake int64, now time.Time) (Verdi
 		}
 		s.Guild = guild
 		s.round = &Round{
-			Phase: Lobby, Host: host, Stake: stake,
-			Players:   []Player{{User: host}},
+			Phase: Lobby, Host: host, Stake: stake, Purse: purse,
 			LobbyEnds: now.Add(e.rules.Lobby),
 		}
-		v = Verdict{Kind: Opened, Round: s.round.clone(), Debit: stake}
+		if host != 0 {
+			s.round.Players = []Player{{User: host}}
+		}
+		v = Verdict{Kind: Opened, Round: s.round.clone()}
+		if host != 0 {
+			v.Debit = stake // a house round has nobody to escrow from until they join
+		}
 	})
 	return v, err
 }
@@ -377,7 +409,7 @@ func (e *Engine) Join(ch, user uint64, now time.Time) Verdict {
 // Leave takes user back out of ch's lobby with no credit. It is for a seat whose ante the
 // caller could not collect: Join and Open seat a player before the caller escrows, and an
 // unpaid seat left in would be paid out by a refund or counted in a pot. The host leaving
-// an empty lobby ends the round.
+// an empty lobby ends the round; a house lobby stays open, as it was before anyone joined.
 func (e *Engine) Leave(ch, user uint64) Verdict {
 	v := Verdict{Kind: Ignored}
 	e.chans.Do(ch, func(s *State) {
@@ -391,7 +423,7 @@ func (e *Engine) Leave(ch, user uint64) Verdict {
 		}
 		r.Players = slices.Delete(r.Players, i, i+1)
 		v = Verdict{Kind: Left, Round: r.clone()}
-		if len(r.Players) == 0 {
+		if len(r.Players) == 0 && r.Host != 0 {
 			e.end(s)
 		}
 	})
@@ -620,7 +652,8 @@ func (e *Engine) settle(s *State) Verdict {
 		case played || slinger == 0:
 			s.Gunslinger, s.Streak = win.User, 1
 		}
-		if pay := v.Pot + v.Jackpot + v.Bounty; pay > 0 {
+		v.Purse = r.Purse
+		if pay := v.Pot + v.Jackpot + v.Bounty + v.Purse; pay > 0 {
 			v.Credits[win.User] = pay
 		}
 		e.members.Upsert(Who{s.Guild, win.User}, func(m *Member, _ bool) {
