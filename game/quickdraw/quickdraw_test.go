@@ -312,12 +312,21 @@ func TestTheLedgerBalances(t *testing.T) {
 	for round := range 400 {
 		ch := uint64(round%3 + 1)
 		stake := rng.Int64N(50)
-		v, err := e.Open(9, ch, 1, stake, now)
-		if err != nil {
-			t.Fatal(err)
+		first := uint64(2)
+		if round%4 == 0 {
+			// A house round: nobody seated, a purse minted for the winner.
+			if _, err := e.OpenHouse(9, ch, stake, 30, now); err != nil {
+				t.Fatal(err)
+			}
+			first = 1
+		} else {
+			v, err := e.Open(9, ch, 1, stake, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in += v.Debit
 		}
-		in += v.Debit
-		for u := uint64(2); u <= uint64(2+rng.IntN(4)); u++ {
+		for u := first; u <= uint64(2+rng.IntN(4)); u++ {
 			in += e.Join(ch, u, now).Debit
 		}
 		var vs []Verdict
@@ -337,7 +346,7 @@ func TestTheLedgerBalances(t *testing.T) {
 		now = drawn.Add(e.rules.Window + e.rules.Settle + ms(2000))
 		vs = append(vs, e.Tick(ch, now))
 		for _, v := range vs {
-			minted += v.Bounty
+			minted += v.Bounty + v.Purse
 			for _, c := range v.Credits {
 				out += c
 			}
@@ -352,7 +361,7 @@ func TestTheLedgerBalances(t *testing.T) {
 		held += s.Jackpot
 	}
 	if in+minted != out+held {
-		t.Fatalf("antes %d + bounties %d != paid %d + jackpots %d", in, minted, out, held)
+		t.Fatalf("antes %d + bounties and purses %d != paid %d + jackpots %d", in, minted, out, held)
 	}
 	if e.Live() != 0 {
 		t.Errorf("live = %d after every round ended", e.Live())
@@ -439,5 +448,57 @@ func TestAPartRulesetTakesTheRestFromStandard(t *testing.T) {
 	}
 	if v := e.Join(1, 2, t0); v.Kind != Joined {
 		t.Fatalf("join on a part ruleset = %v", v.Kind)
+	}
+}
+
+// TestAHouseRoundOpensEmptyAndPaysItsPurseToTheWinner: nobody is seated until they join,
+// the purse is on top of the antes, and a short lobby refunds antes but pays no purse.
+func TestAHouseRoundOpensEmptyAndPaysItsPurseToTheWinner(t *testing.T) {
+	e := New(Standard(), fixed(0))
+	v, err := e.OpenHouse(9, 1, 5, 50, t0)
+	if err != nil || len(v.Round.Players) != 0 || v.Debit != 0 || v.Round.Host != 0 {
+		t.Fatalf("open = %+v, %v; want an empty lobby with nothing to escrow", v, err)
+	}
+	e.Join(1, 2, t0)
+	e.Join(1, 3, t0)
+	lobby := t0.Add(e.rules.Lobby)
+	e.Tick(1, lobby)
+	draw := lobby.Add(e.rules.DelayMin)
+	e.Tick(1, draw)
+	drawn := draw.Add(ms(100))
+	e.Drawn(1, drawn, drawn)
+	e.Shoot(1, 3, 10, drawn.Add(ms(200)), drawn.Add(ms(200)))
+	v = e.Tick(1, drawn.Add(ms(200)+e.rules.Settle))
+	if v.Kind != Settled || v.Winner != 3 || v.Purse != 50 || v.Credits[3] != 10+50 {
+		t.Fatalf("settle = %+v, want 3 paid the pot of 10 and the purse of 50", v)
+	}
+
+	if _, err := e.OpenHouse(9, 2, 5, 50, t0); err != nil {
+		t.Fatal(err)
+	}
+	e.Join(2, 4, t0)
+	v = e.Tick(2, lobby)
+	if v.Kind != Cancelled || v.Credits[4] != 5 || len(v.Credits) != 1 {
+		t.Fatalf("short lobby = %+v, want only the ante back", v)
+	}
+}
+
+// TestAHouseLobbyEmptiedByLeaveStaysOpen: the host leaving ends a lobby, but a house lobby
+// had nobody in it to begin with.
+func TestAHouseLobbyEmptiedByLeaveStaysOpen(t *testing.T) {
+	e := New(Standard(), fixed(0))
+	if _, err := e.OpenHouse(9, 1, 0, 50, t0); err != nil {
+		t.Fatal(err)
+	}
+	e.Join(1, 2, t0)
+	e.Leave(1, 2)
+	if _, r := e.Channel(1); r == nil || r.Phase != Lobby {
+		t.Fatal("a house lobby closed when its only player was taken back out")
+	}
+	if _, err := e.Open(9, 3, 0, 0, t0); err == nil {
+		t.Error("Open with no host opened a round; that is OpenHouse's")
+	}
+	if _, err := e.OpenHouse(9, 4, 0, -1, t0); err == nil {
+		t.Error("a negative purse opened a round")
 	}
 }
