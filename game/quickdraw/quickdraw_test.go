@@ -495,10 +495,12 @@ func TestAHouseLobbyEmptiedByLeaveStaysOpen(t *testing.T) {
 	if _, r := e.Channel(1); r == nil || r.Phase != Lobby {
 		t.Fatal("a house lobby closed when its only player was taken back out")
 	}
-	if _, err := e.Open(9, 3, 0, 0, t0); err == nil {
-		t.Error("Open with no host opened a round; that is OpenHouse's")
+	if _, err := e.Open(9, 3, 0, 0, t0); !errors.Is(err, ErrHost) {
+		t.Errorf("Open with no host = %v, want ErrHost", err)
 	}
-	if _, err := e.OpenHouse(9, 4, 0, -1, t0); err == nil {
-		t.Error("a negative purse opened a round")
+	for _, purse := range []int64{-1, e.rules.MaxStake*int64(e.rules.Max) + 1} {
+		if _, err := e.OpenHouse(9, 4, 0, purse, t0); !errors.Is(err, ErrPurse) {
+			t.Errorf("purse %d = %v, want ErrPurse", purse, err)
+		}
 	}
 }

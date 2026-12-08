@@ -203,7 +203,7 @@ type Verdict struct {
 	// Best is the winner's personal best.
 	Best bool
 	// Pot is the antes the winner took; Jackpot the carried gold with it; Purse a house
-	// round's prize.
+	// round's prize, set only when somebody won it (what was offered is Round.Purse).
 	Pot, Jackpot, Purse int64
 	// Bounty is the gold minted for beating the gunslinger.
 	Bounty int64
@@ -217,6 +217,11 @@ var (
 	ErrBusy  = errors.New("quickdraw: a round is already running here")
 	ErrStake = errors.New("quickdraw: that stake is out of range")
 	ErrFull  = errors.New("quickdraw: too many rounds running")
+	// ErrHost is Open with no host: a round nobody opened is OpenHouse's.
+	ErrHost = errors.New("quickdraw: a round needs a host; a house round is OpenHouse")
+	// ErrPurse is a purse below zero or above MaxStake times Max, the most a full table
+	// could ante, which keeps every payout far from overflowing.
+	ErrPurse = errors.New("quickdraw: that purse is out of range")
 )
 
 // Engine is every channel's quickdraw. It is safe for concurrent use: each
@@ -328,7 +333,7 @@ func (e *Engine) Live() int { return int(e.live.Load()) }
 // Open starts a lobby in ch with host in it, anteing stake.
 func (e *Engine) Open(guild, ch, host uint64, stake int64, now time.Time) (Verdict, error) {
 	if host == 0 {
-		return Verdict{}, ErrStake // a round with no host is OpenHouse's
+		return Verdict{}, ErrHost
 	}
 	return e.open(guild, ch, host, stake, 0, now)
 }
@@ -337,8 +342,8 @@ func (e *Engine) Open(guild, ch, host uint64, stake int64, now time.Time) (Verdi
 // own, with purse added to whatever the winner takes. The purse is minted, so the caller
 // decides how often a house round may open.
 func (e *Engine) OpenHouse(guild, ch uint64, stake, purse int64, now time.Time) (Verdict, error) {
-	if purse < 0 {
-		return Verdict{}, ErrStake
+	if purse < 0 || purse > e.rules.MaxStake*int64(e.rules.Max) {
+		return Verdict{}, ErrPurse
 	}
 	return e.open(guild, ch, 0, stake, purse, now)
 }
