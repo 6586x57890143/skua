@@ -2,6 +2,7 @@ package scramble
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +43,14 @@ type Game struct {
 	rungs  []int
 	reveal []int
 
+	// Kind names what sort of puzzle this is; empty is a word scramble. A Puzzle brings its
+	// own hint lines and its own idea of a right answer, and hintAfter is when its first
+	// hint is due.
+	Kind      string
+	hints     []string
+	accept    func(string) bool
+	hintAfter time.Duration
+
 	// Round and Rounds place this puzzle inside a gauntlet, counting from one. Both zero for
 	// an ordinary standalone game, which is what lets the announcement say "Round 2 of 5"
 	// only when there is a run to be part of.
@@ -68,6 +77,10 @@ func (g *Game) Revealed() int {
 	}
 	return g.rungs[g.HintLevel-1]
 }
+
+// Hints is a Puzzle's hint lines delivered so far, oldest first. A word scramble has none: its
+// hints are the Mask.
+func (g *Game) Hints() []string { return slices.Clone(g.hints[:min(g.HintLevel, len(g.hints))]) }
 
 // Rungs is how many hints this word's ladder has, which is not the configured number: a short
 // word gets a shorter ladder, because a rung that reveals nothing new should not cost a point.
@@ -190,7 +203,8 @@ type Manager struct {
 	// a channel that has moved on. A week of wins is not re-derivable and is persisted; this
 	// is, by asking again.
 	queued  map[string]int
-	rounds  map[string]int // how many were asked for, so a puzzle can say "Round 2 of 5"
+	rounds  map[string]int    // how many were asked for, so a puzzle can say "Round 2 of 5"
+	kinds   map[string]string // what a run is made of; no entry is word scrambles
 	readyAt map[string]time.Time
 
 	// tally is what each player took from the run in progress, so it can be recapped when the
@@ -251,6 +265,7 @@ func NewManager(dict *Dictionary, src Source, counter Counter, opts Options) *Ma
 		recent:  map[string][]string{},
 		queued:  map[string]int{},
 		rounds:  map[string]int{},
+		kinds:   map[string]string{},
 		tally:   map[string]map[string]Standing{},
 		readyAt: map[string]time.Time{},
 		dict:    dict,
@@ -311,6 +326,9 @@ func (m *Manager) StartWord(channelID, word string) (*Game, error) {
 	if _, exists := m.games[channelID]; exists {
 		return nil, ErrGameInProgress
 	}
+	if m.owesAnother(channelID, "") {
+		return nil, ErrGauntletInProgress
+	}
 
 	if !planted {
 		word = m.drawWord(channelID)
@@ -321,15 +339,7 @@ func (m *Manager) StartWord(channelID, word string) (*Game, error) {
 		history = history[:recentWordWindow-1]
 	}
 	m.recent[channelID] = append(history, strings.ToLower(word))
-	now := m.now()
-	g := &Game{
-		Word:      word,
-		Scrambled: scramble(m.src, word),
-		ChannelID: channelID,
-		StartedAt: now,
-		ExpiresAt: now.Add(m.opts.Timeout),
-		Planted:   planted,
-	}
+	g := &Game{Word: word, Scrambled: scramble(m.src, word), Planted: planted}
 	if m.opts.HintAfter > 0 {
 		// The ladder is fixed here, once, and so is the order positions are revealed in.
 		// Both have to outlive the individual rung: a superset relationship between rungs is
@@ -337,8 +347,68 @@ func (m *Manager) StartWord(channelID, word string) (*Game, error) {
 		g.rungs = ladder(g.Letters(), m.opts.HintLevels)
 		if len(g.rungs) > 0 {
 			g.reveal = revealOrder(m.src, g.Letters())
-			g.NextHintAt = now.Add(m.opts.HintAfter)
+			g.hintAfter = m.opts.HintAfter
 		}
+	}
+	m.begin(channelID, g)
+	return g, nil
+}
+
+// Puzzle is a question that is not a scrambled word: anything with a prompt, an answer and a
+// few lines of help. It plays by the scramble's rules, so it gets the same expiry, hint prices,
+// gauntlets and one-winner guarantee.
+type Puzzle struct {
+	// Kind names the sort of puzzle and must not be empty, which is the scramble's.
+	Kind   string
+	Prompt string
+	Answer string
+	// Hints are lines of help, vaguest first. At most Options.HintLevels are used, spread
+	// evenly over the puzzle's time; Options.HintAfter only switches them off, at zero.
+	Hints []string
+	// Accept reports whether a message is the right answer; nil compares it with Answer,
+	// ignoring case. It runs under the Manager's lock, so it must not call back into it.
+	Accept func(string) bool
+}
+
+// StartPuzzle begins a game on a puzzle the caller made. It needs no dictionary.
+func (m *Manager) StartPuzzle(channelID string, p Puzzle) (*Game, error) {
+	if p.Kind == "" || p.Prompt == "" || p.Answer == "" {
+		return nil, ErrBadPuzzle
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if _, exists := m.games[channelID]; exists {
+		return nil, ErrGameInProgress
+	}
+	if m.owesAnother(channelID, p.Kind) {
+		return nil, ErrGauntletInProgress
+	}
+	g := &Game{Kind: p.Kind, Word: p.Answer, Scrambled: p.Prompt, accept: p.Accept}
+	if n := min(len(p.Hints), m.opts.HintLevels); n > 0 && m.opts.HintAfter > 0 {
+		g.hints = slices.Clone(p.Hints[:n])
+		for i := range n {
+			g.rungs = append(g.rungs, i+1)
+		}
+		g.hintAfter = m.opts.Timeout / time.Duration(n+1)
+	}
+	m.begin(channelID, g)
+	return g, nil
+}
+
+// owesAnother reports whether a channel is between rounds of a run of some other kind. A puzzle
+// started then would be numbered and scored as one of its rounds. Caller holds the lock.
+func (m *Manager) owesAnother(channelID, kind string) bool {
+	return m.queued[channelID] > 0 && m.kinds[channelID] != kind
+}
+
+// begin puts a built game live: its clock, its place in a run and the channel's cooldown.
+// Caller holds the lock and has checked the channel is free.
+func (m *Manager) begin(channelID string, g *Game) {
+	now := m.now()
+	g.ChannelID, g.StartedAt, g.ExpiresAt = channelID, now, now.Add(m.opts.Timeout)
+	if len(g.rungs) > 0 {
+		g.NextHintAt = now.Add(g.hintAfter)
 	}
 
 	// A puzzle taken out of a queued run is numbered, so the announcement can say which round
@@ -351,6 +421,8 @@ func (m *Manager) StartWord(channelID, word string) (*Game, error) {
 		if owed == 1 {
 			delete(m.queued, channelID)
 			delete(m.rounds, channelID)
+			delete(m.kinds, channelID)
+			delete(m.readyAt, channelID)
 		} else {
 			m.queued[channelID] = owed - 1
 		}
@@ -368,8 +440,6 @@ func (m *Manager) StartWord(channelID, word string) (*Game, error) {
 	if len(m.started) > m.opts.MaxChannels {
 		m.evictOldestCooldown(channelID)
 	}
-
-	return g, nil
 }
 
 const recentWordWindow = 100
@@ -444,6 +514,7 @@ func (m *Manager) Abandon(channelID string) {
 	// refusal one puzzle at a time and log it every time.
 	delete(m.queued, channelID)
 	delete(m.rounds, channelID)
+	delete(m.kinds, channelID)
 	delete(m.readyAt, channelID)
 	delete(m.tally, channelID)
 }
@@ -462,7 +533,14 @@ func (m *Manager) Guess(channelID, guess string) (*Game, bool) {
 	// has solved the puzzle. Trimmed too, because a trailing space is a typo rather than
 	// a wrong answer.
 	g, ok := m.games[channelID]
-	if !ok || !strings.EqualFold(strings.TrimSpace(guess), g.Word) {
+	if !ok {
+		return nil, false
+	}
+	if g.accept != nil {
+		if !g.accept(guess) {
+			return nil, false
+		}
+	} else if !strings.EqualFold(strings.TrimSpace(guess), g.Word) {
 		return nil, false
 	}
 	delete(m.games, channelID)
@@ -484,7 +562,8 @@ func (m *Manager) concluded(channelID string) {
 	m.readyAt[channelID] = m.now().Add(m.opts.GauntletGap)
 }
 
-// MaybeStart reports whether a channel has earned a game.
+// MaybeStart reports whether a channel has earned a word scramble; with no dictionary, never. A
+// caller choosing between several games rolls for itself.
 //
 // It returns a decision rather than starting one, so the caller can check its own
 // preconditions (the feature flag, the guard's ignore list) before committing. It was
@@ -540,7 +619,13 @@ func (m *Manager) MaybeStart(channelID string) bool {
 // Refuses a channel that already owes puzzles, matching ErrGameInProgress: two overlapping runs
 // in one channel have no sensible round numbering and no sensible end.
 func (m *Manager) Queue(channelID string, n int) (int, error) {
-	if !m.Available() {
+	return m.QueueKind(channelID, "", n)
+}
+
+// QueueKind is Queue for a run of puzzles of one kind, which the caller starts with StartPuzzle.
+// An empty kind is word scrambles, the only one that needs the dictionary.
+func (m *Manager) QueueKind(channelID, kind string, n int) (int, error) {
+	if kind == "" && !m.Available() {
 		return 0, ErrNoDictionary
 	}
 	if n < 1 {
@@ -556,6 +641,9 @@ func (m *Manager) Queue(channelID string, n int) (int, error) {
 	}
 	m.queued[channelID] = n
 	m.rounds[channelID] = n
+	if kind != "" {
+		m.kinds[channelID] = kind
+	}
 	if len(m.queued) > m.opts.MaxChannels {
 		m.evictOldestGauntlet(channelID)
 	}
@@ -567,6 +655,32 @@ func (m *Manager) Gauntlet(channelID string) (remaining, total int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.queued[channelID], m.rounds[channelID]
+}
+
+// GauntletKind is what the run in a channel is made of; empty is word scrambles.
+func (m *Manager) GauntletKind(channelID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.kinds[channelID]
+}
+
+// Playing reports whether a channel has a live puzzle or is owed one by a run, so a caller with
+// other games can keep them out of it.
+func (m *Manager) Playing(channelID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.games[channelID] != nil || m.queued[channelID] > 0
+}
+
+// LiveKind is the kind of the puzzle live in a channel, and whether there is one.
+func (m *Manager) LiveKind(channelID string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	g, ok := m.games[channelID]
+	if !ok {
+		return "", false
+	}
+	return g.Kind, true
 }
 
 // DueStarts is every channel owed a puzzle that can have one now.
@@ -620,6 +734,7 @@ func (m *Manager) evictOldestGauntlet(protect string) {
 	if oldestID != "" {
 		delete(m.queued, oldestID)
 		delete(m.rounds, oldestID)
+		delete(m.kinds, oldestID)
 		delete(m.readyAt, oldestID)
 		delete(m.tally, oldestID)
 	}
@@ -830,8 +945,8 @@ func (m *Manager) HintDelivered(channelID string, level int) {
 		g.NextHintAt = time.Time{}
 		return
 	}
-	span := m.opts.Timeout - m.opts.HintAfter
-	g.NextHintAt = g.StartedAt.Add(m.opts.HintAfter + span*time.Duration(level)/time.Duration(len(g.rungs)))
+	span := m.opts.Timeout - g.hintAfter
+	g.NextHintAt = g.StartedAt.Add(g.hintAfter + span*time.Duration(level)/time.Duration(len(g.rungs)))
 }
 
 // DeleteLater schedules a message for removal.
@@ -867,6 +982,28 @@ func (m *Manager) DueDeletions() []PendingDelete {
 	return due
 }
 
+// Drain ends every game and run and returns every message that should go: live announcements and
+// scheduled deletions, due or not. For a caller shutting down: games do not outlive the process
+// and nothing sweeps after it, so whatever is still up would stay for good.
+func (m *Manager) Drain() []PendingDelete {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := m.pending
+	m.pending = nil
+	for id, g := range m.games {
+		if g.MessageID != "" {
+			out = append(out, PendingDelete{ChannelID: id, MessageID: g.MessageID})
+		}
+	}
+	clear(m.games)
+	clear(m.queued)
+	clear(m.rounds)
+	clear(m.kinds)
+	clear(m.readyAt)
+	clear(m.tally)
+	return out
+}
+
 // Active reports how many games are live, for the status line.
 func (m *Manager) Active() int {
 	m.mu.Lock()
@@ -885,6 +1022,9 @@ var (
 	// wrong length, a non-letter in it, or fewer than two distinct letters. The last is the
 	// one that matters, because it is what stops scramble recursing.
 	ErrUnusableWord = errors.New("wordgame: that word cannot be a puzzle")
+
+	// ErrBadPuzzle is a Puzzle with no kind, prompt or answer.
+	ErrBadPuzzle = errors.New("wordgame: a puzzle needs a kind, a prompt and an answer")
 
 	// ErrGauntletInProgress is a second run asked for in a channel already running one.
 	ErrGauntletInProgress = errors.New("wordgame: a gauntlet is already running in this channel")
