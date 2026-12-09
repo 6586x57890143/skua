@@ -52,6 +52,9 @@ type body struct {
 	// one is planted.
 	Eggs   [eggs]string `json:"eggs"`
 	Cuckoo int          `json:"cuckoo"`
+	// Clutch counts the times they were laid, so a guess at one set is
+	// never read against the next.
+	Clutch int `json:"clutch"`
 
 	Nudge  bool      `json:"dm_me,omitempty"`
 	Stolen time.Time `json:"last_steal"` // the day skua last brought a pass back
@@ -140,7 +143,8 @@ type view struct {
 	Verdict string `json:"verdict,omitempty"`
 	Guess   int    `json:"guess"` // the egg they called, -1 for none yet
 	Right   bool   `json:"right,omitempty"`
-	Part    string `json:"part,omitempty"` // what they liked
+	Clutch  int    `json:"clutch,omitempty"` // the eggs they guessed at
+	Part    string `json:"part,omitempty"`   // what they liked
 	Note    string `json:"note,omitempty"`
 	Seen    bool   `json:"seen,omitempty"` // they've been shown the match
 }

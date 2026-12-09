@@ -82,6 +82,7 @@ type fake struct {
 	mu    sync.Mutex
 	sent  map[snowflake.ID][]discord.MessageCreate
 	edits []discord.MessageUpdate
+	told  []string // followups
 	gone  map[snowflake.ID]bool
 	fail  error
 	said  chan struct{}
@@ -111,6 +112,11 @@ func (f *fake) UpdateInteractionResponse(_ snowflake.ID, _ string, u discord.Mes
 	return &discord.Message{}, nil
 }
 
+func (f *fake) CreateFollowupMessage(_ snowflake.ID, _ string, m discord.MessageCreate, _ ...rest.RequestOpt) (*discord.Message, error) {
+	f.told = append(f.told, m.Content)
+	return &discord.Message{}, nil
+}
+
 func (f *fake) GetMember(_, user snowflake.ID, _ ...rest.RequestOpt) (*discord.Member, error) {
 	if f.gone[user] {
 		return nil, &rest.Error{Code: rest.JSONErrorCodeUnknownMember, Response: &http.Response{StatusCode: http.StatusNotFound}}
@@ -136,15 +142,17 @@ func (f *fake) GetChannel(id snowflake.ID, _ ...rest.RequestOpt) (discord.Channe
 // house is lovebird set up in one server, driven through the router the
 // way Discord would.
 type house struct {
-	t     *testing.T
-	db    *pgxpool.Pool
-	m     *Module
-	r     *core.Router
-	rest  *fake
-	logs  *bytes.Buffer
-	clock time.Time
+	t       *testing.T
+	db      *pgxpool.Pool
+	m       *Module
+	r       *core.Router
+	rest    *fake
+	logs    *bytes.Buffer
+	toggles *core.Toggles
+	clock   time.Time
 	// nsfw and channel are what the next interaction says of where it is.
 	nsfw    bool
+	async   bool // don't wait for photos
 	channel snowflake.ID
 }
 
@@ -164,7 +172,13 @@ func newHouse(t *testing.T) *house {
 	if err := h.r.Add(h.m); err != nil {
 		t.Fatal(err)
 	}
+	if err := h.r.Add(h.m.Privacy()); err != nil {
+		t.Fatal(err)
+	}
+	h.toggles = core.NewToggles(nil, nil)
+	h.r.Gate(h.toggles)
 	h.m.set[guildID] = settings{loveCh, staffCh}
+	t.Cleanup(h.m.work.Wait)
 	return h
 }
 
@@ -302,9 +316,11 @@ func (h *house) as(user snowflake.ID) func(map[string]any) {
 	}
 }
 
-func (h *house) run(user snowflake.ID) (out reply) {
+func (h *house) run(user snowflake.ID) reply { return h.command(user, "lovebird") }
+
+func (h *house) command(user snowflake.ID, name string) (out reply) {
 	h.t.Helper()
-	e, _ := coretest.Event(h.t, "lovebird", h.as(user))
+	e, _ := coretest.Event(h.t, name, h.as(user))
 	e.Client().Rest, e.Respond = h.rest, h.capture(&out)
 	h.r.OnCommand(e)
 	return out
@@ -320,6 +336,17 @@ func (h *house) press(user snowflake.ID, id string) (out reply) {
 				p["data"] = map[string]any{"custom_id": custom(menu), "component_type": 3, "values": []string{v}}
 			}
 		}
+	})
+	e.Client().Rest, e.Respond = h.rest, h.capture(&out)
+	h.r.OnComponent(e)
+	return out
+}
+
+func (h *house) pressSelect(user snowflake.ID, menu, value string) (out reply) {
+	h.t.Helper()
+	e, _ := coretest.Button(h.t, menu, func(p map[string]any) {
+		h.as(user)(p)
+		p["data"] = map[string]any{"custom_id": menu, "component_type": 3, "values": []string{value}}
 	})
 	e.Client().Rest, e.Respond = h.rest, h.capture(&out)
 	h.r.OnComponent(e)
@@ -380,6 +407,9 @@ func (h *house) submit(user snowflake.ID, what string, fields map[string]any) (o
 	})
 	e.Client().Rest, e.Respond = h.rest, h.capture(&out)
 	h.r.OnModal(e)
+	if what == "photos" && !h.async {
+		h.m.work.Wait()
+	}
 	return out
 }
 
@@ -510,7 +540,7 @@ func TestTheDoor(t *testing.T) {
 func TestConsent(t *testing.T) {
 	h := newHouse(t)
 	h.run(robin).has(t, "find your bird", "18 and over")
-	h.press(robin, custom("notice")).has(t, testConfig.Keeper, testConfig.Contact, "explicit consent", "complain")
+	h.press(robin, private("notice")).has(t, testConfig.Keeper, testConfig.Contact, "explicit consent", "complain")
 	// Nothing before consent, and each box is its own.
 	h.press(robin, custom("nest")).has(t, "find your bird")
 	h.submit(robin, "basics", map[string]any{"name": "robin", "age": "27"}).has(t, "find your bird")
@@ -540,7 +570,7 @@ func TestConsent(t *testing.T) {
 	}
 	h.press(wren, custom("deck")).has(t, "that's everyone")
 	h.press(robin, custom("deck")).has(t, "the privacy notice changed")
-	h.press(robin, custom("privacy")).has(t, "agreed")
+	h.press(robin, private("show")).has(t, "agreed")
 	h.submit(robin, "join", yes).has(t, "✓ you're in")
 	if h.profile(robin).Agreed != noticeVersion {
 		t.Error("agreeing again wasn't kept")
@@ -641,6 +671,9 @@ func TestPhotos(t *testing.T) {
 		}
 	}
 	h.submit(robin, "photos", map[string]any{"photos": upload{"https://evil.example/me.jpg"}, "mine": true})
+	if len(h.rest.told) != 4 || !strings.Contains(h.rest.told[0], "couldn't read that picture") {
+		t.Errorf("what they were told: %q", h.rest.told)
+	}
 	if strings.Contains(h.logs.String(), "/none.jpg") || strings.Contains(h.logs.String(), "evil") {
 		t.Errorf("a photo's link was logged: %s", h.logs)
 	}
@@ -702,6 +735,19 @@ func TestDevelop(t *testing.T) {
 	if _, err := develop(huge); !errors.Is(err, errPhoto) {
 		t.Errorf("a decompression bomb: %v", err)
 	}
+	// A progressive picture, or a 16 bit one, weighs several times a plain
+	// one of its size, so it's refused sooner.
+	plainOne := snap(64, 64)
+	if w := weight(plainOne, "jpeg", color.YCbCrModel); w != 4 {
+		t.Errorf("a baseline jpeg weighs %d", w)
+	}
+	plainOne[bytes.Index(plainOne, []byte{0xFF, 0xC0})+1] = 0xC2
+	if w := weight(plainOne, "jpeg", color.YCbCrModel); w != 20 {
+		t.Errorf("a progressive jpeg weighs %d", w)
+	}
+	if w := weight(nil, "png", color.NRGBA64Model); w != 8 {
+		t.Errorf("a 16 bit png weighs %d", w)
+	}
 	for o := 1; o <= 9; o++ {
 		got := upright(image.NewRGBA(image.Rect(0, 0, 3, 2)), o).Bounds()
 		if turned := o >= 5 && o <= 8; turned != (got.Dx() == 2) {
@@ -710,10 +756,10 @@ func TestDevelop(t *testing.T) {
 	}
 }
 
-func FuzzOrientation(f *testing.F) {
+func FuzzScan(f *testing.F) {
 	f.Add(snap(30, 30))
 	f.Add([]byte("\xff\xd8\xff\xe1\x00\x10Exif\x00\x00II*\x00\xff\xff\xff\xff"))
-	f.Fuzz(func(_ *testing.T, raw []byte) { orientation(raw) })
+	f.Fuzz(func(_ *testing.T, raw []byte) { scan(raw) })
 }
 
 func TestWhoMeetsWhom(t *testing.T) {
@@ -817,7 +863,20 @@ func TestTheWholeThing(t *testing.T) {
 	h.press(robin, list.id(t, "match"+":"+h.profile(wren).id.String())).hasnt(t, "it's a match")
 
 	h.press(robin, shown.id(t, "unmatch")).has(t, "gone from both your lists", "nobody yet")
-	h.press(wren, custom("matches")).has(t, "nobody yet")
+	// Unmatching first is no way out of being reported.
+	gone := h.press(wren, custom("matches"))
+	gone.has(t, "nobody yet")
+	if f := h.pressSelect(wren, custom("safety"), h.profile(robin).id.String()); f.modal == nil {
+		t.Error("she can't report him any more")
+	}
+	if !strings.Contains(gone.raw, "report someone who's gone") {
+		t.Error("nothing offers to report him")
+	}
+	h.press(wren, custom("match")+":"+h.profile(robin).id.String()).has(t, "not in the deck any more")
+	h.submit(wren, "safety:"+h.profile(robin).id.String(), map[string]any{"reason": radio("minor")}).has(t, "✓ reported")
+	if h.profile(robin).state != held {
+		t.Error("her report did nothing")
+	}
 	h.clock = h.clock.AddDate(0, 0, 1)
 	h.press(wren, custom("deck")).has(t, "that's everyone")
 }
@@ -975,14 +1034,18 @@ func TestReports(t *testing.T) {
 	if h.profile(wren).state != open {
 		t.Error("one complaint of that kind hid her")
 	}
-	say(robin, "harassment").has(t, "not in the deck any more") // he's apart from her now
+	say(robin, "harassment").has(t, "✓ reported") // again, and it still counts once
+	if h.profile(wren).state != open {
+		t.Error("one member reporting twice hid her")
+	}
+	h.press(robin, custom("like", them)).has(t, "not in the deck any more")
 	deal(finch)
 	say(finch, "other")
 	if h.profile(wren).state != held {
 		t.Error("two members' complaints didn't hide her")
 	}
 	posted := h.rest.sent[staffCh]
-	if len(posted) != 2 {
+	if len(posted) != 3 {
 		t.Fatalf("%d cards for staff", len(posted))
 	}
 	if raw, _ := json.Marshal(posted); bytes.Contains(raw, []byte("wren")) || bytes.Contains(raw, []byte(wren.String())) || bytes.Contains(raw, []byte("awful")) || bytes.Contains(raw, []byte(robin.String())) {
@@ -992,9 +1055,11 @@ func TestReports(t *testing.T) {
 	// Held, she can't open up, and nobody but an admin can look.
 	h.run(wren).has(t, "a moderator is looking")
 	h.press(wren, custom("open")).has(t, "a moderator is looking")
-	h.submit(wren, "answer:0", map[string]any{"prompt": pick("steal"), "text": "nothing"})
-	if h.profile(wren).state != held {
-		t.Error("editing lifted the hold")
+	// Nor swap what she was reported for.
+	h.submit(wren, "answer:0", map[string]any{"prompt": pick("steal"), "text": "nothing"}).has(t, "can't change until")
+	h.submit(wren, "photos", map[string]any{"photos": upload{}}).has(t, "can't change until")
+	if err := h.m.book.setPhotos(t.Context(), h.profile(wren), nil); !errors.Is(err, errMoved) {
+		t.Errorf("photos that were developing when she was held: %v", err)
 	}
 	h.press(robin, review).has(t, "only this server's admins")
 	h.channel, h.nsfw = staffCh, false
@@ -1007,6 +1072,16 @@ func TestReports(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "did=review") || !strings.Contains(h.logs.String(), admin.String()) {
 		t.Error("looking wasn't logged")
 	}
+	// One that comes in while they read can't be cleared unread.
+	if _, _, err := h.m.book.file(t.Context(), h.profile(wren), admin, "minor", "", h.clock); err != nil {
+		t.Fatal(err)
+	}
+	h.press(admin, seen.id(t, "clear")).has(t, "another report came in")
+	if h.profile(wren).state != held {
+		t.Error("an unread report was cleared")
+	}
+	seen = h.press(admin, review)
+	seen.has(t, "they're under 18 · 1")
 	h.press(admin, seen.id(t, "clear")).has(t, "✓ cleared")
 	h.channel, h.nsfw = loveCh, true
 	h.press(wren, custom("open")).has(t, "✓ your nest is open")
@@ -1020,11 +1095,18 @@ func TestReports(t *testing.T) {
 	if h.profile(wren).state != held {
 		t.Fatal("a minor's report didn't hide her")
 	}
+	// The card is lost, and the report isn't.
+	h.press(robin, custom("queue")).has(t, "only this server's admins")
+	q := h.press(admin, custom("queue"))
+	q.has(t, "waiting for someone")
+	q.hasnt(t, "wren", wren.String())
+	h.pressSelect(admin, custom("review"), them).has(t, "<@"+wren.String()+">")
 	// Erasing herself while held isn't a way round it.
-	h.press(wren, custom("erase")).has(t, "erase everything?")
-	h.press(wren, custom("erased")).has(t, "all gone")
+	h.press(wren, private("erase")).has(t, "erase everything?")
+	h.press(wren, private("erased")).has(t, "all gone")
 	h.run(wren).has(t, "closed to you")
 	h.press(admin, review).has(t, "that profile is gone")
+	h.press(admin, custom("queue")).has(t, "nothing is waiting")
 }
 
 func TestRemove(t *testing.T) {
@@ -1038,7 +1120,7 @@ func TestRemove(t *testing.T) {
 	}
 	h.submit(robin, "safety:"+h.profile(admin).id.String(), map[string]any{"reason": radio("other")})
 	h.press(admin, custom("review", h.profile(admin).id.String())).has(t, "that one's about you")
-	if _, err := h.m.book.file(t.Context(), h.profile(robin), admin, "photos", "", h.clock); err != nil {
+	if _, _, err := h.m.book.file(t.Context(), h.profile(robin), admin, "photos", "", h.clock); err != nil {
 		t.Fatal(err)
 	}
 	h.press(admin, custom("remove", h.profile(robin).id.String())).has(t, "✓ erased")
@@ -1057,7 +1139,7 @@ func TestJustBlocking(t *testing.T) {
 	}
 	// It holds for her too, and through her starting over.
 	h.press(wren, custom("deck")).has(t, "that's everyone")
-	h.press(wren, custom("erased"))
+	h.press(wren, private("erased"))
 	h.settle(wren, "jenny", "woman")
 	h.press(wren, custom("deck")).has(t, "that's everyone")
 	h.press(robin, custom("deck")).has(t, "that's everyone")
@@ -1070,7 +1152,7 @@ func TestExportAndErase(t *testing.T) {
 	h.photograph(robin)
 	c := h.press(robin, custom("deck"))
 	h.submit(robin, "like:"+strings.TrimPrefix(c.id(t, "like"), custom("like")+":"), map[string]any{"part": radio("eggs"), "note": "hello you"})
-	out := h.press(robin, custom("export"))
+	out := h.press(robin, private("export"))
 	z, err := zip.NewReader(bytes.NewReader(out.zip), int64(len(out.zip)))
 	if err != nil || len(z.File) != 2 {
 		t.Fatalf("the copy: %v", err)
@@ -1085,12 +1167,82 @@ func TestExportAndErase(t *testing.T) {
 	if bytes.Contains(raw, []byte("wren")) || bytes.Contains(raw, []byte(wren.String())) {
 		t.Error("the copy has somebody else in it")
 	}
-	h.press(robin, custom("erased")).has(t, "all gone")
+	h.press(robin, private("erased")).has(t, "all gone")
 	var left int
 	if err := h.db.QueryRow(t.Context(), `select (select count(*) from lovebird_profile) + (select count(*) from lovebird_photo) + (select count(*) from lovebird_card)`).Scan(&left); err != nil || left != 1 {
 		t.Errorf("%d rows left, want wren's profile alone, %v", left, err)
 	}
+	// Starting over isn't a way to a fresh deck.
 	h.run(robin).has(t, "find your bird")
+	h.submit(robin, "join", yes).has(t, "you can join again")
+	h.clock = h.clock.Add(restAfter)
+	h.submit(robin, "join", yes).has(t, "✓ you're in")
+}
+
+// TestPrivacyAlwaysWorks: lovebird off, shut or somewhere else, a member
+// can still see, copy and erase what it keeps.
+func TestPrivacyAlwaysWorks(t *testing.T) {
+	h := newHouse(t)
+	h.command(robin, "privacy").has(t, "no profile of yours")
+	h.settle(robin, "robin", "man")
+	h.nsfw, h.channel = false, openCh
+	delete(h.m.set, guildID)
+	h.toggles.OptIn("lovebird")
+	h.run(robin).has(t, "lovebird is off")
+	r := h.command(robin, "privacy")
+	r.has(t, "agreed", testConfig.Contact)
+	h.press(robin, private("notice")).has(t, testConfig.Keeper)
+	if len(h.press(robin, private("export")).zip) == 0 {
+		t.Error("no copy")
+	}
+	h.press(robin, private("erase")).has(t, "erase everything?")
+	h.press(robin, private("what")).has(t, "older skua")
+	h.press(robin, private("erased")).has(t, "all gone")
+	if _, err := h.m.book.mine(t.Context(), guildID, robin); !errors.Is(err, errNone) {
+		t.Error("it's still there")
+	}
+	if _, ok := any(h.m.Privacy()).(core.Helper); ok {
+		t.Error("privacy has a /help page, so a server could switch it off")
+	}
+}
+
+// TestPhotosDontHoldUpTheGateway: the form's handler returns while the
+// picture is still on its way.
+func TestPhotosDontHoldUpTheGateway(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	let := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-let
+		_, _ = w.Write(snap(64, 64))
+	}))
+	was := cdn
+	cdn = func(*url.URL) bool { return true }
+	t.Cleanup(func() { srv.Close(); cdn = was })
+	h.async = true
+	h.submit(robin, "photos", map[string]any{"photos": upload{srv.URL}, "mine": true})
+	if n, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 0 {
+		t.Error("it was kept before it arrived")
+	}
+	close(let)
+	h.m.work.Wait()
+	if n, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 1 {
+		t.Error("it was never kept")
+	}
+}
+
+// TestNewEggsAfterAGuess: a guess is about the eggs it was made at.
+func TestNewEggsAfterAGuess(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	h.settle(wren, "wren", "woman")
+	c := h.press(robin, custom("deck"))
+	h.press(robin, strings.TrimSuffix(c.id(t, "guess"), "0")+"1").has(t, "true after all: wren fears geese")
+	h.m.pick = func(n int) int { return min(1, n-1) }
+	h.submit(wren, "eggs", map[string]any{"a": "new one", "b": "new two", "lie": "new lie"})
+	r := h.press(robin, custom("deck"))
+	r.has(t, "laid new eggs", "new lie")
+	r.hasnt(t, "true after all", "the cuckoo's: ")
 }
 
 func TestKeepingNothingTooLong(t *testing.T) {
@@ -1143,8 +1295,10 @@ func TestKeepingNothingTooLong(t *testing.T) {
 	if err := h.m.book.block(t.Context(), guildID, robin, wren, h.clock); err != nil {
 		t.Fatal(err)
 	}
-	h.m.OnEvent(&events.GuildMemberLeave{GuildID: guildID, User: discord.User{ID: robin}})
-	h.m.OnEvent(&events.GuildMemberLeave{GuildID: guildID, User: discord.User{ID: robin}})
+	for range 2 {
+		h.m.OnEvent(&events.GuildMemberLeave{GuildID: guildID, User: discord.User{ID: robin}})
+		h.m.work.Wait()
+	}
 	if count("profile") != 0 {
 		t.Error("a member who left is still kept")
 	}
@@ -1155,6 +1309,7 @@ func TestKeepingNothingTooLong(t *testing.T) {
 	}
 	h.settle(robin, "robin", "man")
 	h.m.OnEvent(&events.GuildLeave{GenericGuild: &events.GenericGuild{GuildID: guildID}})
+	h.m.work.Wait()
 	if count("profile") != 0 || h.m.settingsOf(guildID).ready() {
 		t.Error("a server skua left is still kept")
 	}
@@ -1192,7 +1347,7 @@ func TestNewMasterKey(t *testing.T) {
 func TestSettings(t *testing.T) {
 	h := newHouse(t)
 	delete(h.m.set, guildID)
-	if r := h.m.Report(guildID); len(r.Notes) != 1 || len(r.Controls) != 2 {
+	if r := h.m.Report(guildID); len(r.Notes) != 1 || len(r.Controls) != 3 {
 		t.Errorf("%+v", r)
 	}
 	h.pickChannel(robin, "channel", "4").has(t, "only this server's admins")

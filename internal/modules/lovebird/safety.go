@@ -46,7 +46,7 @@ func (m *Module) report(ctx context.Context, e *events.ModalSubmitInteractionCre
 		return core.Tell("say what's going on")
 	}
 	// Apart first: whatever fails after this, they're safe from each other.
-	if err := m.sever(ctx, p, o); err != nil {
+	if err := m.book.block(ctx, p.guild, p.User, o.User, m.now()); err != nil {
 		return err
 	}
 	lead := "✓ blocked; you won't see each other here again"
@@ -56,20 +56,14 @@ func (m *Module) report(ctx context.Context, e *events.ModalSubmitInteractionCre
 		if r := []rune(note); len(r) > maxNote {
 			note = string(r[:maxNote])
 		}
-		n, err := m.book.file(ctx, o, p.User, reason, note, m.now())
+		n, hold, err := m.book.file(ctx, o, p.User, reason, note, m.now())
 		if err != nil {
 			return fmt.Errorf("%w: %w", core.Tell("you're blocked from each other, but the report didn't go through; tell an admin"), err)
-		}
-		hold := grave[reason] || n >= holdAt
-		if hold {
-			if err := m.book.setState(ctx, o.id, held); err != nil {
-				return err
-			}
 		}
 		lead = "✓ reported and blocked; a moderator will look at it"
 		if err := m.alert(ctx, e.Client().Rest, o, reason, n, hold); err != nil {
 			m.log.Error("lovebird: a report didn't reach the staff channel", "guild", o.guild, "err", err)
-			lead = "✓ reported and blocked, but skua couldn't post in the staff channel; tell an admin there's a report waiting"
+			lead = "✓ reported and blocked, but skua couldn't post in the staff channel; tell an admin there's one waiting on lovebird's /help page"
 		}
 	}
 	if p.state != open {
@@ -104,7 +98,10 @@ func (m *Module) alert(ctx context.Context, r rest.Rest, o *profile, reason stri
 
 // moderate is an admin dealing with a report. A profile opens only while
 // it has one, and every look is logged by who looked.
-func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCreate, verb, arg string) error {
+//
+// seen is a mark of the reports the moderator was shown. Clearing is
+// refused once there's another, which they haven't read.
+func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCreate, verb, arg, seen string) error {
 	if e.GuildID() == nil || m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only this server's admins can look at a report")
 	}
@@ -122,7 +119,7 @@ func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCre
 	if o.User == e.User().ID {
 		return core.Tell("that one's about you; another admin has to look at it")
 	}
-	list, err := m.book.reports(ctx, o)
+	list, mark, err := m.book.reports(ctx, o)
 	if err != nil {
 		return err
 	}
@@ -132,6 +129,9 @@ func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCre
 	m.log.Info("lovebird: a moderator on a report", "guild", o.guild, "profile", o.id.String(), "moderator", e.User().ID, "did", verb)
 	switch verb {
 	case "clear":
+		if seen != mark {
+			return core.Tell("another report came in since you opened this; press review again to read it first")
+		}
 		if o.state == held {
 			// They open it again themselves.
 			if err := m.book.setState(ctx, o.id, paused); err != nil {
@@ -158,14 +158,24 @@ func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCre
 	}
 	s := page("report", "this is <@"+o.User.String()+">")
 	s.color = brand.ColorWarn
+	// Every reason is counted, and the newest few notes shown: Discord
+	// takes 4000 characters a message.
 	var t strings.Builder
-	for i, r := range list {
-		if i == 5 {
-			fmt.Fprintf(&t, "-# and %d more\n", len(list)-i)
-			break
+	for _, why := range reasons {
+		n := 0
+		for _, r := range list {
+			if r.reason == why.key {
+				n++
+			}
 		}
-		t.WriteString("▸ " + label(reasons, r.reason) + "\n")
-		if r.note != "" {
+		if n > 0 {
+			fmt.Fprintf(&t, "▸ %s · %d\n", why.label, n)
+		}
+	}
+	notes := 0
+	for _, r := range list {
+		if r.note != "" && notes < 4 {
+			notes++
 			t.WriteString("> " + strings.ReplaceAll(plain(r.note), "\n", "\n> ") + "\n")
 		}
 	}
@@ -175,8 +185,32 @@ func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCre
 	if o.laid() {
 		s.told(o)
 	}
-	s.add(discord.NewActionRow(discord.NewSuccessButton("nothing wrong", custom("clear", arg)), discord.NewDangerButton("erase and bar", custom("remove", arg))))
+	s.add(discord.NewActionRow(discord.NewSuccessButton("nothing wrong", custom("clear", arg, mark)), discord.NewDangerButton("erase and bar", custom("remove", arg))))
 	return e.CreateMessage(s.create(), rest.WithCtx(ctx))
+}
+
+// queue is every profile with a report open, for a staff card that never
+// arrived or was deleted.
+func (m *Module) queue(ctx context.Context, e *events.ComponentInteractionCreate) error {
+	if e.GuildID() == nil || m.Admin == nil || !m.Admin(e) {
+		return core.Tell("only this server's admins can look at a report")
+	}
+	list, err := m.book.waiting(ctx, *e.GuildID())
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		return e.CreateMessage(page("reports", "✓ nothing is waiting").create(), rest.WithCtx(ctx))
+	}
+	menu := discord.NewStringSelectMenu(custom("review"), "open one")
+	for _, w := range list {
+		state := "still in the deck"
+		if w.state == held {
+			state = "hidden for now"
+		}
+		menu.Options = append(menu.Options, discord.NewStringSelectMenuOption(label(reasons, w.reason), w.id.String()).WithDescription(fmt.Sprintf("%d in all, %s", w.n, state)))
+	}
+	return e.CreateMessage(page("reports", "these profiles are waiting for someone to look, oldest first", discord.NewActionRow(menu)).create(), rest.WithCtx(ctx))
 }
 
 func (m *Module) unbar(ctx context.Context, e *events.ApplicationCommandInteractionCreate) error {
@@ -209,6 +243,7 @@ func (m *Module) Report(guild snowflake.ID) core.Report {
 	}
 	r := core.Report{Controls: []discord.ContainerSubComponent{
 		menu("channel", "its channel, which has to be age-restricted", s.channel), menu("mods", "where reports go, for staff only", s.mods),
+		discord.NewActionRow(discord.NewSecondaryButton("reports waiting", custom("queue"))),
 	}}
 	if !s.ready() {
 		r.Notes = append(r.Notes, "-# shut until it has an age-restricted channel and a staff channel: pick them below")

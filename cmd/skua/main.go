@@ -362,7 +362,7 @@ func run(log *slog.Logger) error {
 			log.Error("lovebird is off: it couldn't start", "err", err)
 		} else {
 			lb.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
-			all = append(all, lb)
+			all = append(all, lb, lb.Privacy())
 		}
 	}
 	// marquee keeps its nights in the database and its films come from

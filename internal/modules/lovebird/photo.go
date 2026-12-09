@@ -23,7 +23,8 @@ import (
 
 const (
 	maxUpload = 12 << 20
-	maxPixels = 25_000_000 // 100 MB decoded, one at a time
+	maxPixels = 25_000_000
+	maxDecode = 100 << 20 // what one picture may take decoded; see weight
 	longSide  = 1080
 	// cells is a hidden photo's short side: enough for a pose and its
 	// colours, too few for a face.
@@ -78,7 +79,8 @@ func fetch(ctx context.Context, link string) ([]byte, error) {
 func develop(raw []byte) (photo, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || format != "jpeg" && format != "png" && format != "webp" ||
-		cfg.Width < cells || cfg.Height < cells || cfg.Width > maxPixels/cfg.Height {
+		cfg.Width < cells || cfg.Height < cells || cfg.Width > maxPixels/cfg.Height ||
+		cfg.Width*cfg.Height*weight(raw, format, cfg.ColorModel) > maxDecode {
 		return photo{}, errPhoto
 	}
 	src, _, err := image.Decode(bytes.NewReader(raw))
@@ -87,9 +89,14 @@ func develop(raw []byte) (photo, error) {
 	}
 	turn := 1
 	if format == "jpeg" {
-		turn = orientation(raw)
+		turn, _ = scan(raw)
 	}
-	clear := upright(fit(src, longSide), turn)
+	// The good scaler's working space grows with its source, so a big one
+	// is brought near size by the cheap scaler first.
+	if b := src.Bounds(); max(b.Dx(), b.Dy()) > 2*longSide {
+		src = fit(src, longSide*3/2, draw.ApproxBiLinear)
+	}
+	clear := upright(fit(src, longSide, draw.CatmullRom), turn)
 	var img bytes.Buffer
 	if err := jpeg.Encode(&img, clear, &jpeg.Options{Quality: 86}); err != nil {
 		return photo{}, err
@@ -123,7 +130,7 @@ func develop(raw []byte) (photo, error) {
 }
 
 // fit is src on white with its long side at most side.
-func fit(src image.Image, side int) *image.RGBA {
+func fit(src image.Image, side int, by draw.Scaler) *image.RGBA {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if long := max(w, h); long > side {
@@ -131,7 +138,7 @@ func fit(src image.Image, side int) *image.RGBA {
 	}
 	out := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(out, out.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
-	draw.CatmullRom.Scale(out, out.Bounds(), src, b, draw.Over, nil)
+	by.Scale(out, out.Bounds(), src, b, draw.Over, nil)
 	return out
 }
 
@@ -172,21 +179,42 @@ func upright(src *image.RGBA, o int) *image.RGBA {
 	return out
 }
 
-// orientation is a JPEG's EXIF orientation, 1 when it has none or it can't
-// be read.
-func orientation(raw []byte) int {
+// weight is the most bytes a pixel takes while format is decoded.
+func weight(raw []byte, format string, model color.Model) int {
+	switch {
+	case format == "jpeg":
+		// A progressive one keeps every coefficient, four bytes for each of
+		// up to four channels, beside the picture.
+		if _, baseline := scan(raw); !baseline {
+			return 20
+		}
+	case model == color.RGBA64Model, model == color.NRGBA64Model, model == color.Gray16Model:
+		return 8
+	}
+	return 4
+}
+
+// scan reads a JPEG's segments up to its picture: its EXIF orientation, 1
+// when it has none, and whether it's plainly a baseline one.
+func scan(raw []byte) (turn int, baseline bool) {
+	turn = 1
 	for p := 2; p+4 <= len(raw) && raw[p] == 0xFF && raw[p+1] != 0xDA; {
 		n := int(binary.BigEndian.Uint16(raw[p+2:]))
 		if n < 2 || p+2+n > len(raw) {
-			return 1
+			return turn, false
 		}
 		seg := raw[p+4 : p+2+n]
-		if raw[p+1] == 0xE1 && bytes.HasPrefix(seg, []byte("Exif\x00\x00")) {
-			return tiff(seg[6:])
+		switch raw[p+1] {
+		case 0xC0, 0xC1:
+			baseline = true
+		case 0xE1:
+			if bytes.HasPrefix(seg, []byte("Exif\x00\x00")) {
+				turn = tiff(seg[6:])
+			}
 		}
 		p += 2 + n
 	}
-	return 1
+	return turn, baseline
 }
 
 func tiff(t []byte) int {

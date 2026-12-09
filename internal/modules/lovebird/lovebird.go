@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +81,8 @@ type Module struct {
 	Admin func(discord.Interaction) bool
 
 	boot sync.Once
+	// work is what runs off the gateway's goroutine; a test waits on it.
+	work sync.WaitGroup
 	// darkroom lets one photo be decoded at a time: a big one takes 100 MB.
 	darkroom chan struct{}
 
@@ -136,7 +139,7 @@ func (*Module) Help() core.Help {
 	return core.Help{
 		Color: brand.ColorLove,
 		Line:  "dating in this server, for adults who opt in",
-		About: "run /lovebird in its channel to build a nest: a couple of answers, up to four photos and three eggs, which are things about you where one is a cuckoo's, planted and false. then she deals you a few people a day. their photos are pixel art until you call the cuckoo's egg or the two of you match. like someone and they never know unless they like you back, and then you both get each other's name. pass on someone and once a day she can steal one back for you, since stealing is what skuas do.\n\nit's for people 18 and over, only you can see your cards, and only people with an open nest in this server can be dealt yours. what you tell it is encrypted before it's stored, with a key of its own for every profile. privacy, in /lovebird, has the whole notice, a copy of everything kept about you and the button that erases it.\n\nan admin picks an age-restricted channel for it and a staff channel for reports on this page; it stays shut until both are set",
+		About: "run /lovebird in its channel to build a nest: a couple of answers, up to four photos and three eggs, which are things about you where one is a cuckoo's, planted and false. then she deals you a few people a day. their photos are pixel art until you call the cuckoo's egg or the two of you match. like someone and they never know unless they like you back, and then you both get each other's name. pass on someone and once a day she can steal one back for you, since stealing is what skuas do.\n\nit's for people 18 and over, only you can see your cards, and only people with an open nest in this server can be dealt yours. what you tell it is encrypted before it's stored, with a key of its own for every profile. /privacy has the whole notice, a copy of everything kept about you and the button that erases it, and works even while lovebird is off.\n\nan admin picks an age-restricted channel for it and a staff channel for reports on this page; it stays shut until both are set",
 	}
 }
 
@@ -227,8 +230,13 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 	switch verb {
 	case "set":
 		return m.setting(ctx, e, arg)
+	case "queue":
+		return m.queue(ctx, e)
 	case "review", "clear", "remove":
-		return m.moderate(ctx, e, verb, arg)
+		if d, ok := e.Data.(discord.StringSelectMenuInteractionData); ok && len(d.Values) == 1 {
+			arg = d.Values[0]
+		}
+		return m.moderate(ctx, e, verb, arg, extra)
 	}
 	if d, ok := e.Data.(discord.StringSelectMenuInteractionData); ok {
 		if len(d.Values) != 1 {
@@ -244,23 +252,11 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		switch verb {
 		case "home":
 			return m.home(ctx, v, p)
-		case "notice":
-			return v.show(m.notice(p))
 		case "join":
 			return v.ask(joinForm())
 		}
 		if p == nil {
 			return m.home(ctx, v, nil)
-		}
-		switch verb {
-		case "privacy":
-			return v.show(m.privacy(p))
-		case "export":
-			return m.export(ctx, e, p)
-		case "erase":
-			return v.show(eraseScreen())
-		case "erased":
-			return m.erase(ctx, v, p)
 		}
 		if p.Agreed != noticeVersion {
 			return m.home(ctx, v, p)
@@ -288,7 +284,9 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 			return m.matches(ctx, v, p, "")
 		}
 		// The rest is about somebody else, whom p must have been dealt.
-		other, c, err := m.met(ctx, p, arg)
+		// Reporting them outlasts a block, so nobody gets out of a report by
+		// unmatching first.
+		other, c, err := m.met(ctx, p, arg, verb == "safety")
 		if err != nil {
 			return err
 		}
@@ -322,6 +320,9 @@ func (m *Module) submit(ctx context.Context, e *events.ModalSubmitInteractionCre
 		if p == nil || p.Agreed != noticeVersion {
 			return m.home(ctx, v, p)
 		}
+		if p.state == held && slices.Contains([]string{"basics", "answer", "eggs", "photos"}, what) {
+			return core.Tell("a moderator is looking at your profile, so it can't change until they're done")
+		}
 		switch what {
 		case "basics":
 			return m.basics(ctx, v, p, e.Data)
@@ -332,7 +333,7 @@ func (m *Module) submit(ctx context.Context, e *events.ModalSubmitInteractionCre
 		case "photos":
 			return m.photos(ctx, e, p)
 		}
-		other, c, err := m.met(ctx, p, arg)
+		other, c, err := m.met(ctx, p, arg, what == "safety")
 		if err != nil {
 			return err
 		}
@@ -352,8 +353,9 @@ var (
 )
 
 // met is somebody p was dealt, and the card. A profile p was never dealt,
-// one that's erased and one that's blocked all read the same.
-func (m *Module) met(ctx context.Context, p *profile, arg string) (*profile, *card, error) {
+// one that's erased and, unless blocked is let through, one that's blocked
+// all read the same.
+func (m *Module) met(ctx context.Context, p *profile, arg string, blocked bool) (*profile, *card, error) {
 	other, ok := parseID(arg)
 	if !ok {
 		return nil, nil, errOld
@@ -376,7 +378,7 @@ func (m *Module) met(ctx context.Context, p *profile, arg string) (*profile, *ca
 	if err != nil {
 		return nil, nil, err
 	}
-	if m.book.blocked(set, p.guild, p.User, o.User) {
+	if !blocked && m.book.blocked(set, p.guild, p.User, o.User) {
 		return nil, nil, errGone
 	}
 	return o, c, nil
@@ -389,24 +391,31 @@ func (m *Module) OnEvent(ev bot.Event) {
 	case *events.Ready:
 		m.boot.Do(func() { go m.run(e.Client().Rest) })
 	case *events.GuildMemberLeave:
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		p, err := m.book.mine(ctx, e.GuildID, e.User.ID)
-		if err == nil {
-			err = m.forget(ctx, p)
-		}
-		if err != nil && !errors.Is(err, errNone) {
-			m.log.Warn("lovebird: forgetting a member who left; the sweep tries again", "guild", e.GuildID, "err", err)
-		}
+		m.work.Go(func() { m.left(e.GuildID, e.User.ID) })
 	case *events.GuildLeave:
 		m.mu.Lock()
 		delete(m.set, e.GuildID)
 		m.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := m.book.dropGuild(ctx, e.GuildID); err != nil {
-			m.log.Error("lovebird: forgetting a server", "guild", e.GuildID, "err", err)
-		}
+		m.work.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := m.book.dropGuild(ctx, e.GuildID); err != nil {
+				m.log.Error("lovebird: forgetting a server", "guild", e.GuildID, "err", err)
+			}
+		})
+	}
+}
+
+// left forgets a member who left a server.
+func (m *Module) left(guild, user snowflake.ID) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	p, err := m.book.mine(ctx, guild, user)
+	if err == nil {
+		err = m.forget(ctx, p)
+	}
+	if err != nil && !errors.Is(err, errNone) {
+		m.log.Warn("lovebird: forgetting a member who left; the sweep tries again", "guild", guild, "err", err)
 	}
 }
 
@@ -449,8 +458,22 @@ func (m *Module) sweep(ctx context.Context, r rest.Rest) error {
 // holds their profile stays out, so neither is a way round a report.
 const barAfterHeld = 90 * 24 * time.Hour
 
+// restAfter is how long somebody who was dealt people and then erased
+// themselves waits to join again. Without it, starting over would be a way
+// to a fresh deck and fresh guesses as often as anyone liked.
+const restAfter = 7 * 24 * time.Hour
+
 // forget erases p.
 func (m *Module) forget(ctx context.Context, p *profile) error {
+	cards, err := m.book.cards(ctx, p)
+	if err != nil {
+		return err
+	}
+	if len(cards) > 0 {
+		if err := m.book.rest(ctx, p.guild, p.User, m.now().Add(restAfter)); err != nil {
+			return err
+		}
+	}
 	if p.state == held {
 		if err := m.book.bar(ctx, p.guild, p.User, m.now().Add(barAfterHeld)); err != nil {
 			return err

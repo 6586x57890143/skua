@@ -136,6 +136,12 @@ func cardScreen(o *profile, c *card, photos [][]byte, left int, lead string) scr
 		}
 	case c.Right:
 		s.told(o)
+	case c.Clutch != o.Clutch:
+		t := "-# they've laid new eggs since your guess, and one is a cuckoo's; you'll find out if you match"
+		for _, e := range o.Eggs {
+			t += "\n▸ " + plain(e)
+		}
+		s.text(t)
 	default:
 		t := "-# one of the others is the cuckoo's; you'll find out if you match"
 		for i, e := range o.Eggs {
@@ -167,7 +173,7 @@ func (m *Module) guess(ctx context.Context, v visitor, p, o *profile, c *card, a
 	}
 	lead := ""
 	if c.Guess < 0 {
-		c.Guess, c.Right = n, n == o.Cuckoo
+		c.Guess, c.Right, c.Clutch = n, n == o.Cuckoo, o.Clutch
 		if err := m.book.judge(ctx, p, c); err != nil {
 			return err
 		}
@@ -253,7 +259,8 @@ func (m *Module) like(ctx context.Context, e *events.ModalSubmitInteractionCreat
 		return m.deck(ctx, v, p, "✓ she'll keep that to herself unless they like you too")
 	}
 	if o.Nudge && !theirs.Seen {
-		go m.nudge(context.WithoutCancel(ctx), e.Client().Rest, o.guild, o.User)
+		ctx, r := context.WithoutCancel(ctx), e.Client().Rest
+		m.work.Go(func() { m.nudge(ctx, r, o.guild, o.User) })
 	}
 	return m.showMatch(ctx, v, p, o, c)
 }
@@ -305,10 +312,18 @@ func (m *Module) steal(ctx context.Context, v visitor, p *profile) error {
 type pairing struct {
 	other *profile
 	card  *card // the viewer's
+	// parted is one of them having unmatched or blocked the other: no match
+	// any more, and only there to be reported.
+	parted bool
 }
 
-// found is everyone p has matched with, new ones first, then by name.
+// found is everyone p is matched with, new ones first, then by name.
 func (m *Module) found(ctx context.Context, p *profile) ([]pairing, error) {
+	all, err := m.everMatched(ctx, p)
+	return slices.DeleteFunc(all, func(f pairing) bool { return f.parted }), err
+}
+
+func (m *Module) everMatched(ctx context.Context, p *profile) ([]pairing, error) {
 	mine, err := m.book.cards(ctx, p)
 	if err != nil {
 		return nil, err
@@ -325,8 +340,8 @@ func (m *Module) found(ctx context.Context, p *profile) ([]pairing, error) {
 		if err != nil {
 			return nil, err
 		}
-		if theirs != nil && !m.book.blocked(blocks, p.guild, p.User, o.User) {
-			out = append(out, pairing{o, c})
+		if theirs != nil {
+			out = append(out, pairing{o, c, m.book.blocked(blocks, p.guild, p.User, o.User)})
 		}
 	}
 	slices.SortFunc(out, func(a, b pairing) int {
@@ -362,15 +377,29 @@ func (m *Module) mutual(ctx context.Context, p *profile, c *card) (*profile, *ca
 }
 
 func (m *Module) matches(ctx context.Context, v visitor, p *profile, lead string) error {
-	found, err := m.found(ctx, p)
+	all, err := m.everMatched(ctx, p)
 	if err != nil {
 		return err
 	}
+	var found []pairing
+	var last []discord.ContainerSubComponent
+	gone := discord.NewStringSelectMenu(custom("safety"), "report someone who's gone from here")
+	for _, f := range all {
+		if !f.parted {
+			found = append(found, f)
+		} else if len(gone.Options) < 25 {
+			gone.Options = append(gone.Options, discord.NewStringSelectMenuOption(f.other.Name+", "+strconv.Itoa(f.other.Age), f.other.id.String()))
+		}
+	}
+	if len(gone.Options) > 0 {
+		last = append(last, discord.NewActionRow(gone))
+	}
+	last = append(last, discord.NewActionRow(back("back", "home")))
 	if lead != "" {
 		lead += "\n"
 	}
 	if len(found) == 0 {
-		return v.show(page("matches", lead+"## nobody yet\na match turns up here when someone you liked likes you too", discord.NewActionRow(back("back", "home"))))
+		return v.show(page("matches", lead+"## nobody yet\na match turns up here when someone you liked likes you too", last...))
 	}
 	found = found[:min(len(found), 25)] // a select's most
 	menu := discord.NewStringSelectMenu(custom("match"), "open one")
@@ -382,8 +411,10 @@ func (m *Module) matches(ctx context.Context, v visitor, p *profile, lead string
 		lead += "\n"
 		menu.Options = append(menu.Options, discord.NewStringSelectMenuOption(f.other.Name+", "+strconv.Itoa(f.other.Age), f.other.id.String()))
 	}
-	return v.show(page("matches", strings.TrimSuffix(lead, "\n"), discord.NewActionRow(menu), discord.NewActionRow(back("back", "home")),
-		discord.NewTextDisplay(fmt.Sprintf("-# a match is kept %d days, so say hello before then", cardLife))))
+	s := page("matches", strings.TrimSuffix(lead, "\n"), discord.NewActionRow(menu))
+	s.add(last...)
+	s.text(fmt.Sprintf("-# a match is kept %d days, so say hello before then", cardLife))
+	return v.show(s)
 }
 
 func (m *Module) showMatch(ctx context.Context, v visitor, p, o *profile, c *card) error {
@@ -434,18 +465,11 @@ func matchScreen(o *profile, mine, theirs *card, photos [][]byte, first bool) sc
 	return s
 }
 
-// unmatch parts two people and keeps them apart: without the block each
-// would be dealt to the other again tomorrow.
+// unmatch is a block. Their cards stay until they run out, shown to
+// neither, so either can still report the other.
 func (m *Module) unmatch(ctx context.Context, v visitor, p, o *profile) error {
-	if err := m.sever(ctx, p, o); err != nil {
-		return err
-	}
-	return m.matches(ctx, v, p, "✓ gone from both your lists, and you won't be dealt each other again. they aren't told")
-}
-
-func (m *Module) sever(ctx context.Context, p, o *profile) error {
 	if err := m.book.block(ctx, p.guild, p.User, o.User, m.now()); err != nil {
 		return err
 	}
-	return m.book.part(ctx, p.id, o.id)
+	return m.matches(ctx, v, p, "✓ gone from both your lists, and you won't be dealt each other again. they aren't told")
 }

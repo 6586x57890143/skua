@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -201,7 +202,8 @@ type photo struct{ image, pixels []byte }
 func photoSlot(kind string, i int) string { return fmt.Sprintf("%s:%d", kind, i) }
 
 // setPhotos replaces every photo in one statement, so a failure leaves the
-// old ones.
+// old ones. A profile held or erased while they developed takes none: what
+// was reported has to still be there for a moderator.
 func (b *book) setPhotos(ctx context.Context, p *profile, photos []photo) error {
 	slots, images, pixels := []int16{}, [][]byte{}, [][]byte{}
 	for i, ph := range photos {
@@ -209,9 +211,15 @@ func (b *book) setPhotos(ctx context.Context, p *profile, photos []photo) error 
 		images = append(images, p.key.Seal(photoSlot("image", i), ph.image))
 		pixels = append(pixels, p.key.Seal(photoSlot("pixels", i), ph.pixels))
 	}
-	_, err := b.db.Exec(ctx, `with gone as (delete from lovebird_photo where profile = $1 and slot >= cardinality($2::smallint[]))
-		insert into lovebird_photo (profile, slot, image, pixels) select $1, * from unnest($2::smallint[], $3::bytea[], $4::bytea[])
-		on conflict (profile, slot) do update set image = excluded.image, pixels = excluded.pixels`, []byte(p.id), slots, images, pixels)
+	var ok bool
+	err := b.db.QueryRow(ctx, `with mine as (select id from lovebird_profile where id = $1 and state <> 'held' for update),
+		gone as (delete from lovebird_photo where profile in (select id from mine) and slot >= cardinality($2::smallint[])),
+		hung as (insert into lovebird_photo (profile, slot, image, pixels) select mine.id, u.* from mine, unnest($2::smallint[], $3::bytea[], $4::bytea[]) u
+			on conflict (profile, slot) do update set image = excluded.image, pixels = excluded.pixels)
+		select exists (select from mine)`, []byte(p.id), slots, images, pixels).Scan(&ok)
+	if err == nil && !ok {
+		return errMoved
+	}
 	return err
 }
 
@@ -328,12 +336,6 @@ func (b *book) redeal(ctx context.Context, viewer *profile, c *card, now time.Ti
 	return err
 }
 
-// part takes two profiles out of each other's decks and matches.
-func (b *book) part(ctx context.Context, a, z profileID) error {
-	_, err := b.db.Exec(ctx, `delete from lovebird_card where (viewer = $1 and subject = $2) or (viewer = $2 and subject = $1)`, []byte(a), []byte(z))
-	return err
-}
-
 // pair is a block's tags: the same whoever of the two asks.
 func (b *book) pair(guild, a, z snowflake.ID) [][]byte {
 	return b.vault.Tags("block", uint64(guild), uint64(min(a, z)), uint64(max(a, z)))
@@ -381,7 +383,7 @@ func (b *book) bar(ctx context.Context, guild, user snowflake.ID, until time.Tim
 }
 
 func (b *book) unbar(ctx context.Context, guild, user snowflake.ID) (bool, error) {
-	tag, err := b.db.Exec(ctx, `delete from lovebird_bar where tag = any($1)`, b.vault.Tags("bar", uint64(guild), uint64(user)))
+	tag, err := b.db.Exec(ctx, `delete from lovebird_bar where tag = any($1)`, append(b.vault.Tags("bar", uint64(guild), uint64(user)), b.vault.Tags("rest", uint64(guild), uint64(user))...))
 	return tag.RowsAffected() > 0, err
 }
 
@@ -389,6 +391,23 @@ func (b *book) barred(ctx context.Context, guild, user snowflake.ID, now time.Ti
 	var yes bool
 	err := b.db.QueryRow(ctx, `select exists (select from lovebird_bar where tag = any($1) and until > $2)`, b.vault.Tags("bar", uint64(guild), uint64(user)), day(now)).Scan(&yes)
 	return yes, err
+}
+
+// rest keeps a member who erased themselves out until a day, and resting is
+// that day, or zero.
+func (b *book) rest(ctx context.Context, guild, user snowflake.ID, until time.Time) error {
+	_, err := b.db.Exec(ctx, `insert into lovebird_bar (tag, guild_id, until) values ($1, $2, $3) on conflict (tag) do update set until = excluded.until`,
+		b.vault.Tag("rest", uint64(guild), uint64(user)), int64(guild), day(until))
+	return err
+}
+
+func (b *book) resting(ctx context.Context, guild, user snowflake.ID, now time.Time) (time.Time, error) {
+	var until *time.Time
+	err := b.db.QueryRow(ctx, `select max(until) from lovebird_bar where tag = any($1) and until > $2`, b.vault.Tags("rest", uint64(guild), uint64(user)), day(now)).Scan(&until)
+	if err != nil || until == nil {
+		return time.Time{}, err
+	}
+	return *until, nil
 }
 
 // sweep erases what has been kept long enough.
@@ -479,43 +498,72 @@ func (b *book) saveSettings(ctx context.Context, guild snowflake.ID, s settings)
 	return err
 }
 
-// file keeps a report on subject, one per reporter, and says how many
-// members have reported them.
-func (b *book) file(ctx context.Context, subject *profile, reporter snowflake.ID, reason, note string, now time.Time) (int, error) {
+// file keeps a report on subject, one per reporter, and holds the profile
+// in the same statement when the reason is grave or enough members have
+// complained, so a report is never kept without what it should do.
+func (b *book) file(ctx context.Context, subject *profile, reporter snowflake.ID, reason, note string, now time.Time) (n int, hold bool, err error) {
 	sealed, err := seal(subject.key, "report", note)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	if _, err := b.db.Exec(ctx, `insert into lovebird_report (guild_id, subject, reporter, reason, note, made_on) values ($1, $2, $3, $4, $5, $6)
-		on conflict (subject, reporter) do update set reason = excluded.reason, note = excluded.note, made_on = excluded.made_on`,
-		int64(subject.guild), []byte(subject.id), b.vault.Tag("reporter", uint64(subject.guild), uint64(reporter)), reason, sealed, day(now)); err != nil {
-		return 0, err
-	}
-	var n int
-	err = b.db.QueryRow(ctx, `select count(*) from lovebird_report where subject = $1`, []byte(subject.id)).Scan(&n)
-	return n, err
+	err = b.db.QueryRow(ctx, `with others as (select count(*) + 1 as n from lovebird_report where subject = $2 and reporter <> $3),
+		filed as (insert into lovebird_report (guild_id, subject, reporter, reason, note, made_on) values ($1, $2, $3, $4, $5, $6)
+			on conflict (subject, reporter) do update set reason = excluded.reason, note = excluded.note, made_on = excluded.made_on),
+		stopped as (update lovebird_profile set state = 'held' where id = $2 and ($7 or (select n from others) >= $8) returning id)
+		select n, exists (select from stopped) from others`,
+		int64(subject.guild), []byte(subject.id), b.vault.Tag("reporter", uint64(subject.guild), uint64(reporter)), reason, sealed, day(now), grave[reason], holdAt).Scan(&n, &hold)
+	return n, hold, err
 }
 
-// report is one complaint, without who made it.
-type report struct{ reason, note string }
+// complaint is one report, without who made it.
+type complaint struct{ reason, note string }
 
-func (b *book) reports(ctx context.Context, subject *profile) ([]report, error) {
-	rows, err := b.db.Query(ctx, `select reason, note from lovebird_report where subject = $1 order by id`, []byte(subject.id))
+// reports is every report on subject, newest first, and a mark that changes
+// with any of them.
+func (b *book) reports(ctx context.Context, subject *profile) ([]complaint, string, error) {
+	rows, err := b.db.Query(ctx, `select reason, note from lovebird_report where subject = $1 order by made_on desc, id desc`, []byte(subject.id))
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var out []complaint
+	h := sha256.New()
+	for rows.Next() {
+		var r complaint
+		var sealed []byte
+		if err := rows.Scan(&r.reason, &sealed); err != nil {
+			return nil, "", err
+		}
+		if err := unseal(subject.key, "report", sealed, &r.note); err != nil {
+			return nil, "", err
+		}
+		h.Write(sealed) // sealed afresh each time, so never twice the same
+		out = append(out, r)
+	}
+	return out, base64.RawURLEncoding.EncodeToString(h.Sum(nil)[:9]), rows.Err()
+}
+
+// wait is a profile somebody should look at.
+type wait struct {
+	id            profileID
+	state, reason string // the reason first given
+	n             int
+}
+
+func (b *book) waiting(ctx context.Context, guild snowflake.ID) ([]wait, error) {
+	rows, err := b.db.Query(ctx, `select p.id, p.state, (array_agg(r.reason order by r.id))[1], count(*) from lovebird_report r join lovebird_profile p on p.id = r.subject
+		where r.guild_id = $1 group by p.id, p.state order by min(r.id) limit 25`, int64(guild))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []report
+	var out []wait
 	for rows.Next() {
-		var r report
-		var sealed []byte
-		if err := rows.Scan(&r.reason, &sealed); err != nil {
+		var w wait
+		if err := rows.Scan(&w.id, &w.state, &w.reason, &w.n); err != nil {
 			return nil, err
 		}
-		if err := unseal(subject.key, "report", sealed, &r.note); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+		out = append(out, w)
 	}
 	return out, rows.Err()
 }

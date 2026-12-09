@@ -16,7 +16,7 @@ at the end is what only a person can do.
 | photos, clear and as pixel art | `lovebird_photo`, sealed | the same |
 | what they made of each card: guess, like, pass, note | `lovebird_card.body`, sealed, every one the same size | 60 days |
 | that two members must not meet | `lovebird_block`, one keyed hash of the pair | 2 years |
-| that a member may not join | `lovebird_bar`, a keyed hash | its term: until about 18 for someone who gives a younger age, 2 years when a moderator removes them, 90 days for erasing while held |
+| that a member may not join | `lovebird_bar`, a keyed hash | its term: until about 18 for someone who gives a younger age, 2 years when a moderator removes them, 90 days for erasing while held, a week before joining again for anyone who had been dealt people |
 | a report's reason, and its note sealed | `lovebird_report` | it's dealt with, or the profile goes |
 
 In the clear the tables hold the server's id, random profile ids, which random id was
@@ -52,6 +52,8 @@ reach Discord's own copies, or a screenshot.
    Keep one copy offline. Without it every profile is unreadable for good.
 2. `SKUA_LOVEBIRD_KEEPER` and `SKUA_LOVEBIRD_CONTACT`: who answers for the data and the
    address people write to. The notice shows both.
+   `docker-compose.prod.yml` gives Postgres only its own variables. Keep it that way: a
+   database that can read the master key makes the sealing pointless.
 3. Switch it on from lovebird's `/help` page in the server, and pick an age-restricted
    channel and a staff channel that everyone can't see. It stays shut until it has both.
 
@@ -66,6 +68,15 @@ Put the new key first and keep the old one after a comma. The next boot moves ev
 profile to the new key and logs how many. Blocks and bars are hashes and can't be moved,
 so the old key stays listed until they have run out, two years at most. If a key may have
 leaked, change it anyway, and treat any copy of the database from before as readable.
+
+## Members and their data
+
+`/privacy` shows, copies and erases what is kept. It is a module of its own that no server
+can switch off, so it works while lovebird is off, half set up or outside its channel.
+A profile can't be edited while a moderator holds it, only copied or erased.
+
+Reports that never reached the staff channel are under "reports waiting" on lovebird's
+`/help` page.
 
 ## If something goes wrong
 

@@ -146,7 +146,7 @@ func (m *Module) home(ctx context.Context, v visitor, p *profile) error {
 	if fresh > 0 {
 		matches = fmt.Sprintf("matches · %d new", fresh)
 	}
-	row = append(row, discord.NewSecondaryButton(matches, custom("matches")), discord.NewSecondaryButton("my nest", custom("nest")), discord.NewSecondaryButton("privacy", custom("privacy")))
+	row = append(row, discord.NewSecondaryButton(matches, custom("matches")), discord.NewSecondaryButton("my nest", custom("nest")), discord.NewSecondaryButton("privacy", private("show")))
 	s.add(discord.NewActionRow(row...))
 	return v.show(s)
 }
@@ -167,11 +167,11 @@ func (m *Module) welcome(p *profile) screen {
 		"▸ it's for people 18 and over",
 		"▸ people with an open nest in this server can be dealt yours, and some may know you",
 		"▸ what you tell it is encrypted where it's stored. skua can read it, since she has to show it, and discord carries it like any message",
-		"▸ you can take a copy or erase it all whenever you like",
+		"▸ /privacy gives you a copy or erases it all, whenever you like",
 	}, "\n")))
-	row := []discord.InteractiveComponent{discord.NewPrimaryButton(join, custom("join")), discord.NewSecondaryButton("the whole notice", custom("notice"))}
+	row := []discord.InteractiveComponent{discord.NewPrimaryButton(join, custom("join")), discord.NewSecondaryButton("the whole notice", private("notice"))}
 	if p != nil {
-		row = append(row, discord.NewSecondaryButton("privacy", custom("privacy")))
+		row = append(row, discord.NewSecondaryButton("privacy", private("show")))
 	}
 	s.add(discord.NewActionRow(row...))
 	return s
@@ -242,7 +242,7 @@ func nestScreen(p *profile, photos int, lead string) screen {
 		row = append(row, discord.NewSecondaryButton("see it as they do", custom("preview")))
 	}
 	if p.state == draft {
-		row = append(row, discord.NewSecondaryButton("privacy", custom("privacy")))
+		row = append(row, discord.NewSecondaryButton("privacy", private("show")))
 	}
 	nudge, flip := "she won't dm you about a match", "dm me"
 	if p.Nudge {
@@ -274,20 +274,24 @@ func (m *Module) preview(ctx context.Context, v visitor, p *profile) error {
 }
 
 func (m *Module) privacy(p *profile) screen {
+	if p == nil {
+		return page("privacy", "lovebird has no profile of yours in this server\n-# questions go to "+m.cfg.Contact,
+			discord.NewActionRow(discord.NewSecondaryButton("the whole notice", private("notice"))))
+	}
 	return page("privacy", "", discord.NewTextDisplay(strings.Join([]string{
 		"**agreed** to the notice <t:" + strconv.FormatInt(p.On.Unix(), 10) + ":D>",
 		"**kept** until you erase it, leave the server or stay away " + strconv.Itoa(eraseAfter) + " days",
 		"**likes, passes and matches** kept " + strconv.Itoa(cardLife) + " days",
 		"**questions** " + m.cfg.Contact,
 	}, "\n")), discord.NewActionRow(
-		back("back", "home"), discord.NewSecondaryButton("the whole notice", custom("notice")),
-		discord.NewSecondaryButton("a copy of it all", custom("export")), discord.NewDangerButton("erase me", custom("erase")),
+		back("back", "home"), discord.NewSecondaryButton("the whole notice", private("notice")),
+		discord.NewSecondaryButton("a copy of it all", private("export")), discord.NewDangerButton("erase me", private("erase")),
 	))
 }
 
 func eraseScreen() screen {
 	s := page("erase", "## erase everything?\nyour answers, eggs, photos, likes and matches go now and can't be brought back. your matches lose you from their list",
-		discord.NewActionRow(discord.NewDangerButton("erase it all", custom("erased")), discord.NewSecondaryButton("keep it", custom("privacy"))))
+		discord.NewActionRow(discord.NewDangerButton("erase it all", private("erased")), discord.NewSecondaryButton("keep it", private("show"))))
 	s.color = brand.ColorError
 	return s
 }
@@ -303,9 +307,9 @@ func (m *Module) notice(p *profile) screen {
 		"**on what basis** your consent, and your explicit consent for what your gender, who you'd like to meet and who you like may say about your sex life or orientation. reports, blocks and bars rest on the legitimate interest in keeping members safe. take your consent back by erasing yourself; what was done before that stays lawful",
 		"**who sees it** members here with an open nest can be dealt your card, which never has your gender, preferences or discord name. whoever calls your cuckoo's egg sees your photos clearly, and a match sees those and your discord name. if you're reported, this server's admins can open your card. discord carries what it shows and keeps its own copies under its own policy, outside the eu too",
 		"**how it decides** by preference both ways, then at random. nobody is scored",
-		fmt.Sprintf("**how long** until you erase it, leave the server or stay away %d days. likes, passes and matches go after %d days. a block lasts %d days and a bar its term, each kept as a scrambled code rather than a name, so leaving doesn't undo them. erasing yourself while a moderator holds your profile bars you for 90 days", eraseAfter, cardLife, blockLife),
+		fmt.Sprintf("**how long** until you erase it, leave the server or stay away %d days. likes, passes and matches go after %d days. a block lasts %d days and a bar its term, each kept as a scrambled code rather than a name, so leaving doesn't undo them. erasing yourself while a moderator holds your profile bars you for 90 days, and after being dealt anyone you wait a week to join again", eraseAfter, cardLife, blockLife),
 		"**how it's kept** encrypted with a key of its own for each profile, and those keys with one held outside the database. whoever runs skua's server could still open it",
-		"**your rights** see it, copy it, correct it, erase it, limit it or object, under privacy and my nest or by writing. you can complain to your country's data protection authority. you never have to join, and nothing else skua does depends on it",
+		"**your rights** see it, copy it, correct it, erase it, limit it or object, with /privacy, in my nest or by writing. you can complain to your country's data protection authority. you never have to join, and nothing else skua does depends on it",
 	} {
 		s.text(part)
 	}

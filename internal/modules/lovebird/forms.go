@@ -83,6 +83,13 @@ func (m *Module) join(ctx context.Context, v visitor, p *profile, d discord.Moda
 	}
 	var err error
 	if p == nil {
+		until, rerr := m.book.resting(ctx, *v.GuildID(), v.User().ID, m.now())
+		if rerr != nil {
+			return rerr
+		}
+		if !until.IsZero() {
+			return core.Tell("you erased yourself or left a little while ago; you can join again <t:" + strconv.FormatInt(until.Unix(), 10) + ":R>")
+		}
 		p, err = m.book.create(ctx, *v.GuildID(), v.User().ID, m.now())
 	} else {
 		p.Agreed, p.On = noticeVersion, m.now().UTC().Truncate(time.Second)
@@ -245,11 +252,13 @@ func (m *Module) lay(ctx context.Context, v visitor, p *profile, d discord.Modal
 	p.Cuckoo = m.pick(eggs)
 	got[p.Cuckoo], got[last] = got[last], got[p.Cuckoo]
 	p.Eggs = got
+	p.Clutch++
 	return m.keep(ctx, v, p, "✓ three eggs laid")
 }
 
-// photos develops an upload. It takes longer than Discord waits, so it
-// answers first and edits the card when it's done.
+// photos takes an upload. Fetching and developing it is slow, and the
+// router runs on the gateway's goroutine, so that happens off it and the
+// card is edited when it's done.
 func (m *Module) photos(ctx context.Context, e *events.ModalSubmitInteractionCreate, p *profile) error {
 	files := e.Data.Attachments("photos")
 	if len(files) > 0 && !ticked(e.Data, "mine") {
@@ -266,21 +275,49 @@ func (m *Module) photos(ctx context.Context, e *events.ModalSubmitInteractionCre
 	if err := e.DeferUpdateMessage(rest.WithCtx(ctx)); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+	m.work.Go(func() {
+		defer cancel()
+		err := m.hang(ctx, e, p, files)
+		if err == nil {
+			return
+		}
+		tell, ok := errors.AsType[core.Tell](err)
+		if !ok {
+			m.log.Warn("lovebird: keeping photos", "err", err)
+			tell = "something went wrong with those photos, so the ones you had are still there; try again in a moment"
+		}
+		if _, err := e.Client().Rest.CreateFollowupMessage(e.ApplicationID(), e.Token(), discord.MessageCreate{
+			Content: "✗ " + string(tell), Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings(),
+		}, rest.WithCtx(ctx)); err != nil {
+			m.log.Warn("lovebird: saying photos failed", "err", err)
+		}
+	})
+	return nil
+}
+
+// hang fetches, develops and keeps files in place of p's photos.
+func (m *Module) hang(ctx context.Context, e *events.ModalSubmitInteractionCreate, p *profile, files []discord.Attachment) (err error) {
+	defer func() {
+		if recover() != nil { // a decoder's, whose text could hold the picture
+			err = errors.New("lovebird: a photo panicked its decoder")
+		}
+	}()
+	// Held for the whole upload, so however many people send four at once
+	// skua holds one person's.
+	select {
+	case m.darkroom <- struct{}{}:
+		defer func() { <-m.darkroom }()
+	case <-ctx.Done():
+		return core.Tell("skua is busy with other people's photos; try again in a few minutes")
+	}
 	done := make([]photo, 0, len(files))
 	for _, f := range files {
 		raw, err := fetch(ctx, f.URL)
 		if err != nil {
 			return err
 		}
-		select {
-		case m.darkroom <- struct{}{}:
-		case <-ctx.Done():
-			return core.Tell("skua is busy with other people's photos; try again in a few minutes")
-		}
 		ph, err := develop(raw)
-		<-m.darkroom
 		if err != nil {
 			return err
 		}
@@ -289,11 +326,15 @@ func (m *Module) photos(ctx context.Context, e *events.ModalSubmitInteractionCre
 	if err := m.book.setPhotos(ctx, p, done); err != nil {
 		return err
 	}
+	// Read again: it may have changed while they developed.
+	if p, err = m.book.byID(ctx, p.guild, p.id); err != nil {
+		return err
+	}
 	lead := "✓ photos taken down"
 	if len(done) > 0 {
 		lead = "✓ photos kept, without the place and time in them"
 	}
-	_, err := e.Client().Rest.UpdateInteractionResponse(e.ApplicationID(), e.Token(), nestScreen(p, len(done), lead).update(), rest.WithCtx(ctx))
+	_, err = e.Client().Rest.UpdateInteractionResponse(e.ApplicationID(), e.Token(), nestScreen(p, len(done), lead).update(), rest.WithCtx(ctx))
 	return err
 }
 
@@ -310,13 +351,6 @@ func (m *Module) flip(ctx context.Context, v visitor, p *profile, up bool) error
 		p.state = paused
 	}
 	return m.keep(ctx, v, p, lead)
-}
-
-func (m *Module) erase(ctx context.Context, v visitor, p *profile) error {
-	if err := m.forget(ctx, p); err != nil {
-		return err
-	}
-	return v.show(page("", "✓ it's all gone: your profile, your photos, your likes and your matches\n-# run /lovebird if you ever want to start again"))
 }
 
 // export is a member's own data as a zip: everything they gave and what
