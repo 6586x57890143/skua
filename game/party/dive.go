@@ -52,10 +52,15 @@ func (d *dive) step(now time.Time) (Frame, bool) {
 		return Frame{}, false
 	}
 	d.frame = now
-	return Frame{Speed: speed(now.Sub(d.start)), Places: d.places}, true
+	up := make([]Place, len(d.places))
+	for i, p := range d.places {
+		up[i] = Place{User: p.User, Name: p.Name}
+	}
+	return Frame{Speed: speed(now.Sub(d.start)), Places: up}, true
 }
 
-// rank puts the latest clean pull-up first and those who hit the ground last.
+// rank puts the latest clean pull-up first, then those who hit the ground,
+// nearest miss first.
 func (d *dive) rank() {
 	slices.SortStableFunc(d.places, func(a, b Place) int {
 		if a.Out != b.Out {
@@ -63,6 +68,9 @@ func (d *dive) rank() {
 				return 1
 			}
 			return -1
+		}
+		if a.Out {
+			a, b = b, a
 		}
 		return cmp.Compare(a.Score, b.Score)
 	})
@@ -75,7 +83,7 @@ func (d *dive) shown(at time.Time) {
 }
 
 func (d *dive) play(p Play) Outcome {
-	if d.start.IsZero() || p.Text != "" || len(d.places) >= maxPlayers {
+	if d.start.IsZero() || p.At.Before(d.start) || p.Text != "" || len(d.places) >= maxPlayers {
 		return Ignored
 	}
 	if find(d.places, p.User) >= 0 {

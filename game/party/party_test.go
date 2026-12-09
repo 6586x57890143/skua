@@ -17,7 +17,9 @@ const ch = 7
 type rig struct {
 	t   *testing.T
 	h   *Host
-	now time.Time
+	now time.Time // the platform's
+	// ahead is how far the caller's clock runs ahead of it.
+	ahead time.Duration
 }
 
 func open(t *testing.T, name string) *rig {
@@ -33,12 +35,12 @@ func open(t *testing.T, name string) *rig {
 func (r *rig) next() Frame {
 	r.t.Helper()
 	for range 2000 {
-		if f, ok := r.h.Step(ch, r.now); ok {
+		if f, ok := r.h.Step(ch, r.now.Add(r.ahead)); ok {
 			if _, again := r.h.Step(ch, r.now.Add(time.Hour)); again {
 				r.t.Fatal("a second frame before the first was shown")
 			}
 			if !f.Over {
-				r.h.Shown(ch, r.now)
+				r.h.Shown(ch, r.now, r.now.Add(r.ahead))
 			}
 			return f
 		}
@@ -91,7 +93,7 @@ func TestHost(t *testing.T) {
 	if _, ok := h.Step(1, t0); ok {
 		t.Error("a closed round has a frame")
 	}
-	h.Shown(1, t0)
+	h.Shown(1, t0, t0)
 }
 
 // A round nobody touches ends, says so, and pays nobody.
@@ -221,13 +223,16 @@ func TestDive(t *testing.T) {
 	press := func(user uint64, left time.Duration) Outcome {
 		return r.h.Play(ch, Play{User: user, At: start.Add(fall - left)})
 	}
-	if press(1, 2*time.Second) != Taken || press(2, 300*time.Millisecond) != Taken || press(3, -200*time.Millisecond) != Taken {
+	if press(9, fall+time.Second) != Ignored {
+		t.Error("a press from before the dive counted")
+	}
+	if press(1, 2*time.Second) != Taken || press(2, 300*time.Millisecond) != Taken || press(4, -600*time.Millisecond) != Taken || press(3, -200*time.Millisecond) != Taken {
 		t.Fatal("a press was refused")
 	}
 	if press(1, 0) != Already {
 		t.Error("somebody pulled up twice")
 	}
-	if r.say(4, "pull up", 0) != Ignored {
+	if r.say(5, "pull up", 0) != Ignored {
 		t.Error("chat pulled up")
 	}
 	last := f.Speed
@@ -236,12 +241,15 @@ func TestDive(t *testing.T) {
 			t.Errorf("after %d km/h: %+v", last, f)
 		}
 		last = f.Speed
+		if len(f.Places) != 4 || f.Places[0].User != 1 || slices.ContainsFunc(f.Places, func(p Place) bool { return p.Score != 0 || p.Out }) {
+			t.Errorf("mid-dive places %+v give something away", f.Places)
+		}
 	}
 	if took := r.now.Sub(start); took < fall || took > fall+Grace+time.Second {
 		t.Errorf("a fall of %v ended after %v", fall, took)
 	}
 	p := f.Places
-	if len(p) != 3 || p[0].User != 2 || p[0].Score != 300 || p[0].Points != 4 || p[1].User != 1 || p[1].Points != 2 ||
+	if len(p) != 4 || p[2].User != 3 || p[0].User != 2 || p[0].Score != 300 || p[0].Points != 4 || p[1].User != 1 || p[1].Points != 2 ||
 		!p[2].Out || p[2].Points != 0 {
 		t.Errorf("places %+v", p)
 	}
@@ -277,7 +285,7 @@ func TestFlash(t *testing.T) {
 	if f = r.next(); !f.Over || f.Answer != "" {
 		t.Fatalf("end %+v", f)
 	}
-	if p := f.Places; p[0].User != 2 || p[0].Points != 5 || len(p) != 3 || p[1].Points != 0 {
+	if p := f.Places; len(p) != 1 || p[0].User != 2 || p[0].Points != 5 {
 		t.Errorf("places %+v", p)
 	}
 }
@@ -292,8 +300,55 @@ func TestFlashEndsOnACodeNobodyGets(t *testing.T) {
 	r.say(1, code, time.Second)
 	missed := r.next().Prompt
 	r.next()
+	r.say(2, "hmmmm", time.Second) // talk, not a second player
 	if f := r.next(); !f.Over || f.Void || f.Answer != missed || f.Places[0].Points != 0 {
 		t.Errorf("end %+v, want %s missed and nothing paid to one player", f, missed)
+	}
+}
+
+// Wrong tries alone make a result with no winner.
+func TestFlashNobodyRight(t *testing.T) {
+	r := open(t, Flash)
+	r.next()
+	r.next()
+	r.say(1, "BCDFH", time.Second)
+	r.say(2, "ZXWVT", time.Second)
+	if f := r.next(); !f.Over || f.Void || len(f.Places) != 0 || f.Answer == "" {
+		t.Errorf("end %+v", f)
+	}
+}
+
+// A code is fair game only once it is really gone, however late the edit.
+func TestFlashCountsFromWhenItHid(t *testing.T) {
+	r := open(t, Flash)
+	code := r.next().Prompt
+	for {
+		if _, ok := r.h.Step(ch, r.now); ok {
+			break
+		}
+		r.now = r.now.Add(50 * time.Millisecond)
+	}
+	if r.say(1, code, time.Second) != Ignored {
+		t.Error("copied while the edit was on its way")
+	}
+	r.now = r.now.Add(2 * time.Second)
+	r.h.Shown(ch, time.Time{}, r.now)
+	if r.say(1, code, -time.Second) != Ignored || r.say(1, code, time.Second) != Taken {
+		t.Error("answers should count from the edit landing")
+	}
+}
+
+// A caller whose clock is off plays the same game.
+func TestTheCallersClockDoesNotMatter(t *testing.T) {
+	for _, ahead := range []time.Duration{-5 * time.Second, 5 * time.Second} {
+		r := open(t, Closest)
+		r.ahead = ahead
+		r.next()
+		start := r.now
+		r.next()
+		if took := r.now.Sub(start); took < closestFor || took > closestFor+Grace+time.Second {
+			t.Errorf("%v ahead: a %v round took %v", ahead, closestFor, took)
+		}
 	}
 }
 
@@ -372,7 +427,7 @@ func TestAttempt(t *testing.T) {
 		game, text string
 		want       bool
 	}{
-		{Flash, "bcdfh", true}, {Flash, "hello", false}, {Flash, "bcd", false}, {Flash, "BCDFHJKLMP", false},
+		{Flash, "bcdfh", true}, {Flash, "hello", false}, {Flash, "bcd", false}, {Flash, "hmmmm", false}, {Flash, "BCDFHJKLMP", false},
 		{Closest, "1,234", true}, {Closest, "in 1969", false}, {Fuse, "string", false}, {Dive, "740", false},
 	} {
 		if got := Attempt(c.game, c.text); got != c.want {

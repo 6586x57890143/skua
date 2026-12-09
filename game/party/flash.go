@@ -24,6 +24,11 @@ func code(text string) string {
 	if len(s) < flashFirst || len(s) > flashLast || strings.Trim(s, flashLetters) != "" {
 		return ""
 	}
+	for i := range s {
+		if strings.IndexByte(s[i+1:], s[i]) >= 0 {
+			return "" // "hmmmm" is something people say
+		}
+	}
 	return s
 }
 
@@ -42,9 +47,11 @@ type flash struct {
 	intn   func(int) int
 	phase  flashPhase
 	code   string
-	places []Place
+	places []Place  // only those who got one
+	tried  []uint64 // the first two to try anything, right or wrong
 	last   string
 	hideAt time.Time
+	from   time.Time // when the code was really gone
 	ends   time.Time
 	best   Play // the earliest right answer so far
 	bestBy time.Time
@@ -97,12 +104,12 @@ func (f *flash) next() Frame {
 
 func (f *flash) over(missed string) Frame {
 	sortPlaces(f.places, func(p Place) int64 { return -p.Score })
-	if len(f.places) > 1 {
+	if len(f.tried) > 1 {
 		for i := range f.places {
 			f.places[i].Points = int(f.places[i].Score)
 		}
 	}
-	return Frame{Over: true, Void: len(f.places) == 0, Answer: missed, Stage: f.stage(), Places: f.places}
+	return Frame{Over: true, Void: len(f.tried) == 0, Answer: missed, Stage: f.stage(), Places: f.places}
 }
 
 func (f *flash) shown(at time.Time) {
@@ -110,20 +117,23 @@ func (f *flash) shown(at time.Time) {
 	case flashShowing:
 		f.hideAt = at.Add(flashShow)
 	case flashHiding:
-		f.phase, f.ends = flashOpen, at.Add(flashAnswer)
+		f.phase, f.from, f.ends = flashOpen, at, at.Add(flashAnswer)
 	}
 }
 
 func (f *flash) play(p Play) Outcome {
 	got := code(p.Text)
-	if got == "" || f.phase < flashHiding || p.At.Before(f.hideAt) {
+	// Not while it is up, nor while the edit that hides it is on its way.
+	if got == "" || f.phase != flashOpen || p.At.Before(f.from) {
 		return Ignored
 	}
-	if f.phase == flashOpen && p.At.After(f.ends) {
+	if p.At.After(f.ends) {
 		return Late
 	}
 	// A wrong try is still a player: the round was contested.
-	credit(&f.places, p, 0)
+	if len(f.tried) < 2 && !slices.Contains(f.tried, p.User) {
+		f.tried = append(f.tried, p.User)
+	}
 	if got != f.code {
 		return Taken
 	}

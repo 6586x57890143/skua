@@ -92,8 +92,10 @@ type Frame struct {
 	Last string
 	// Answer is set when Over: Closest's number, or the code nobody got.
 	Answer string
-	// Places are the standings, best first. When Over, the first has won
-	// unless it is Out.
+	// Places are the standings when Over, best first: the first has won unless
+	// it is Out, and with none nobody did. Before that only Dive has any, the
+	// players who have pulled up, in the order they did and with no scores,
+	// which would give the ground away.
 	Places []Place
 }
 
@@ -118,6 +120,9 @@ type live struct {
 	game    string
 	waiting bool
 	over    bool
+	// skew is the platform's clock less the caller's. Rounds only ever see
+	// the platform's, which is the one plays are stamped with.
+	skew time.Duration
 }
 
 // NewHost makes a host for up to max rounds at once. A nil intn is the
@@ -156,8 +161,10 @@ func (h *Host) Open(ch uint64, name string) error {
 	return nil
 }
 
-// Step is the channel's next frame, if it is time for one. The caller shows
-// it, then calls Shown, or Close if it could not be shown or was Over.
+// Step is the channel's next frame, if it is time for one by the caller's
+// clock. Whoever got the frame shows it, then calls Shown, or Close if it
+// could not be shown or was Over. Nobody else may Close the round meanwhile:
+// the call that follows would land on the next one.
 func (h *Host) Step(ch uint64, now time.Time) (Frame, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -165,7 +172,7 @@ func (h *Host) Step(ch uint64, now time.Time) (Frame, bool) {
 	if l == nil || l.waiting {
 		return Frame{}, false
 	}
-	f, ok := l.step(now)
+	f, ok := l.step(now.Add(l.skew))
 	if !ok {
 		return Frame{}, false
 	}
@@ -175,14 +182,22 @@ func (h *Host) Step(ch uint64, now time.Time) (Frame, bool) {
 	return f, true
 }
 
-// Shown says the last frame went up at a time.
-func (h *Host) Shown(ch uint64, at time.Time) {
+// Shown says the last frame went up: at by the platform's clock, now by the
+// caller's. A zero at is for an edit that came back with no stamp.
+func (h *Host) Shown(ch uint64, at, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if l := h.rounds[ch]; l != nil && l.waiting && !l.over {
-		l.waiting = false
-		l.shown(at)
+	l := h.rounds[ch]
+	if l == nil || !l.waiting || l.over {
+		return
 	}
+	if at.IsZero() {
+		at = now.Add(l.skew)
+	} else {
+		l.skew = at.Sub(now)
+	}
+	l.waiting = false
+	l.shown(at)
 }
 
 // Play is a message or a press in a channel.

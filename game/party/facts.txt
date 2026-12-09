@@ -1,56 +1,56 @@
 1969|what year did people first walk on the moon
-1989|what year did the Berlin Wall come down
-1912|what year did the Titanic sink
-2007|what year did the first iPhone go on sale
-2005|what year was the first YouTube video uploaded
-1903|what year did the Wright brothers first fly
-1666|what year was the Great Fire of London
-1066|what year was the Battle of Hastings
-1215|what year was Magna Carta sealed
-1492|what year did Columbus first reach the Americas
-1789|what year was the Bastille stormed
-1986|what year was the Chernobyl disaster
-1953|what year was Everest first climbed
-1980|what year did Pac-Man come out
-2011|what year did Minecraft leave beta
-1989|what year did the Game Boy come out in Japan
-1985|what year did Super Mario Bros. come out
-1967|what year was the first Super Bowl
-1889|what year did the Eiffel Tower open
-1922|what year was Tutankhamun's tomb found
-79|what year AD did Vesuvius bury Pompeii
+1989|what year did the berlin wall come down
+1912|what year did the titanic sink
+2007|what year did the first iphone go on sale
+2005|what year was the first youtube video uploaded
+1903|what year did the wright brothers first fly
+1666|what year was the great fire of london
+1066|what year was the battle of hastings
+1215|what year was magna carta sealed
+1492|what year did columbus first reach the americas
+1789|what year was the bastille stormed
+1986|what year was the chernobyl disaster
+1953|what year was everest first climbed
+1980|what year did pac-man come out
+2011|what year did minecraft leave beta
+1989|what year did the game boy come out in japan
+1985|what year did super mario bros. come out
+1967|what year was the first super bowl
+1889|what year did the eiffel tower open
+1922|what year was tutankhamun's tomb found
+79|what year ad did vesuvius bury pompeii
 1928|what year was penicillin discovered
-1883|what year did Krakatoa erupt
-2006|what year did Pluto stop being a planet
-1930|what year was Pluto discovered
-1781|what year was Uranus discovered
-1846|what year was Neptune discovered
-1977|what year did the first Star Wars film come out
-1993|what year did the first Jurassic Park film come out
-2001|what year did the first Shrek come out
-1995|what year did the first Toy Story come out
-1896|what year were the first modern Olympics
-1886|what year was the Statue of Liberty dedicated
-1883|what year did the Brooklyn Bridge open
-1937|what year did the Golden Gate Bridge open
-1932|what year did the Sydney Harbour Bridge open
-1994|what year did the Channel Tunnel open
-1869|what year did the Suez Canal open
-1914|what year did the Panama Canal open
-1911|what year was the Mona Lisa stolen
-2004|what year did Facebook launch
-2015|what year did Discord launch
-2001|what year did Wikipedia launch
-1974|what year was the Rubik's Cube invented
-1959|what year did Barbie go on sale
-1957|what year was Sputnik launched
+1883|what year did krakatoa erupt
+2006|what year did pluto stop being a planet
+1930|what year was pluto discovered
+1781|what year was uranus discovered
+1846|what year was neptune discovered
+1977|what year did the first star wars film come out
+1993|what year did the first jurassic park film come out
+2001|what year did the first shrek come out
+1995|what year did the first toy story come out
+1896|what year were the first modern olympics
+1886|what year was the statue of liberty dedicated
+1883|what year did the brooklyn bridge open
+1937|what year did the golden gate bridge open
+1932|what year did the sydney harbour bridge open
+1994|what year did the channel tunnel open
+1869|what year did the suez canal open
+1914|what year did the panama canal open
+1911|what year was the mona lisa stolen
+2004|what year did facebook launch
+2015|what year did discord launch
+2001|what year did wikipedia launch
+1974|what year was the rubik's cube invented
+1959|what year did barbie go on sale
+1957|what year was sputnik launched
 1961|what year did the first person go to space
-1990|what year was the Hubble telescope launched
-1977|what year was Voyager 1 launched
-1453|what year did Constantinople fall to the Ottomans
-1564|what year was Shakespeare born
-1815|what year was the Battle of Waterloo
-1908|what year did the Ford Model T come out
+1990|what year was the hubble telescope launched
+1977|what year was voyager 1 launched
+1453|what year did constantinople fall to the ottomans
+1564|what year was shakespeare born
+1815|what year was the battle of waterloo
+1908|what year did the ford model t come out
 206|how many bones does an adult human have
 24|how many ribs does a person usually have
 46|how many chromosomes are in a human cell
@@ -60,26 +60,26 @@
 47|what is silver's atomic number
 82|what is lead's atomic number
 92|what is uranium's atomic number
-1064|at how many degrees Celsius does gold melt
-1538|at how many degrees Celsius does iron melt
-3422|at how many degrees Celsius does tungsten melt
+1064|at how many degrees celsius does gold melt
+1538|at how many degrees celsius does iron melt
+3422|at how many degrees celsius does tungsten melt
 88|how many keys are on a piano
 204|how many squares of every size are on a chessboard
 168|how many pips are on a full double-six domino set
 42|how many dots are on a pair of dice
 147|what is the maximum break in snooker without a free ball
-54|how many stickers are on a classic Rubik's Cube
-151|how many Pokemon were in the first generation
-128|how many characters are in ASCII
-8849|how many metres tall is Everest
-8611|how many metres tall is K2
-4808|about how many metres tall is Mont Blanc
-5895|how many metres tall is Kilimanjaro
-828|how many metres tall is the Burj Khalifa
-330|how many metres tall is the Eiffel Tower with its antennas
-381|how many metres tall is the Empire State Building without its antenna
-102|how many floors does the Empire State Building have
-96|how many metres tall is the tower Big Ben is in
+54|how many stickers are on a classic rubik's cube
+151|how many pokemon were in the first generation
+128|how many characters are in ascii
+8849|how many metres tall is everest
+8611|how many metres tall is k2
+4808|about how many metres tall is mont blanc
+5895|how many metres tall is kilimanjaro
+828|how many metres tall is the burj khalifa
+330|how many metres tall is the eiffel tower with its antennas
+381|how many metres tall is the empire state building without its antenna
+102|how many floors does the empire state building have
+96|how many metres tall is the tower big ben is in
 42195|how many metres is a marathon
 5280|how many feet are in a mile
 1760|how many yards are in a mile
@@ -87,17 +87,17 @@
 299792|how many km does light travel in a second
 384400|how many km away is the moon on average
 3474|how many km across is the moon
-12756|how many km across is Earth at the equator
-142984|how many km across is Jupiter at the equator
-88|how many Earth days does Mercury take to go round the sun
-225|how many Earth days does Venus take to go round the sun
-687|how many Earth days does Mars take to go round the sun
-12|how many people walked on the moon in the Apollo programme
-154|how many sonnets are in Shakespeare's 1609 collection
-114|how many chapters are in the Quran
-150|how many psalms are in the Hebrew Bible
-135|how many numbered chapters are in Moby-Dick
-132|how many rooms are in the White House
-20|how many lifeboats did the Titanic carry
+12756|how many km across is earth at the equator
+142984|how many km across is jupiter at the equator
+88|how many earth days does mercury take to go round the sun
+225|how many earth days does venus take to go round the sun
+687|how many earth days does mars take to go round the sun
+12|how many people walked on the moon in the apollo programme
+154|how many sonnets are in shakespeare's 1609 collection
+114|how many chapters are in the quran
+150|how many psalms are in the hebrew bible
+135|how many numbered chapters are in moby-dick
+132|how many rooms are in the white house
+20|how many lifeboats did the titanic carry
 78|how many feet long is a tennis court
 389|how many km/h is the fastest peregrine falcon dive on record
