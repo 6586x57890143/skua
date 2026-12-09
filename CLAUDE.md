@@ -35,8 +35,9 @@ a code block grid (`core.Readout`), art on an exact pixel grid.
   Stdlib only, no Discord and no store in it: per-key state (`Table`), a write-behind
   (`Dirty`), a sha256 chain (`Link`), ranks, seasons, levels and combos. The engines are
   packages in it: `count` (counting), `scramble` (words, or any `Puzzle`) and `wheel` (from peregrine),
-  `mental` (arithmetic problems) and
-  `quickdraw` (a reaction duel). skua builds against the tree through a `replace`; other
+  `mental` (arithmetic problems), `quickdraw` (a reaction duel) and
+  `party` (fuse, dive, flash and closest behind one `Host`: a round gives a `Frame` at a
+  time and its clock starts when the caller says it was shown). skua builds against the tree through a `replace`; other
   birds require a tag, so tag `game/vX.Y.Z` after a change they need merges. CI tests it
   in its own job, since `./...` from the root does not reach a nested module. Skua's
   games live in `internal/modules/games` on it; a new game is a package beside `count`,
