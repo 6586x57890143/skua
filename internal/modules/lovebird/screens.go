@@ -85,7 +85,7 @@ func (s *screen) who(p *profile) {
 	var t strings.Builder
 	for _, a := range p.Answers {
 		if a.Text != "" {
-			fmt.Fprintf(&t, "-# %s\n**%s**\n", label(asks, a.Prompt), strings.ReplaceAll(plain(a.Text), "\n", "**\n**"))
+			fmt.Fprintf(&t, "-# %s\n**%s**\n", label(asks, a.Prompt), plain(a.Text))
 		}
 	}
 	if t.Len() > 0 {
@@ -93,6 +93,10 @@ func (s *screen) who(p *profile) {
 	}
 	s.add(discord.NewSmallSeparator())
 }
+
+// quote is a note on one line. Escaping at most doubles member text, which
+// keeps the longest card inside the 4000 characters Discord takes.
+func quote(s string) string { return "> " + plain(strings.Join(strings.Fields(s), " ")) }
 
 // told is the eggs with the cuckoo's shown.
 func (s *screen) told(p *profile) {

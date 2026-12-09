@@ -66,13 +66,24 @@ themselves since the backup was made.
 
 Put the new key first and keep the old one after a comma. The next boot moves every
 profile to the new key and logs how many. Blocks and bars are hashes and can't be moved,
-so the old key stays listed until they have run out, two years at most. If a key may have
-leaked, change it anyway, and treat any copy of the database from before as readable.
+so the old key stays listed until every one made with it has run out. Ask on the day you
+change it, and write the answer beside the old key:
+
+```sql
+select max(until) from (select until from lovebird_block union all select until from lovebird_bar) t;
+```
+
+Blocks end within two years, but the bar on someone who gave an age under 18 lasts until
+they'd be 18. Dropping the old key early lets them back in. If a key may have leaked,
+change it anyway, and treat any copy of the database from before as readable.
 
 ## Members and their data
 
 `/privacy` shows, copies and erases what is kept. It is a module of its own that no server
 can switch off, so it works while lovebird is off, half set up or outside its channel.
+Either side of a match can report the other with "report someone", even after an unmatch
+or a block. The answer is the same whether the other blocked them, left or was never there.
+Once two are blocked, one report no longer hides a profile by itself, so staff have to look.
 A profile can't be edited while a moderator holds it, only copied or erased.
 
 Reports that never reached the staff channel are under "reports waiting" on lovebird's

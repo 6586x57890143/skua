@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,9 +84,12 @@ type fake struct {
 	sent  map[snowflake.ID][]discord.MessageCreate
 	edits []discord.MessageUpdate
 	told  []string // followups
-	gone  map[snowflake.ID]bool
-	fail  error
-	said  chan struct{}
+	left  map[snowflake.ID]bool
+	// lost is the card having been dismissed.
+	lost error
+	gone map[snowflake.ID]bool
+	fail error
+	said chan struct{}
 }
 
 func (f *fake) CreateMessage(ch snowflake.ID, m discord.MessageCreate, _ ...rest.RequestOpt) (*discord.Message, error) {
@@ -109,10 +113,18 @@ func (f *fake) CreateDMChannel(user snowflake.ID, _ ...rest.RequestOpt) (*discor
 
 func (f *fake) UpdateInteractionResponse(_ snowflake.ID, _ string, u discord.MessageUpdate, _ ...rest.RequestOpt) (*discord.Message, error) {
 	f.edits = append(f.edits, u)
-	return &discord.Message{}, nil
+	return &discord.Message{}, f.lost
 }
 
-func (f *fake) CreateFollowupMessage(_ snowflake.ID, _ string, m discord.MessageCreate, _ ...rest.RequestOpt) (*discord.Message, error) {
+func (f *fake) CreateFollowupMessage(_ snowflake.ID, _ string, m discord.MessageCreate, opts ...rest.RequestOpt) (*discord.Message, error) {
+	// disgo keeps the type an option sets to itself.
+	for _, o := range opts {
+		cfg := reflect.New(reflect.TypeOf(o).In(0).Elem())
+		reflect.ValueOf(o).Call([]reflect.Value{cfg})
+		if ctx, ok := cfg.Elem().FieldByName("Ctx").Interface().(context.Context); ok && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
 	f.told = append(f.told, m.Content)
 	return &discord.Message{}, nil
 }
@@ -122,6 +134,13 @@ func (f *fake) GetMember(_, user snowflake.ID, _ ...rest.RequestOpt) (*discord.M
 		return nil, &rest.Error{Code: rest.JSONErrorCodeUnknownMember, Response: &http.Response{StatusCode: http.StatusNotFound}}
 	}
 	return &discord.Member{}, f.fail
+}
+
+func (f *fake) GetGuild(g snowflake.ID, _ bool, _ ...rest.RequestOpt) (*discord.RestGuild, error) {
+	if f.left[g] {
+		return nil, &rest.Error{Code: rest.JSONErrorCodeMissingAccess, Response: &http.Response{StatusCode: http.StatusForbidden}}
+	}
+	return &discord.RestGuild{}, f.fail
 }
 
 func (f *fake) GetChannel(id snowflake.ID, _ ...rest.RequestOpt) (discord.Channel, error) {
@@ -159,7 +178,7 @@ type house struct {
 func newHouse(t *testing.T) *house {
 	t.Helper()
 	h := &house{t: t, db: database(t), logs: &bytes.Buffer{}, clock: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC), nsfw: true, channel: loveCh,
-		rest: &fake{sent: map[snowflake.ID][]discord.MessageCreate{}, gone: map[snowflake.ID]bool{}, said: make(chan struct{}, 9)}}
+		rest: &fake{sent: map[snowflake.ID][]discord.MessageCreate{}, gone: map[snowflake.ID]bool{}, left: map[snowflake.ID]bool{}, said: make(chan struct{}, 9)}}
 	log := slog.New(slog.NewTextHandler(h.logs, nil))
 	var err error
 	if h.m, err = New(t.Context(), log, guard.New(), h.db, testConfig); err != nil {
@@ -389,6 +408,8 @@ func (h *house) submit(user snowflake.ID, what string, fields map[string]any) (o
 				c["type"], c["value"] = 21, string(v)
 			case []string:
 				c["type"], c["values"] = 22, v
+			case snowflake.ID:
+				c["type"], c["values"] = 5, []string{v.String()}
 			case pick:
 				c["type"], c["values"] = 3, []string{string(v)}
 			case upload:
@@ -863,19 +884,39 @@ func TestTheWholeThing(t *testing.T) {
 	h.press(robin, list.id(t, "match"+":"+h.profile(wren).id.String())).hasnt(t, "it's a match")
 
 	h.press(robin, shown.id(t, "unmatch")).has(t, "gone from both your lists", "nobody yet")
-	// Unmatching first is no way out of being reported.
+	robins := h.profile(robin).id.String()
+	// Unmatching first is no way out of being reported, and nothing on her
+	// screen says he's there to be, or that he did it.
 	gone := h.press(wren, custom("matches"))
 	gone.has(t, "nobody yet")
-	if f := h.pressSelect(wren, custom("safety"), h.profile(robin).id.String()); f.modal == nil {
-		t.Error("she can't report him any more")
-	}
-	if !strings.Contains(gone.raw, "report someone who's gone") {
-		t.Error("nothing offers to report him")
-	}
+	gone.hasnt(t, "robin", h.profile(robin).id.String())
 	h.press(wren, custom("match")+":"+h.profile(robin).id.String()).has(t, "not in the deck any more")
-	h.submit(wren, "safety:"+h.profile(robin).id.String(), map[string]any{"reason": radio("minor")}).has(t, "✓ reported")
-	if h.profile(robin).state != held {
-		t.Error("her report did nothing")
+	if f := h.press(wren, gone.id(t, "safety")); f.modal == nil {
+		t.Fatal("no form")
+	}
+	about := func(who snowflake.ID) reply {
+		return h.submit(wren, "safety:"+someone, map[string]any{"who": who, "reason": radio("minor")})
+	}
+	real := about(robin)
+	real.has(t, "✓ sent")
+	if list, _, err := h.m.book.reports(t.Context(), h.profile(robin)); err != nil || len(list) != 1 {
+		t.Errorf("%d reports on him, %v", len(list), err)
+	}
+	if h.profile(robin).state != open {
+		t.Error("a report after parting hid him on one word, so it could be revenge")
+	}
+	// Somebody who was never here, and herself, read exactly the same.
+	if nobody, self := about(finch), about(wren); nobody.raw != real.raw || self.raw != real.raw {
+		t.Errorf("the answer says who is here:\n%s\n%s", real.raw, nobody.raw)
+	}
+	// So does his old card, before and after he erases himself.
+	old := func() reply {
+		return h.submit(wren, "safety:"+robins, map[string]any{"reason": radio("other")})
+	}
+	before := old()
+	h.press(robin, private("erased"))
+	if after := old(); before.raw != after.raw {
+		t.Errorf("an old card tells a block from an erasure:\n%s\n%s", before.raw, after.raw)
 	}
 	h.clock = h.clock.AddDate(0, 0, 1)
 	h.press(wren, custom("deck")).has(t, "that's everyone")
@@ -956,7 +997,7 @@ func TestNobodyYouWerentDealt(t *testing.T) {
 	h.settle(wren, "wren", "woman", "man")
 	h.photograph(wren)
 	them := h.profile(wren).id.String()
-	for _, verb := range []string{"guess", "like", "pass", "match", "unmatch", "safety"} {
+	for _, verb := range []string{"guess", "like", "pass", "match", "unmatch"} {
 		id := custom(verb, them)
 		if verb == "guess" {
 			id += ":0"
@@ -968,6 +1009,15 @@ func TestNobodyYouWerentDealt(t *testing.T) {
 		}
 	}
 	h.press(robin, custom("like", "garbage")).has(t, "older skua")
+	h.submit(robin, "safety:garbage", map[string]any{"reason": radio("minor")}).has(t, "older skua")
+	// Nor does naming her get someone she never matched with a report in.
+	for _, at := range []string{them, someone} {
+		h.submit(robin, "safety:"+at, map[string]any{"who": wren, "reason": radio("minor")}).has(t, "✓ sent")
+	}
+	h.submit(robin, "safety:"+someone, map[string]any{"reason": radio("minor")}).has(t, "say who")
+	if h.profile(wren).state != open || len(h.rest.sent) > 0 {
+		t.Error("a report on someone he never met counted")
+	}
 
 	// Dealt, but not a match: match isn't a way to her name.
 	c := h.press(robin, custom("deck"))
@@ -1034,7 +1084,7 @@ func TestReports(t *testing.T) {
 	if h.profile(wren).state != open {
 		t.Error("one complaint of that kind hid her")
 	}
-	say(robin, "harassment").has(t, "✓ reported") // again, and it still counts once
+	say(robin, "harassment").has(t, "✓ sent") // again, and it still counts once
 	if h.profile(wren).state != open {
 		t.Error("one member reporting twice hid her")
 	}
@@ -1073,7 +1123,7 @@ func TestReports(t *testing.T) {
 		t.Error("looking wasn't logged")
 	}
 	// One that comes in while they read can't be cleared unread.
-	if _, _, err := h.m.book.file(t.Context(), h.profile(wren), admin, "minor", "", h.clock); err != nil {
+	if _, _, err := h.m.book.file(t.Context(), h.profile(wren), admin, "minor", "", true, h.clock); err != nil {
 		t.Fatal(err)
 	}
 	h.press(admin, seen.id(t, "clear")).has(t, "another report came in")
@@ -1120,7 +1170,7 @@ func TestRemove(t *testing.T) {
 	}
 	h.submit(robin, "safety:"+h.profile(admin).id.String(), map[string]any{"reason": radio("other")})
 	h.press(admin, custom("review", h.profile(admin).id.String())).has(t, "that one's about you")
-	if _, _, err := h.m.book.file(t.Context(), h.profile(robin), admin, "photos", "", h.clock); err != nil {
+	if _, _, err := h.m.book.file(t.Context(), h.profile(robin), admin, "photos", "", true, h.clock); err != nil {
 		t.Fatal(err)
 	}
 	h.press(admin, custom("remove", h.profile(robin).id.String())).has(t, "✓ erased")
@@ -1231,6 +1281,73 @@ func TestPhotosDontHoldUpTheGateway(t *testing.T) {
 	}
 }
 
+// TestHowPhotosWent: once they're kept nobody is told they weren't, and
+// running out of time is still said.
+func TestHowPhotosWent(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	h.rest.lost = errors.New("unknown message")
+	h.photograph(robin)
+	if len(h.rest.told) != 1 || !strings.HasPrefix(h.rest.told[0], "✓ photos kept") {
+		t.Errorf("told %q", h.rest.told)
+	}
+	e, _ := coretest.Modal(t, form+":photos", nil, h.as(robin))
+	e.Client().Rest = h.rest
+	out, cancel := context.WithCancel(t.Context())
+	cancel()
+	h.m.followUp(out, e, "too slow")
+	if len(h.rest.told) != 2 {
+		t.Error("nothing was said once the time ran out")
+	}
+}
+
+func TestAgreeingAgainWhileOpen(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	r := h.submit(robin, "join", yes)
+	r.has(t, "your nest is open, so people can be dealt it")
+	r.hasnt(t, "nobody is dealt this")
+}
+
+// TestTheLongestCards: everything at its limit and made of what escaping
+// doubles still fits in a message, which capture checks.
+func TestTheLongestCards(t *testing.T) {
+	h := newHouse(t)
+	full := func(user snowflake.ID) *profile {
+		h.settle(user, "bird", "man")
+		p := h.profile(user)
+		p.Name = strings.Repeat("*", maxName)
+		for i := range p.Answers {
+			p.Answers[i] = answer{asks[i].key, strings.Repeat("*\n", maxAnswer/2)}
+		}
+		for i := range p.Eggs {
+			p.Eggs[i] = strings.Repeat("_", maxEgg)
+		}
+		if err := h.m.book.save(t.Context(), p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a, b := full(robin), full(wren)
+	note := strings.Repeat("*", maxNote)
+	for i, why := range []string{"minor", "photos", "explicit", "harassment", "other"} {
+		if _, _, err := h.m.book.file(t.Context(), b, finch+snowflake.ID(10+i), why, note, false, h.clock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.press(admin, custom("review", b.id.String())).has(t, "they're under 18 · 1")
+	if err := h.m.book.setState(t.Context(), b.id, open); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]*profile{{a, b}, {b, a}} {
+		if err := h.m.book.deal(t.Context(), pair[0], pair[1].id, h.clock); err != nil {
+			t.Fatal(err)
+		}
+		h.submit(pair[0].User, "like:"+pair[1].id.String(), map[string]any{"part": radio("all"), "note": note})
+	}
+	h.press(robin, custom("match")+":"+b.id.String()).has(t, "it's a match")
+}
+
 // TestNewEggsAfterAGuess: a guess is about the eggs it was made at.
 func TestNewEggsAfterAGuess(t *testing.T) {
 	h := newHouse(t)
@@ -1279,6 +1396,20 @@ func TestKeepingNothingTooLong(t *testing.T) {
 		t.Error("an outage was taken for an answer")
 	}
 	h.rest.fail = nil
+	// A server skua was removed from while she was down is forgotten too.
+	const other = snowflake.ID(9)
+	if _, err := h.m.book.create(t.Context(), other, robin, h.clock); err != nil {
+		t.Fatal(err)
+	}
+	sweep()
+	if count("profile") != 3 {
+		t.Fatal("a server she's still in was forgotten")
+	}
+	h.rest.left[other] = true
+	sweep()
+	if count("profile") != 2 {
+		t.Error("a server she isn't in is still kept")
+	}
 	h.clock = h.clock.AddDate(0, 0, hideAfter)
 	h.run(robin)
 	h.press(robin, custom("deck")).hasnt(t, "wren, 27")
@@ -1319,6 +1450,7 @@ func TestNewMasterKey(t *testing.T) {
 	h := newHouse(t)
 	h.settle(robin, "robin", "man")
 	h.photograph(robin)
+	was := h.profile(robin)
 	start := func(keys string) (*Module, error) {
 		c := testConfig
 		c.Keys = keys
@@ -1329,6 +1461,18 @@ func TestNewMasterKey(t *testing.T) {
 	}
 	if _, err := start(key(8) + "," + key(7)); err != nil {
 		t.Fatal(err)
+	}
+	// Somebody who reported under the old key is still one person.
+	both := testConfig
+	both.Keys = key(8) + "," + key(7)
+	next, err := New(context.Background(), h.m.log, guard.New(), h.db, both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range []*book{h.m.book, next.book} {
+		if n, state, err := b.file(t.Context(), was, wren, "other", "", false, h.clock); err != nil || n != 1 || state != open {
+			t.Errorf("report %d: %d reporters, %s, %v", i, n, state, err)
+		}
 	}
 	// The old key can go now.
 	m, err := start(key(8))

@@ -499,20 +499,25 @@ func (b *book) saveSettings(ctx context.Context, guild snowflake.ID, s settings)
 }
 
 // file keeps a report on subject, one per reporter, and holds the profile
-// in the same statement when the reason is grave or enough members have
-// complained, so a report is never kept without what it should do.
-func (b *book) file(ctx context.Context, subject *profile, reporter snowflake.ID, reason, note string, now time.Time) (n int, hold bool, err error) {
+// in the same statement when stop is set or enough members have complained,
+// so a report is never kept without what it should do. It gives how many
+// have reported and the state the profile is left in.
+func (b *book) file(ctx context.Context, subject *profile, reporter snowflake.ID, reason, note string, stop bool, now time.Time) (n int, state string, err error) {
 	sealed, err := seal(subject.key, "report", note)
 	if err != nil {
-		return 0, false, err
+		return 0, "", err
 	}
-	err = b.db.QueryRow(ctx, `with others as (select count(*) + 1 as n from lovebird_report where subject = $2 and reporter <> $3),
-		filed as (insert into lovebird_report (guild_id, subject, reporter, reason, note, made_on) values ($1, $2, $3, $4, $5, $6)
+	// Every key's tag, so someone who reported before a new master key is
+	// still the same one person after it.
+	tags := b.vault.Tags("reporter", uint64(subject.guild), uint64(reporter))
+	err = b.db.QueryRow(ctx, `with others as (select count(*) + 1 as n from lovebird_report where subject = $2 and reporter <> all($3::bytea[])),
+		older as (delete from lovebird_report where subject = $2 and reporter = any($3::bytea[]) and reporter <> $4),
+		filed as (insert into lovebird_report (guild_id, subject, reporter, reason, note, made_on) values ($1, $2, $4, $5, $6, $7)
 			on conflict (subject, reporter) do update set reason = excluded.reason, note = excluded.note, made_on = excluded.made_on),
-		stopped as (update lovebird_profile set state = 'held' where id = $2 and ($7 or (select n from others) >= $8) returning id)
-		select n, exists (select from stopped) from others`,
-		int64(subject.guild), []byte(subject.id), b.vault.Tag("reporter", uint64(subject.guild), uint64(reporter)), reason, sealed, day(now), grave[reason], holdAt).Scan(&n, &hold)
-	return n, hold, err
+		stopped as (update lovebird_profile set state = 'held' where id = $2 and ($8 or (select n from others) >= $9) returning state)
+		select n, coalesce((select state from stopped), (select state from lovebird_profile where id = $2)) from others`,
+		int64(subject.guild), []byte(subject.id), tags, tags[0], reason, sealed, day(now), stop, holdAt).Scan(&n, &state)
+	return n, state, err
 }
 
 // complaint is one report, without who made it.
@@ -571,6 +576,19 @@ func (b *book) waiting(ctx context.Context, guild snowflake.ID) ([]wait, error) 
 func (b *book) settle(ctx context.Context, subject profileID) error {
 	_, err := b.db.Exec(ctx, `delete from lovebird_report where subject = $1`, []byte(subject))
 	return err
+}
+
+// guilds is every server anything is kept about.
+func (b *book) guilds(ctx context.Context) ([]snowflake.ID, error) {
+	rows, err := b.db.Query(ctx, `select guild_id from lovebird_profile union select guild_id from lovebird_block union select guild_id from lovebird_bar union select guild_id from lovebird_guild`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (snowflake.ID, error) {
+		var g int64
+		err := row.Scan(&g)
+		return snowflake.ID(g), err
+	})
 }
 
 func (b *book) dropGuild(ctx context.Context, guild snowflake.ID) error {

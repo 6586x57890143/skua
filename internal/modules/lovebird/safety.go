@@ -33,38 +33,97 @@ var grave = map[string]bool{"minor": true, "photos": true, "explicit": true}
 
 const holdAt = 2
 
-func safetyForm(o *profile) discord.ModalCreate {
-	return modal("block or report", "safety:"+o.id.String(),
+// someone is safetyForm's target when the member names them by Discord
+// account instead of opening it from their card.
+const someone = "someone"
+
+func safetyForm(them string) discord.ModalCreate {
+	f := modal("block or report", "safety:"+them)
+	if them == someone {
+		f.Title = "report someone"
+		f.Components = append(f.Components, labelled("who?", "someone you matched with here, even if they're gone from your list", discord.UserSelectMenuComponent{CustomID: "who", MaxValues: 1, Required: true}))
+	}
+	f.Components = append(f.Components,
 		labelled("what's going on?", "any of these keeps you two apart here; they aren't told", radios("reason", reasons, "", true)),
 		labelled("anything a moderator should know", "they see this, not who wrote it", input("note", "", "", maxNote, discord.TextInputStyleParagraph, false)),
 	)
+	return f
 }
 
-func (m *Module) report(ctx context.Context, e *events.ModalSubmitInteractionCreate, v visitor, p, o *profile) error {
+// accused is who a report is about, or nil when there's nobody p could
+// report: somebody whose card they were dealt, or by name, somebody they
+// matched with. parted is the two being blocked already.
+func (m *Module) accused(ctx context.Context, p *profile, d discord.ModalSubmitInteractionData, arg string) (o *profile, parted bool, err error) {
+	if arg == someone {
+		c, _ := d.Component("who")
+		u, ok := c.(discord.UserSelectMenuComponent)
+		if !ok || len(u.Values) != 1 {
+			return nil, false, core.Tell("say who it's about")
+		}
+		o, err = m.book.mine(ctx, p.guild, u.Values[0])
+	} else {
+		pid, ok := parseID(arg)
+		if !ok {
+			return nil, false, errOld
+		}
+		o, err = m.book.byID(ctx, p.guild, pid)
+	}
+	var mine, theirs *card
+	if err == nil {
+		mine, err = m.book.card(ctx, p, o.id)
+	}
+	if err == nil && arg == someone {
+		theirs, err = m.book.card(ctx, o, p.id)
+	}
+	if errors.Is(err, errNone) || err == nil && arg == someone && (mine.Verdict != liked || theirs.Verdict != liked) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	set, err := m.book.blocks(ctx, p.guild)
+	return o, m.book.blocked(set, p.guild, p.User, o.User), err
+}
+
+// report outlasts a block, so nobody gets out of one by unmatching first.
+// What it says back is the same whether the other blocked them, erased
+// themselves or was never here, and once two are parted a report alone no
+// longer hides a profile: it would be a way to get back at whoever blocked.
+func (m *Module) report(ctx context.Context, e *events.ModalSubmitInteractionCreate, v visitor, p *profile, arg string) error {
 	reason := chosen(e.Data, "reason", reasons)
 	if reason == "" {
 		return core.Tell("say what's going on")
 	}
-	// Apart first: whatever fails after this, they're safe from each other.
-	if err := m.book.block(ctx, p.guild, p.User, o.User, m.now()); err != nil {
+	o, parted, err := m.accused(ctx, p, e.Data, arg)
+	if err != nil {
 		return err
 	}
+	quiet := o == nil || parted || arg == someone
 	lead := "✓ blocked; you won't see each other here again"
-	if reason != "block" {
+	if o != nil {
+		// Apart first: whatever fails after this, they're safe from each other.
+		if err := m.book.block(ctx, p.guild, p.User, o.User, m.now()); err != nil {
+			return err
+		}
+	}
+	if o != nil && reason != "block" {
 		// Kept as written: a report quoting a slur has to be able to.
 		note := strings.TrimSpace(e.Data.Text("note"))
 		if r := []rune(note); len(r) > maxNote {
 			note = string(r[:maxNote])
 		}
-		n, hold, err := m.book.file(ctx, o, p.User, reason, note, m.now())
+		n, state, err := m.book.file(ctx, o, p.User, reason, note, grave[reason] && !parted, m.now())
 		if err != nil {
 			return fmt.Errorf("%w: %w", core.Tell("you're blocked from each other, but the report didn't go through; tell an admin"), err)
 		}
 		lead = "✓ reported and blocked; a moderator will look at it"
-		if err := m.alert(ctx, e.Client().Rest, o, reason, n, hold); err != nil {
+		if err := m.alert(ctx, e.Client().Rest, o, reason, n, state); err != nil {
 			m.log.Error("lovebird: a report didn't reach the staff channel", "guild", o.guild, "err", err)
 			lead = "✓ reported and blocked, but skua couldn't post in the staff channel; tell an admin there's one waiting on lovebird's /help page"
 		}
+	}
+	if quiet {
+		lead = "✓ sent. if you met them here and they haven't left, you're kept apart and a moderator sees any report. if it's urgent, tell an admin too"
 	}
 	if p.state != open {
 		return m.matches(ctx, v, p, lead)
@@ -72,20 +131,27 @@ func (m *Module) report(ctx context.Context, e *events.ModalSubmitInteractionCre
 	return m.deck(ctx, v, p, lead)
 }
 
+// standing is a reported profile's state for staff.
+func standing(state string) string {
+	switch state {
+	case open:
+		return "still in the deck"
+	case held:
+		return "hidden for now"
+	}
+	return "not in the deck"
+}
+
 // alert tells the staff channel there's something to look at and nothing
 // about who: a channel keeps its history, and a profile shouldn't be in it.
-func (m *Module) alert(ctx context.Context, r rest.Rest, o *profile, reason string, n int, hold bool) error {
+func (m *Module) alert(ctx context.Context, r rest.Rest, o *profile, reason string, n int, state string) error {
 	if err := m.guard.Allow(o.guild, guard.MessageSend); err != nil {
 		return err
-	}
-	state := "still in the deck"
-	if hold {
-		state = "hidden for now"
 	}
 	embed, files := brand.Embed(brand.ColorWarn, "lovebird: a profile was reported", "")
 	inline := true
 	embed.Fields = []discord.EmbedField{
-		{Name: "profile", Value: state, Inline: &inline}, {Name: "reports", Value: strconv.Itoa(n), Inline: &inline}, {Name: "reason", Value: label(reasons, reason)},
+		{Name: "profile", Value: standing(state), Inline: &inline}, {Name: "reports", Value: strconv.Itoa(n), Inline: &inline}, {Name: "reason", Value: label(reasons, reason)},
 	}
 	embed.Footer = &discord.EmbedFooter{Text: "lovebird · open it only if you're going to deal with it"}
 	_, err := r.CreateMessage(m.settingsOf(o.guild).mods, discord.MessageCreate{
@@ -176,7 +242,7 @@ func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCre
 	for _, r := range list {
 		if r.note != "" && notes < 4 {
 			notes++
-			t.WriteString("> " + strings.ReplaceAll(plain(r.note), "\n", "\n> ") + "\n")
+			t.WriteString(quote(r.note) + "\n")
 		}
 	}
 	s.text(strings.TrimSuffix(t.String(), "\n"))
@@ -204,11 +270,7 @@ func (m *Module) queue(ctx context.Context, e *events.ComponentInteractionCreate
 	}
 	menu := discord.NewStringSelectMenu(custom("review"), "open one")
 	for _, w := range list {
-		state := "still in the deck"
-		if w.state == held {
-			state = "hidden for now"
-		}
-		menu.Options = append(menu.Options, discord.NewStringSelectMenuOption(label(reasons, w.reason), w.id.String()).WithDescription(fmt.Sprintf("%d in all, %s", w.n, state)))
+		menu.Options = append(menu.Options, discord.NewStringSelectMenuOption(label(reasons, w.reason), w.id.String()).WithDescription(fmt.Sprintf("%d in all, %s", w.n, standing(w.state))))
 	}
 	return e.CreateMessage(page("reports", "these profiles are waiting for someone to look, oldest first", discord.NewActionRow(menu)).create(), rest.WithCtx(ctx))
 }

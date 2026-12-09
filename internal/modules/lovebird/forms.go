@@ -98,7 +98,14 @@ func (m *Module) join(ctx context.Context, v visitor, p *profile, d discord.Moda
 	if err != nil {
 		return err
 	}
-	return m.nest(ctx, v, p, "✓ you're in. nobody is dealt this until you open it")
+	lead := "✓ you're in. nobody is dealt this until you open it"
+	switch p.state {
+	case open:
+		lead = "✓ agreed. your nest is open, so people can be dealt it; close it below if you'd rather not"
+	case held:
+		lead = "✓ agreed. a moderator is still looking at your profile"
+	}
+	return m.nest(ctx, v, p, lead)
 }
 
 // editForm is the form for one part of a profile, filled in as it stands.
@@ -285,15 +292,23 @@ func (m *Module) photos(ctx context.Context, e *events.ModalSubmitInteractionCre
 		tell, ok := errors.AsType[core.Tell](err)
 		if !ok {
 			m.log.Warn("lovebird: keeping photos", "err", err)
-			tell = "something went wrong with those photos, so the ones you had are still there; try again in a moment"
+			tell = "something went wrong with those photos; preview your nest to see which ones are up, then try again"
 		}
-		if _, err := e.Client().Rest.CreateFollowupMessage(e.ApplicationID(), e.Token(), discord.MessageCreate{
-			Content: "✗ " + string(tell), Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings(),
-		}, rest.WithCtx(ctx)); err != nil {
-			m.log.Warn("lovebird: saying photos failed", "err", err)
-		}
+		m.followUp(ctx, e, "✗ "+string(tell))
 	})
 	return nil
+}
+
+// followUp tells a member how their photos went when the card can't. It has
+// its own time: ctx running out may be what it's there to say.
+func (m *Module) followUp(ctx context.Context, e *events.ModalSubmitInteractionCreate, text string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if _, err := e.Client().Rest.CreateFollowupMessage(e.ApplicationID(), e.Token(), discord.MessageCreate{
+		Content: text, Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings(),
+	}, rest.WithCtx(ctx)); err != nil {
+		m.log.Warn("lovebird: saying how photos went", "err", err)
+	}
 }
 
 // hang fetches, develops and keeps files in place of p's photos.
@@ -326,16 +341,21 @@ func (m *Module) hang(ctx context.Context, e *events.ModalSubmitInteractionCreat
 	if err := m.book.setPhotos(ctx, p, done); err != nil {
 		return err
 	}
-	// Read again: it may have changed while they developed.
-	if p, err = m.book.byID(ctx, p.guild, p.id); err != nil {
-		return err
-	}
+	// They're kept now, so nothing from here on may say they weren't.
 	lead := "✓ photos taken down"
 	if len(done) > 0 {
 		lead = "✓ photos kept, without the place and time in them"
 	}
-	_, err = e.Client().Rest.UpdateInteractionResponse(e.ApplicationID(), e.Token(), nestScreen(p, len(done), lead).update(), rest.WithCtx(ctx))
-	return err
+	// Read again: it may have changed while they developed.
+	p, err = m.book.byID(ctx, p.guild, p.id)
+	if err == nil {
+		_, err = e.Client().Rest.UpdateInteractionResponse(e.ApplicationID(), e.Token(), nestScreen(p, len(done), lead).update(), rest.WithCtx(ctx))
+	}
+	if err != nil {
+		m.log.Warn("lovebird: showing a nest after its photos changed", "err", err)
+		m.followUp(ctx, e, lead)
+	}
+	return nil
 }
 
 func (m *Module) flip(ctx context.Context, v visitor, p *profile, up bool) error {

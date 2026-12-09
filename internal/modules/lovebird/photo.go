@@ -34,6 +34,9 @@ const (
 
 var errPhoto = core.Tell("skua couldn't read that picture; send a jpeg, png or webp under 12 MB and 25 megapixels")
 
+// errHeavy is a kind of file that takes several times the memory to open.
+var errHeavy = core.Tell("that kind of picture takes too much to open at its size; save a copy under 5 megapixels and send that")
+
 // cdn is the only place a photo is fetched from.
 var cdn = func(u *url.URL) bool {
 	return u.Scheme == "https" && u.User == nil && (u.Host == "cdn.discordapp.com" || u.Host == "media.discordapp.net")
@@ -79,9 +82,11 @@ func fetch(ctx context.Context, link string) ([]byte, error) {
 func develop(raw []byte) (photo, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || format != "jpeg" && format != "png" && format != "webp" ||
-		cfg.Width < cells || cfg.Height < cells || cfg.Width > maxPixels/cfg.Height ||
-		cfg.Width*cfg.Height*weight(raw, format, cfg.ColorModel) > maxDecode {
+		cfg.Width < cells || cfg.Height < cells || cfg.Width > maxPixels/cfg.Height {
 		return photo{}, errPhoto
+	}
+	if cfg.Width*cfg.Height*weight(raw, format, cfg.ColorModel) > maxDecode {
+		return photo{}, errHeavy
 	}
 	src, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {

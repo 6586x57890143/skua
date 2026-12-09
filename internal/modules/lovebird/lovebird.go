@@ -11,6 +11,7 @@ package lovebird
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -282,11 +283,13 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 			return m.steal(ctx, v, p)
 		case "matches":
 			return m.matches(ctx, v, p, "")
+		case "safety":
+			// Opened without looking them up: whether it opens mustn't say
+			// if they're still here.
+			return v.ask(safetyForm(arg))
 		}
 		// The rest is about somebody else, whom p must have been dealt.
-		// Reporting them outlasts a block, so nobody gets out of a report by
-		// unmatching first.
-		other, c, err := m.met(ctx, p, arg, verb == "safety")
+		other, c, err := m.met(ctx, p, arg)
 		if err != nil {
 			return err
 		}
@@ -301,8 +304,6 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 			return m.showMatch(ctx, v, p, other, c)
 		case "unmatch":
 			return m.unmatch(ctx, v, p, other)
-		case "safety":
-			return v.ask(safetyForm(other))
 		}
 		return errOld
 	})
@@ -332,16 +333,14 @@ func (m *Module) submit(ctx context.Context, e *events.ModalSubmitInteractionCre
 			return m.lay(ctx, v, p, e.Data)
 		case "photos":
 			return m.photos(ctx, e, p)
-		}
-		other, c, err := m.met(ctx, p, arg, what == "safety")
-		if err != nil {
-			return err
-		}
-		switch what {
-		case "like":
-			return m.like(ctx, e, v, p, other, c)
 		case "safety":
-			return m.report(ctx, e, v, p, other)
+			return m.report(ctx, e, v, p, arg)
+		case "like":
+			other, c, err := m.met(ctx, p, arg)
+			if err != nil {
+				return err
+			}
+			return m.like(ctx, e, v, p, other, c)
 		}
 		return errOld
 	})
@@ -353,9 +352,8 @@ var (
 )
 
 // met is somebody p was dealt, and the card. A profile p was never dealt,
-// one that's erased and, unless blocked is let through, one that's blocked
-// all read the same.
-func (m *Module) met(ctx context.Context, p *profile, arg string, blocked bool) (*profile, *card, error) {
+// one that's erased and one that's blocked all read the same.
+func (m *Module) met(ctx context.Context, p *profile, arg string) (*profile, *card, error) {
 	other, ok := parseID(arg)
 	if !ok {
 		return nil, nil, errOld
@@ -378,7 +376,7 @@ func (m *Module) met(ctx context.Context, p *profile, arg string, blocked bool) 
 	if err != nil {
 		return nil, nil, err
 	}
-	if !blocked && m.book.blocked(set, p.guild, p.User, o.User) {
+	if m.book.blocked(set, p.guild, p.User, o.User) {
 		return nil, nil, errGone
 	}
 	return o, c, nil
@@ -393,17 +391,22 @@ func (m *Module) OnEvent(ev bot.Event) {
 	case *events.GuildMemberLeave:
 		m.work.Go(func() { m.left(e.GuildID, e.User.ID) })
 	case *events.GuildLeave:
-		m.mu.Lock()
-		delete(m.set, e.GuildID)
-		m.mu.Unlock()
 		m.work.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			if err := m.book.dropGuild(ctx, e.GuildID); err != nil {
-				m.log.Error("lovebird: forgetting a server", "guild", e.GuildID, "err", err)
+			if err := m.leave(ctx, e.GuildID); err != nil {
+				m.log.Error("lovebird: forgetting a server; the sweep tries again", "guild", e.GuildID, "err", err)
 			}
 		})
 	}
+}
+
+// leave forgets a server skua isn't in any more.
+func (m *Module) leave(ctx context.Context, guild snowflake.ID) error {
+	m.mu.Lock()
+	delete(m.set, guild)
+	m.mu.Unlock()
+	return m.book.dropGuild(ctx, guild)
 }
 
 // left forgets a member who left a server.
@@ -435,6 +438,21 @@ func (m *Module) run(r rest.Rest) {
 func (m *Module) sweep(ctx context.Context, r rest.Rest) error {
 	if err := m.book.sweep(ctx, m.now()); err != nil {
 		return err
+	}
+	// A server skua was removed from while she was down sends no event, so
+	// each is asked after. Only Discord saying it isn't hers counts as gone.
+	guilds, err := m.book.guilds(ctx)
+	if err != nil {
+		return err
+	}
+	for _, g := range guilds {
+		_, err := r.GetGuild(g, false, rest.WithCtx(ctx))
+		if rest.IsJSONErrorCode(err, rest.JSONErrorCodeUnknownGuild, rest.JSONErrorCodeMissingAccess) {
+			err = m.leave(ctx, g)
+		}
+		if err != nil {
+			return fmt.Errorf("lovebird: checking skua is still in a server: %w", err)
+		}
 	}
 	all, err := m.book.everyone(ctx)
 	if err != nil {
