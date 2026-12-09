@@ -12,6 +12,7 @@ Written 2026-10-02. Read this with `CLAUDE.md` and `SPEC.md`.
 | `feat/pp-open-warm` | Launch M1 (draft until 11-02, merge after M0 #186): a one-shot "open /pp to everyone" switch on /help, the warm side (+10% labour for a member's first 14 days, first day read from the ledger), and a second, good talk quest on a first deal. Balance 0.14.0. |
 | `feat/count-boards` | Milestone 14: `/count` (the run, rank and title, the month and all time boards, proofs) and `/recount`, on the counting channels merged in #250. Next: a live benchmark against the Counting bot, and pruning `count_log` once it grows. |
 | `feat/marquee-wrap` | Milestone 15, PR 2: attendance from voice, the wrap card and half-star ratings, the enjoyer role and streak, `/movie log` and `/movie history`, the calendar file, following event edits made in discord. Nights merged in #256. Next: letterboxd diaries; votes. |
+| `feat/lovebird` | Milestone 16, `/lovebird`: dating in one server, sealed at rest. Not run against Discord yet. `docs/lovebird.md` lists what its keeper does before it is switched on. |
 | `feat/notify` | Milestone 8, `/notify`: creator alerts for youtube, x, tiktok, twitch and kick. Not yet run against Discord. |
 
 ## What M0 did

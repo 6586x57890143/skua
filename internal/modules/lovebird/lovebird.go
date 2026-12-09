@@ -1,0 +1,460 @@
+// Package lovebird is /lovebird: dating inside one server, for adults who
+// opt in. A profile is answers, three eggs of which one is planted, and
+// photos that stay pixel art until the viewer calls the planted egg or the
+// two match. Nobody learns who liked them unless they liked them back.
+//
+// It holds what people would least like to see leaked, so everything they
+// tell it is sealed before it reaches the database (store.go), nothing they
+// tell it is ever logged, and custom IDs carry only random profile ids.
+package lovebird
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/disgoorg/disgo/bot"
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/disgo/gateway"
+	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
+
+	"github.com/6586x57890143/skua/internal/brand"
+	"github.com/6586x57890143/skua/internal/core"
+	"github.com/6586x57890143/skua/internal/filter"
+	"github.com/6586x57890143/skua/internal/guard"
+	"github.com/6586x57890143/skua/internal/intents"
+	"github.com/6586x57890143/skua/internal/vault"
+)
+
+// Name is the module's, which main makes opt-in.
+const Name = "lovebird"
+
+// id leads every component's custom ID, form every modal's.
+const (
+	id   = "lovebird"
+	form = "lovebird-form"
+)
+
+// Config is what lovebird can't run without.
+type Config struct {
+	// Keys are the vault's master keys, newest first.
+	Keys string
+	// Keeper and Contact are who answers for the data and where to write,
+	// as the privacy notice gives them.
+	Keeper, Contact string
+}
+
+func FromEnv() Config {
+	return Config{
+		Keys:    os.Getenv("SKUA_LOVEBIRD_KEYS"),
+		Keeper:  strings.TrimSpace(os.Getenv("SKUA_LOVEBIRD_KEEPER")),
+		Contact: strings.TrimSpace(os.Getenv("SKUA_LOVEBIRD_CONTACT")),
+	}
+}
+
+// Configured is whether anyone meant to run it.
+func (c Config) Configured() bool { return c.Keys != "" || c.Keeper != "" || c.Contact != "" }
+
+// settings is a server's lovebird: the age-restricted channel it lives in
+// and the staff channel its reports go to. It's shut until both are set.
+type settings struct{ channel, mods snowflake.ID }
+
+func (s settings) ready() bool { return s.channel != 0 && s.mods != 0 }
+
+type Module struct {
+	log    *slog.Logger
+	guard  *guard.Guard
+	book   *book
+	filter *filter.Filter
+	cfg    Config
+	now    func() time.Time
+	pick   func(n int) int
+	// Admin is the router's rule, checked again on every admin control.
+	Admin func(discord.Interaction) bool
+
+	boot sync.Once
+	// darkroom lets one photo be decoded at a time: a big one takes 100 MB.
+	darkroom chan struct{}
+
+	mu  sync.Mutex
+	set map[snowflake.ID]settings
+}
+
+// New is lovebird on db. It refuses to run half configured, or at a log
+// level where disgo writes whole messages, profiles among them, to the log.
+func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, cfg Config) (*Module, error) {
+	if cfg.Keeper == "" || cfg.Contact == "" {
+		return nil, errors.New("lovebird: SKUA_LOVEBIRD_KEEPER and SKUA_LOVEBIRD_CONTACT have to say who answers for the data")
+	}
+	if log.Enabled(ctx, slog.LevelDebug) {
+		return nil, errors.New("lovebird: won't run with SKUA_LOG_LEVEL=debug, which logs every message's content")
+	}
+	v, err := vault.New(cfg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	m := &Module{
+		log: log, guard: g, book: &book{db: db, vault: v}, filter: filter.Default(), cfg: cfg, now: time.Now, pick: rand.IntN,
+		darkroom: make(chan struct{}, 1), set: map[snowflake.ID]settings{},
+	}
+	if m.set, err = m.book.settings(ctx); err != nil {
+		return nil, err
+	}
+	// Opening every profile also proves the keys are the right ones before
+	// anyone is told their profile doesn't exist.
+	n, err := m.book.rotate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		log.Info("lovebird: profiles moved to the new master key", "count", n)
+	}
+	return m, nil
+}
+
+func (*Module) Name() string { return "lovebird" }
+
+// Want is guilds; with members granted too, a profile goes the moment its
+// member leaves rather than at the next sweep.
+func (*Module) Want() intents.Want {
+	return intents.Want{Required: gateway.IntentGuilds, Optional: gateway.IntentGuildMembers}
+}
+
+// Perms is a report's card in the staff channel. The rest is replies.
+func (*Module) Perms() discord.Permissions {
+	return discord.PermissionViewChannel | discord.PermissionSendMessages | discord.PermissionEmbedLinks
+}
+
+func (*Module) Help() core.Help {
+	return core.Help{
+		Color: brand.ColorLove,
+		Line:  "dating in this server, for adults who opt in",
+		About: "run /lovebird in its channel to build a nest: a couple of answers, up to four photos and three eggs, which are things about you where one is a cuckoo's, planted and false. then she deals you a few people a day. their photos are pixel art until you call the cuckoo's egg or the two of you match. like someone and they never know unless they like you back, and then you both get each other's name. pass on someone and once a day she can steal one back for you, since stealing is what skuas do.\n\nit's for people 18 and over, only you can see your cards, and only people with an open nest in this server can be dealt yours. what you tell it is encrypted before it's stored, with a key of its own for every profile. privacy, in /lovebird, has the whole notice, a copy of everything kept about you and the button that erases it.\n\nan admin picks an age-restricted channel for it and a staff channel for reports on this page; it stays shut until both are set",
+	}
+}
+
+func (m *Module) Commands() []core.Command {
+	return []core.Command{
+		{
+			Create: discord.SlashCommandCreate{
+				Name: "lovebird", Description: "dating in this server, 18 and over", NSFW: new(true),
+				Contexts: []discord.InteractionContextType{discord.InteractionContextTypeGuild},
+			},
+			Tier: core.Public,
+			Run: func(ctx context.Context, e *events.ApplicationCommandInteractionCreate) error {
+				v := visitor{e, func(s screen) error { return e.CreateMessage(s.create(), rest.WithCtx(ctx)) }, nil}
+				return m.enter(ctx, v, m.home)
+			},
+		},
+		{
+			Create: discord.SlashCommandCreate{
+				Name: "lovebird-unbar", Description: "let someone back into lovebird",
+				Contexts: []discord.InteractionContextType{discord.InteractionContextTypeGuild},
+				Options:  []discord.ApplicationCommandOption{discord.ApplicationCommandOptionUser{Name: "member", Description: "who", Required: true}},
+			},
+			Tier: core.Admin,
+			Run:  m.unbar,
+		},
+	}
+}
+
+func (m *Module) Components() []core.Component { return []core.Component{{ID: id, Run: m.press}} }
+func (m *Module) Modals() []core.Modal         { return []core.Modal{{ID: form, Run: m.submit}} }
+
+func (m *Module) settingsOf(guild snowflake.ID) settings {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.set[guild]
+}
+
+// visitor is one interaction: show puts a screen where the member is
+// looking, ask opens a form (nil where Discord won't take one).
+type visitor struct {
+	discord.Interaction
+	show func(screen) error
+	ask  func(discord.ModalCreate) error
+}
+
+// enter is the door every member's interaction comes through: a server
+// that's set up, its own channel, still age-restricted, and a member who
+// isn't barred. p is nil for someone with no profile.
+func (m *Module) enter(ctx context.Context, v visitor, then func(context.Context, visitor, *profile) error) error {
+	if v.GuildID() == nil {
+		return core.Tell("lovebird only works in a server")
+	}
+	guild, user := *v.GuildID(), v.User().ID
+	s := m.settingsOf(guild)
+	if !s.ready() {
+		return core.Tell("lovebird isn't set up here yet; an admin can do it on its /help page")
+	}
+	ch := v.Channel()
+	if ch.MessageChannel == nil || ch.ID() != s.channel {
+		return core.Tell("lovebird lives in <#" + s.channel.String() + ">; run it there")
+	}
+	if c, ok := ch.MessageChannel.(discord.GuildMessageChannel); !ok || !c.NSFW() {
+		return core.Tell("this channel isn't age-restricted any more, so lovebird is shut until an admin fixes that")
+	}
+	barred, err := m.book.barred(ctx, guild, user, m.now())
+	if err != nil {
+		return err
+	}
+	if barred {
+		return core.Tell("lovebird is closed to you in this server; an admin can look at it if that's a mistake")
+	}
+	p, err := m.book.mine(ctx, guild, user)
+	if err != nil && !errors.Is(err, errNone) {
+		return err
+	}
+	if p != nil {
+		if err := m.book.touch(ctx, p.id, m.now()); err != nil {
+			return err
+		}
+	}
+	return then(ctx, v, p)
+}
+
+// press is every button and select: "lovebird:<verb>[:<profile>[:<arg>]]".
+func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate) error {
+	parts := append(strings.Split(e.Data.CustomID(), ":"), "", "", "")
+	verb, arg, extra := parts[1], parts[2], parts[3]
+	switch verb {
+	case "set":
+		return m.setting(ctx, e, arg)
+	case "review", "clear", "remove":
+		return m.moderate(ctx, e, verb, arg)
+	}
+	if d, ok := e.Data.(discord.StringSelectMenuInteractionData); ok {
+		if len(d.Values) != 1 {
+			return errOld
+		}
+		arg = d.Values[0]
+	}
+	v := visitor{e, func(s screen) error { return e.UpdateMessage(s.update(), rest.WithCtx(ctx)) },
+		func(f discord.ModalCreate) error { return e.Modal(f, rest.WithCtx(ctx)) }}
+	return m.enter(ctx, v, func(ctx context.Context, v visitor, p *profile) error {
+		// What works without a profile, or with one whose owner hasn't
+		// agreed to the notice as it now reads.
+		switch verb {
+		case "home":
+			return m.home(ctx, v, p)
+		case "notice":
+			return v.show(m.notice(p))
+		case "join":
+			return v.ask(joinForm())
+		}
+		if p == nil {
+			return m.home(ctx, v, nil)
+		}
+		switch verb {
+		case "privacy":
+			return v.show(m.privacy(p))
+		case "export":
+			return m.export(ctx, e, p)
+		case "erase":
+			return v.show(eraseScreen())
+		case "erased":
+			return m.erase(ctx, v, p)
+		}
+		if p.Agreed != noticeVersion {
+			return m.home(ctx, v, p)
+		}
+		switch verb {
+		case "nest":
+			return m.nest(ctx, v, p, "")
+		case "edit":
+			return v.ask(editForm(p, arg))
+		case "preview":
+			return m.preview(ctx, v, p)
+		case "open", "pause":
+			return m.flip(ctx, v, p, verb == "open")
+		case "nudge":
+			p.Nudge = !p.Nudge
+			if err := m.book.save(ctx, p); err != nil {
+				return err
+			}
+			return m.nest(ctx, v, p, "")
+		case "deck":
+			return m.deck(ctx, v, p, "")
+		case "steal":
+			return m.steal(ctx, v, p)
+		case "matches":
+			return m.matches(ctx, v, p, "")
+		}
+		// The rest is about somebody else, whom p must have been dealt.
+		other, c, err := m.met(ctx, p, arg)
+		if err != nil {
+			return err
+		}
+		switch verb {
+		case "guess":
+			return m.guess(ctx, v, p, other, c, extra)
+		case "like":
+			return v.ask(likeForm(other))
+		case "pass":
+			return m.pass(ctx, v, p, c)
+		case "match":
+			return m.showMatch(ctx, v, p, other, c)
+		case "unmatch":
+			return m.unmatch(ctx, v, p, other)
+		case "safety":
+			return v.ask(safetyForm(other))
+		}
+		return errOld
+	})
+}
+
+// submit is every form: "lovebird-form:<what>[:<arg>]".
+func (m *Module) submit(ctx context.Context, e *events.ModalSubmitInteractionCreate) error {
+	parts := append(strings.Split(e.Data.CustomID, ":"), "", "")
+	what, arg := parts[1], parts[2]
+	v := visitor{e, func(s screen) error { return e.UpdateMessage(s.update(), rest.WithCtx(ctx)) }, nil}
+	return m.enter(ctx, v, func(ctx context.Context, v visitor, p *profile) error {
+		if what == "join" {
+			return m.join(ctx, v, p, e.Data)
+		}
+		if p == nil || p.Agreed != noticeVersion {
+			return m.home(ctx, v, p)
+		}
+		switch what {
+		case "basics":
+			return m.basics(ctx, v, p, e.Data)
+		case "answer":
+			return m.answer(ctx, v, p, e.Data, arg)
+		case "eggs":
+			return m.lay(ctx, v, p, e.Data)
+		case "photos":
+			return m.photos(ctx, e, p)
+		}
+		other, c, err := m.met(ctx, p, arg)
+		if err != nil {
+			return err
+		}
+		switch what {
+		case "like":
+			return m.like(ctx, e, v, p, other, c)
+		case "safety":
+			return m.report(ctx, e, v, p, other)
+		}
+		return errOld
+	})
+}
+
+var (
+	errOld  = core.Tell("that's from an older skua; run /lovebird again")
+	errGone = core.Tell("they're not in the deck any more; run /lovebird again")
+)
+
+// met is somebody p was dealt, and the card. A profile p was never dealt,
+// one that's erased and one that's blocked all read the same.
+func (m *Module) met(ctx context.Context, p *profile, arg string) (*profile, *card, error) {
+	other, ok := parseID(arg)
+	if !ok {
+		return nil, nil, errOld
+	}
+	c, err := m.book.card(ctx, p, other)
+	if errors.Is(err, errNone) {
+		return nil, nil, errGone
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	o, err := m.book.byID(ctx, p.guild, other)
+	if errors.Is(err, errNone) {
+		return nil, nil, errGone
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	set, err := m.book.blocks(ctx, p.guild)
+	if err != nil {
+		return nil, nil, err
+	}
+	if m.book.blocked(set, p.guild, p.User, o.User) {
+		return nil, nil, errGone
+	}
+	return o, c, nil
+}
+
+// OnEvent starts the daily sweep once skua is up, and forgets whoever
+// leaves and any server skua does.
+func (m *Module) OnEvent(ev bot.Event) {
+	switch e := ev.(type) {
+	case *events.Ready:
+		m.boot.Do(func() { go m.run(e.Client().Rest) })
+	case *events.GuildMemberLeave:
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		p, err := m.book.mine(ctx, e.GuildID, e.User.ID)
+		if err == nil {
+			err = m.forget(ctx, p)
+		}
+		if err != nil && !errors.Is(err, errNone) {
+			m.log.Warn("lovebird: forgetting a member who left; the sweep tries again", "guild", e.GuildID, "err", err)
+		}
+	case *events.GuildLeave:
+		m.mu.Lock()
+		delete(m.set, e.GuildID)
+		m.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := m.book.dropGuild(ctx, e.GuildID); err != nil {
+			m.log.Error("lovebird: forgetting a server", "guild", e.GuildID, "err", err)
+		}
+	}
+}
+
+// run sweeps at boot and once a day after, whatever server has lovebird
+// switched off: what's kept is still kept, and still has an end.
+func (m *Module) run(r rest.Rest) {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		if err := m.sweep(ctx, r); err != nil {
+			m.log.Error("lovebird: the daily sweep", "err", err)
+		}
+		cancel()
+		time.Sleep(24 * time.Hour)
+	}
+}
+
+func (m *Module) sweep(ctx context.Context, r rest.Rest) error {
+	if err := m.book.sweep(ctx, m.now()); err != nil {
+		return err
+	}
+	all, err := m.book.everyone(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range all {
+		_, err := r.GetMember(p.guild, p.User, rest.WithCtx(ctx))
+		// Only Discord saying this member isn't there counts as gone.
+		if rest.IsJSONErrorCode(err, rest.JSONErrorCodeUnknownMember, rest.JSONErrorCodeUnknownUser) {
+			if err := m.forget(ctx, p); err != nil {
+				return err
+			}
+		} else if guard.Struggling(err) || ctx.Err() != nil {
+			return errors.New("lovebird: discord stopped answering partway through checking who left")
+		}
+	}
+	return nil
+}
+
+// barAfterHeld is how long someone who erases or leaves while a moderator
+// holds their profile stays out, so neither is a way round a report.
+const barAfterHeld = 90 * 24 * time.Hour
+
+// forget erases p.
+func (m *Module) forget(ctx context.Context, p *profile) error {
+	if p.state == held {
+		if err := m.book.bar(ctx, p.guild, p.User, m.now().Add(barAfterHeld)); err != nil {
+			return err
+		}
+	}
+	return m.book.erase(ctx, p.id)
+}

@@ -44,6 +44,7 @@ import (
 	"github.com/6586x57890143/skua/internal/modules/forever"
 	"github.com/6586x57890143/skua/internal/modules/games"
 	"github.com/6586x57890143/skua/internal/modules/help"
+	"github.com/6586x57890143/skua/internal/modules/lovebird"
 	"github.com/6586x57890143/skua/internal/modules/marquee"
 	"github.com/6586x57890143/skua/internal/modules/notify"
 	"github.com/6586x57890143/skua/internal/modules/pace"
@@ -155,6 +156,7 @@ func run(log *slog.Logger) error {
 	toggles.OptIn(pace.Name)
 	toggles.OptIn(fix.Name)
 	toggles.OptIn(forever.Name)
+	toggles.OptIn(lovebird.Name)
 	pacer := pace.New(func(guild snowflake.ID) bool { return toggles.On(guild, pace.Name) })
 	// check answers cygnet from purge's index, so purge exists before the
 	// link too, and a server opts in to it.
@@ -352,6 +354,16 @@ func run(log *slog.Logger) error {
 	// remind keeps every reminder in the database, so it runs only with one.
 	if purgeDB != nil {
 		all = append(all, remind.New(log, g, purgeDB, func(i discord.Interaction) bool { return router.Admin(i) }))
+	}
+	// lovebird keeps people's profiles sealed in the database, so it runs
+	// only with one, its own keys and somebody named to answer for it.
+	if cfg := lovebird.FromEnv(); purgeDB != nil && cfg.Configured() {
+		if lb, err := lovebird.New(ctx, log, g, purgeDB, cfg); err != nil {
+			log.Error("lovebird is off: it couldn't start", "err", err)
+		} else {
+			lb.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
+			all = append(all, lb)
+		}
 	}
 	// marquee keeps its nights in the database and its films come from
 	// TMDB, so it runs only with both; without a key it isn't offered.

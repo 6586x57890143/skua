@@ -1,0 +1,268 @@
+package lovebird
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
+
+	"github.com/6586x57890143/skua/internal/brand"
+	"github.com/6586x57890143/skua/internal/core"
+	"github.com/6586x57890143/skua/internal/guard"
+)
+
+// reasons are what a member can say is wrong. "block" reports nothing.
+var reasons = []choice{
+	{"block", "nothing's wrong, just keep us apart"},
+	{"minor", "they're under 18"},
+	{"photos", "those photos aren't of them"},
+	{"explicit", "something sexual or graphic"},
+	{"harassment", "they're harassing me or someone else"},
+	{"other", "something else"},
+}
+
+// grave is what hides a profile on one member's word until a moderator has
+// looked; anything else takes holdAt members.
+var grave = map[string]bool{"minor": true, "photos": true, "explicit": true}
+
+const holdAt = 2
+
+func safetyForm(o *profile) discord.ModalCreate {
+	return modal("block or report", "safety:"+o.id.String(),
+		labelled("what's going on?", "any of these keeps you two apart here; they aren't told", radios("reason", reasons, "", true)),
+		labelled("anything a moderator should know", "they see this, not who wrote it", input("note", "", "", maxNote, discord.TextInputStyleParagraph, false)),
+	)
+}
+
+func (m *Module) report(ctx context.Context, e *events.ModalSubmitInteractionCreate, v visitor, p, o *profile) error {
+	reason := chosen(e.Data, "reason", reasons)
+	if reason == "" {
+		return core.Tell("say what's going on")
+	}
+	// Apart first: whatever fails after this, they're safe from each other.
+	if err := m.sever(ctx, p, o); err != nil {
+		return err
+	}
+	lead := "✓ blocked; you won't see each other here again"
+	if reason != "block" {
+		// Kept as written: a report quoting a slur has to be able to.
+		note := strings.TrimSpace(e.Data.Text("note"))
+		if r := []rune(note); len(r) > maxNote {
+			note = string(r[:maxNote])
+		}
+		n, err := m.book.file(ctx, o, p.User, reason, note, m.now())
+		if err != nil {
+			return fmt.Errorf("%w: %w", core.Tell("you're blocked from each other, but the report didn't go through; tell an admin"), err)
+		}
+		hold := grave[reason] || n >= holdAt
+		if hold {
+			if err := m.book.setState(ctx, o.id, held); err != nil {
+				return err
+			}
+		}
+		lead = "✓ reported and blocked; a moderator will look at it"
+		if err := m.alert(ctx, e.Client().Rest, o, reason, n, hold); err != nil {
+			m.log.Error("lovebird: a report didn't reach the staff channel", "guild", o.guild, "err", err)
+			lead = "✓ reported and blocked, but skua couldn't post in the staff channel; tell an admin there's a report waiting"
+		}
+	}
+	if p.state != open {
+		return m.matches(ctx, v, p, lead)
+	}
+	return m.deck(ctx, v, p, lead)
+}
+
+// alert tells the staff channel there's something to look at and nothing
+// about who: a channel keeps its history, and a profile shouldn't be in it.
+func (m *Module) alert(ctx context.Context, r rest.Rest, o *profile, reason string, n int, hold bool) error {
+	if err := m.guard.Allow(o.guild, guard.MessageSend); err != nil {
+		return err
+	}
+	state := "still in the deck"
+	if hold {
+		state = "hidden for now"
+	}
+	embed, files := brand.Embed(brand.ColorWarn, "lovebird: a profile was reported", "")
+	inline := true
+	embed.Fields = []discord.EmbedField{
+		{Name: "profile", Value: state, Inline: &inline}, {Name: "reports", Value: strconv.Itoa(n), Inline: &inline}, {Name: "reason", Value: label(reasons, reason)},
+	}
+	embed.Footer = &discord.EmbedFooter{Text: "lovebird · open it only if you're going to deal with it"}
+	_, err := r.CreateMessage(m.settingsOf(o.guild).mods, discord.MessageCreate{
+		Embeds: []discord.Embed{embed}, Files: files, AllowedMentions: core.NoPings(),
+		Components: []discord.LayoutComponent{discord.NewActionRow(discord.NewPrimaryButton("review", custom("review", o.id.String())))},
+	}, rest.WithCtx(ctx))
+	m.guard.Done(o.guild, err)
+	return err
+}
+
+// moderate is an admin dealing with a report. A profile opens only while
+// it has one, and every look is logged by who looked.
+func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCreate, verb, arg string) error {
+	if e.GuildID() == nil || m.Admin == nil || !m.Admin(e) {
+		return core.Tell("only this server's admins can look at a report")
+	}
+	pid, ok := parseID(arg)
+	if !ok {
+		return errOld
+	}
+	o, err := m.book.byID(ctx, *e.GuildID(), pid)
+	if errors.Is(err, errNone) {
+		return core.Tell("that profile is gone")
+	}
+	if err != nil {
+		return err
+	}
+	if o.User == e.User().ID {
+		return core.Tell("that one's about you; another admin has to look at it")
+	}
+	list, err := m.book.reports(ctx, o)
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		return core.Tell("that report has been dealt with")
+	}
+	m.log.Info("lovebird: a moderator on a report", "guild", o.guild, "profile", o.id.String(), "moderator", e.User().ID, "did", verb)
+	switch verb {
+	case "clear":
+		if o.state == held {
+			// They open it again themselves.
+			if err := m.book.setState(ctx, o.id, paused); err != nil {
+				return err
+			}
+		}
+		if err := m.book.settle(ctx, o.id); err != nil {
+			return err
+		}
+		return e.UpdateMessage(page("report", "✓ cleared. if it was hidden, they can open it again from their nest").update(), rest.WithCtx(ctx))
+	case "remove":
+		// Barred before erased, so a failure between leaves them out.
+		if err := m.book.bar(ctx, o.guild, o.User, m.now().AddDate(2, 0, 0)); err != nil {
+			return err
+		}
+		if err := m.book.erase(ctx, o.id); err != nil {
+			return err
+		}
+		return e.UpdateMessage(page("report", "✓ erased, and <@"+o.User.String()+"> can't join again for two years\n-# /lovebird-unbar undoes that. if someone may be under 18 or in danger, report it to discord as well").update(), rest.WithCtx(ctx))
+	}
+	photos, err := m.book.photos(ctx, o, true)
+	if err != nil {
+		return err
+	}
+	s := page("report", "this is <@"+o.User.String()+">")
+	s.color = brand.ColorWarn
+	var t strings.Builder
+	for i, r := range list {
+		if i == 5 {
+			fmt.Fprintf(&t, "-# and %d more\n", len(list)-i)
+			break
+		}
+		t.WriteString("▸ " + label(reasons, r.reason) + "\n")
+		if r.note != "" {
+			t.WriteString("> " + strings.ReplaceAll(plain(r.note), "\n", "\n> ") + "\n")
+		}
+	}
+	s.text(strings.TrimSuffix(t.String(), "\n"))
+	s.gallery(photos, true, true) // a reported picture opens only on purpose
+	s.who(o)
+	if o.laid() {
+		s.told(o)
+	}
+	s.add(discord.NewActionRow(discord.NewSuccessButton("nothing wrong", custom("clear", arg)), discord.NewDangerButton("erase and bar", custom("remove", arg))))
+	return e.CreateMessage(s.create(), rest.WithCtx(ctx))
+}
+
+func (m *Module) unbar(ctx context.Context, e *events.ApplicationCommandInteractionCreate) error {
+	if e.GuildID() == nil {
+		return core.Tell("that only works in a server")
+	}
+	u := e.SlashCommandInteractionData().User("member")
+	was, err := m.book.unbar(ctx, *e.GuildID(), u.ID)
+	if err != nil {
+		return err
+	}
+	text := "they weren't barred from lovebird"
+	if was {
+		m.log.Info("lovebird: a bar lifted", "guild", *e.GuildID(), "moderator", e.User().ID)
+		text = "✓ <@" + u.ID.String() + "> can join lovebird again"
+	}
+	return e.CreateMessage(page("", text).create(), rest.WithCtx(ctx))
+}
+
+// Report is this server's lovebird for its admins: where it lives, and
+// never how many use it, which in a small server is as good as who.
+func (m *Module) Report(guild snowflake.ID) core.Report {
+	s := m.settingsOf(guild)
+	menu := func(key, hint string, at snowflake.ID) discord.ContainerSubComponent {
+		c := discord.ChannelSelectMenuComponent{CustomID: custom("set", key), Placeholder: hint, ChannelTypes: []discord.ChannelType{discord.ChannelTypeGuildText}, MinValues: new(0), MaxValues: 1}
+		if at != 0 {
+			c.DefaultValues = []discord.SelectMenuDefaultValue{discord.NewSelectMenuDefaultChannel(at)}
+		}
+		return discord.NewActionRow(c)
+	}
+	r := core.Report{Controls: []discord.ContainerSubComponent{
+		menu("channel", "its channel, which has to be age-restricted", s.channel), menu("mods", "where reports go, for staff only", s.mods),
+	}}
+	if !s.ready() {
+		r.Notes = append(r.Notes, "-# shut until it has an age-restricted channel and a staff channel: pick them below")
+		return r
+	}
+	r.Rows = [][2]string{{"channel", "<#" + s.channel.String() + ">"}, {"reports", "<#" + s.mods.String() + ">"}}
+	return r
+}
+
+func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCreate, what string) error {
+	if e.GuildID() == nil || m.Admin == nil || !m.Admin(e) {
+		return core.Tell("only this server's admins can change that")
+	}
+	d, ok := e.Data.(discord.ChannelSelectMenuInteractionData)
+	if !ok || what != "channel" && what != "mods" {
+		return errOld
+	}
+	guild := *e.GuildID()
+	var picked snowflake.ID
+	if len(d.Values) == 1 {
+		picked = d.Values[0]
+		ch, err := e.Client().Rest.GetChannel(picked, rest.WithCtx(ctx))
+		if err != nil {
+			return fmt.Errorf("%w: %w", core.Tell("skua can't see that channel; let her in and pick it again"), err)
+		}
+		text, ok := ch.(discord.GuildTextChannel)
+		if !ok || text.GuildID() != guild {
+			return core.Tell("pick a text channel in this server")
+		}
+		if what == "channel" && !text.NSFW() {
+			return core.Tell("that channel isn't age-restricted; turn that on in its settings first, then pick it again")
+		}
+		// The everyone role has the server's own ID.
+		if all, ok := text.PermissionOverwrites().Role(guild); what == "mods" && (!ok || !all.Deny.Has(discord.PermissionViewChannel)) {
+			return core.Tell("everyone can see that channel; pick one only staff can")
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, said := m.set[guild], "✓ reports go to <#"+picked.String()+">"
+	if what == "mods" {
+		s.mods = picked
+	} else {
+		s.channel, said = picked, "✓ lovebird lives in <#"+picked.String()+">"
+	}
+	if err := m.book.saveSettings(ctx, guild, s); err != nil {
+		return err
+	}
+	m.set[guild] = s
+	switch {
+	case picked == 0:
+		said = "✓ lovebird is shut until both channels are set"
+	case !s.ready():
+		said += "\n-# it's shut until both channels are set"
+	}
+	return e.CreateMessage(page("settings", said).create(), rest.WithCtx(ctx))
+}

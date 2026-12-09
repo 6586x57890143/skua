@@ -1,0 +1,561 @@
+package lovebird
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/disgoorg/snowflake/v2"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/6586x57890143/skua/internal/core"
+	"github.com/6586x57890143/skua/internal/vault"
+)
+
+// DB is the slice of a pool lovebird uses.
+type DB interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// How long things are kept, in days.
+const (
+	hideAfter  = 30  // away this long, a profile isn't dealt
+	eraseAfter = 90  // and this long, it's erased
+	cardLife   = 60  // a like, a pass or a match
+	blockLife  = 730 // a block, past both profiles
+)
+
+// book is the store: sealed on the way in, opened on the way out. Nothing
+// opened is kept in memory past the call that asked.
+type book struct {
+	db    DB
+	vault *vault.Vault
+}
+
+type profileID []byte
+
+func (id profileID) String() string { return base64.RawURLEncoding.EncodeToString(id) }
+
+func parseID(s string) (profileID, bool) {
+	id, err := base64.RawURLEncoding.DecodeString(s)
+	return id, err == nil && len(id) == 16
+}
+
+// profile is one opened. sealed is its body as read, which a save must
+// still find.
+type profile struct {
+	body
+	id     profileID
+	guild  snowflake.ID
+	state  string
+	key    *vault.Key
+	sealed []byte
+	stale  bool // kept under an older master key
+}
+
+// errNone is nobody found.
+var errNone = errors.New("lovebird: no such profile")
+
+var errMoved = core.Tell("your profile changed while you were doing that; run /lovebird again")
+
+const profileCols = `id, guild_id, tag, key, body, state`
+
+func (b *book) tags(guild, user snowflake.ID) [][]byte {
+	return b.vault.Tags("member", uint64(guild), uint64(user))
+}
+
+// scan opens one row. A row whose sealed member doesn't match its tag was
+// tampered with, and is refused.
+func (b *book) scan(row pgx.Row) (p *profile, stale bool, err error) {
+	p = &profile{}
+	var g int64
+	var tag, key []byte
+	if err := row.Scan(&p.id, &g, &tag, &key, &p.sealed, &p.state); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = errNone
+		}
+		return nil, false, err
+	}
+	p.guild = snowflake.ID(g)
+	if p.key, stale, err = b.vault.Unwrap(p.id, key); err != nil {
+		return nil, false, err
+	}
+	raw, err := p.key.Open("body", p.sealed)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := json.Unmarshal(raw, &p.body); err != nil {
+		return nil, false, errors.New("lovebird: a body isn't json") // never the json itself
+	}
+	tags := b.tags(p.guild, p.User)
+	for _, t := range tags {
+		if bytes.Equal(t, tag) {
+			return p, stale || !bytes.Equal(t, tags[0]), nil
+		}
+	}
+	return nil, false, vault.ErrSealed
+}
+
+// mine is a member's own profile in a server, or errNone.
+func (b *book) mine(ctx context.Context, guild, user snowflake.ID) (*profile, error) {
+	p, _, err := b.scan(b.db.QueryRow(ctx, `select `+profileCols+` from lovebird_profile where guild_id = $1 and tag = any($2)`, int64(guild), b.tags(guild, user)))
+	return p, err
+}
+
+// byID is a profile in guild by its random id.
+func (b *book) byID(ctx context.Context, guild snowflake.ID, id profileID) (*profile, error) {
+	p, _, err := b.scan(b.db.QueryRow(ctx, `select `+profileCols+` from lovebird_profile where guild_id = $1 and id = $2`, int64(guild), []byte(id)))
+	return p, err
+}
+
+// create starts a member's profile with the notice they agreed to.
+func (b *book) create(ctx context.Context, guild, user snowflake.ID, now time.Time) (*profile, error) {
+	p := &profile{id: make([]byte, 16), guild: guild, state: draft, body: body{User: user, Agreed: noticeVersion, On: now.UTC().Truncate(time.Second)}}
+	rand.Read(p.id)
+	var key []byte
+	var err error
+	if p.key, key, err = b.vault.NewKey(p.id); err != nil {
+		return nil, err
+	}
+	if p.sealed, err = seal(p.key, "body", p.body); err != nil {
+		return nil, err
+	}
+	tag, err := b.db.Exec(ctx, `insert into lovebird_profile (id, guild_id, tag, key, body, seen_on) values ($1, $2, $3, $4, $5, $6) on conflict do nothing`,
+		[]byte(p.id), int64(guild), b.tags(guild, user)[0], key, p.sealed, day(now))
+	if err == nil && tag.RowsAffected() == 0 {
+		return b.mine(ctx, guild, user) // two presses at once
+	}
+	return p, err
+}
+
+// save keeps p's body, and its state unless a moderator holds it. It's
+// refused if the body isn't the one p was read with.
+func (b *book) save(ctx context.Context, p *profile) error {
+	if p.state == open && !p.ready() {
+		p.state = draft
+	}
+	next, err := seal(p.key, "body", p.body)
+	if err != nil {
+		return err
+	}
+	err = b.db.QueryRow(ctx, `update lovebird_profile set body = $3, state = case when state = 'held' then state else $4 end where id = $1 and body = $2 returning state`,
+		[]byte(p.id), p.sealed, next, p.state).Scan(&p.state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errMoved
+	}
+	if err == nil {
+		p.sealed = next
+	}
+	return err
+}
+
+func (b *book) setState(ctx context.Context, id profileID, state string) error {
+	_, err := b.db.Exec(ctx, `update lovebird_profile set state = $2 where id = $1`, []byte(id), state)
+	return err
+}
+
+func (b *book) touch(ctx context.Context, id profileID, now time.Time) error {
+	_, err := b.db.Exec(ctx, `update lovebird_profile set seen_on = $2 where id = $1 and seen_on < $2`, []byte(id), day(now))
+	return err
+}
+
+// erase is gone for good: the profile and its key, and by cascade its
+// photos, its cards both ways and the reports on it.
+func (b *book) erase(ctx context.Context, id profileID) error {
+	_, err := b.db.Exec(ctx, `delete from lovebird_profile where id = $1`, []byte(id))
+	return err
+}
+
+// pool is every profile in guild that could be dealt today.
+//
+// ponytail: opens every open profile in the server per deal, about 2 us
+// each; keep a sealed index by preference if a server passes 10,000.
+func (b *book) pool(ctx context.Context, guild snowflake.ID, now time.Time) ([]*profile, error) {
+	rows, err := b.db.Query(ctx, `select `+profileCols+` from lovebird_profile where guild_id = $1 and state = 'open' and seen_on > $2`, int64(guild), day(now).AddDate(0, 0, -hideAfter))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*profile
+	for rows.Next() {
+		p, _, err := b.scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// photo is one picture, clear and as pixel art, both JPEG or PNG bytes.
+type photo struct{ image, pixels []byte }
+
+func photoSlot(kind string, i int) string { return fmt.Sprintf("%s:%d", kind, i) }
+
+// setPhotos replaces every photo in one statement, so a failure leaves the
+// old ones.
+func (b *book) setPhotos(ctx context.Context, p *profile, photos []photo) error {
+	slots, images, pixels := []int16{}, [][]byte{}, [][]byte{}
+	for i, ph := range photos {
+		slots = append(slots, int16(i))
+		images = append(images, p.key.Seal(photoSlot("image", i), ph.image))
+		pixels = append(pixels, p.key.Seal(photoSlot("pixels", i), ph.pixels))
+	}
+	_, err := b.db.Exec(ctx, `with gone as (delete from lovebird_photo where profile = $1 and slot >= cardinality($2::smallint[]))
+		insert into lovebird_photo (profile, slot, image, pixels) select $1, * from unnest($2::smallint[], $3::bytea[], $4::bytea[])
+		on conflict (profile, slot) do update set image = excluded.image, pixels = excluded.pixels`, []byte(p.id), slots, images, pixels)
+	return err
+}
+
+// photos is p's pictures, clear or as pixel art. Only the kind asked for
+// is read, so a clear photo is never in memory for a card that hides it.
+func (b *book) photos(ctx context.Context, p *profile, clear bool) ([][]byte, error) {
+	kind := "pixels"
+	if clear {
+		kind = "image"
+	}
+	rows, err := b.db.Query(ctx, `select slot, `+kind+` from lovebird_photo where profile = $1 order by slot`, []byte(p.id))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out [][]byte
+	for rows.Next() {
+		var slot int16
+		var sealed []byte
+		if err := rows.Scan(&slot, &sealed); err != nil {
+			return nil, err
+		}
+		img, err := p.key.Open(photoSlot(kind, int(slot)), sealed)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, img)
+	}
+	return out, rows.Err()
+}
+
+func (b *book) photoCount(ctx context.Context, id profileID) (n int, err error) {
+	err = b.db.QueryRow(ctx, `select count(*) from lovebird_photo where profile = $1`, []byte(id)).Scan(&n)
+	return n, err
+}
+
+func cardSlot(subject profileID) string { return "card:" + subject.String() }
+
+// deal puts subject in viewer's deck, or leaves a card already there.
+func (b *book) deal(ctx context.Context, viewer *profile, subject profileID, now time.Time) error {
+	sealed, err := seal(viewer.key, cardSlot(subject), view{Guess: -1})
+	if err != nil {
+		return err
+	}
+	_, err = b.db.Exec(ctx, `insert into lovebird_card (viewer, subject, dealt_on, body) values ($1, $2, $3, $4) on conflict do nothing`, []byte(viewer.id), []byte(subject), day(now), sealed)
+	return err
+}
+
+// card is a view, who it's of and the day it was dealt.
+type card struct {
+	view
+	subject profileID
+	on      time.Time
+	sealed  []byte
+}
+
+// cards is everything dealt to viewer, by subject.
+func (b *book) cards(ctx context.Context, viewer *profile) (map[string]*card, error) {
+	rows, err := b.db.Query(ctx, `select subject, dealt_on, body from lovebird_card where viewer = $1`, []byte(viewer.id))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]*card{}
+	for rows.Next() {
+		c := &card{}
+		if err := rows.Scan(&c.subject, &c.on, &c.sealed); err != nil {
+			return nil, err
+		}
+		if err := unseal(viewer.key, cardSlot(c.subject), c.sealed, &c.view); err != nil {
+			return nil, err
+		}
+		out[string(c.subject)] = c
+	}
+	return out, rows.Err()
+}
+
+// card is what viewer was dealt of subject, or errNone if they never were:
+// the check every button on a card starts with.
+func (b *book) card(ctx context.Context, viewer *profile, subject profileID) (*card, error) {
+	c := &card{subject: subject}
+	err := b.db.QueryRow(ctx, `select dealt_on, body from lovebird_card where viewer = $1 and subject = $2`, []byte(viewer.id), []byte(subject)).Scan(&c.on, &c.sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errNone
+	}
+	if err != nil {
+		return nil, err
+	}
+	return c, unseal(viewer.key, cardSlot(subject), c.sealed, &c.view)
+}
+
+// judge keeps what viewer made of a card, refused if it changed meanwhile:
+// a second press can't guess twice.
+func (b *book) judge(ctx context.Context, viewer *profile, c *card) error {
+	next, err := seal(viewer.key, cardSlot(c.subject), c.view)
+	if err != nil {
+		return err
+	}
+	tag, err := b.db.Exec(ctx, `update lovebird_card set body = $4 where viewer = $1 and subject = $2 and body = $3`, []byte(viewer.id), []byte(c.subject), c.sealed, next)
+	if err == nil && tag.RowsAffected() == 0 {
+		return errMoved
+	}
+	c.sealed = next
+	return err
+}
+
+// redeal puts a passed card back on top of viewer's deck today.
+func (b *book) redeal(ctx context.Context, viewer *profile, c *card, now time.Time) error {
+	c.Verdict = dealt
+	if err := b.judge(ctx, viewer, c); err != nil {
+		return err
+	}
+	_, err := b.db.Exec(ctx, `update lovebird_card set dealt_on = $3 where viewer = $1 and subject = $2`, []byte(viewer.id), []byte(c.subject), day(now))
+	return err
+}
+
+// part takes two profiles out of each other's decks and matches.
+func (b *book) part(ctx context.Context, a, z profileID) error {
+	_, err := b.db.Exec(ctx, `delete from lovebird_card where (viewer = $1 and subject = $2) or (viewer = $2 and subject = $1)`, []byte(a), []byte(z))
+	return err
+}
+
+// pair is a block's tags: the same whoever of the two asks.
+func (b *book) pair(guild, a, z snowflake.ID) [][]byte {
+	return b.vault.Tags("block", uint64(guild), uint64(min(a, z)), uint64(max(a, z)))
+}
+
+func (b *book) block(ctx context.Context, guild, a, z snowflake.ID, now time.Time) error {
+	_, err := b.db.Exec(ctx, `insert into lovebird_block (tag, guild_id, until) values ($1, $2, $3) on conflict (tag) do update set until = excluded.until`, b.pair(guild, a, z)[0], int64(guild), day(now).AddDate(0, 0, blockLife))
+	return err
+}
+
+// blocks is every block in guild, as tags to look a pair up in.
+func (b *book) blocks(ctx context.Context, guild snowflake.ID) (map[string]bool, error) {
+	rows, err := b.db.Query(ctx, `select tag from lovebird_block where guild_id = $1`, int64(guild))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var t []byte
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out[string(t)] = true
+	}
+	return out, rows.Err()
+}
+
+func (b *book) blocked(set map[string]bool, guild, a, z snowflake.ID) bool {
+	if len(set) == 0 {
+		return false
+	}
+	for _, t := range b.pair(guild, a, z) {
+		if set[string(t)] {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *book) bar(ctx context.Context, guild, user snowflake.ID, until time.Time) error {
+	_, err := b.db.Exec(ctx, `insert into lovebird_bar (tag, guild_id, until) values ($1, $2, $3) on conflict (tag) do update set until = greatest(lovebird_bar.until, excluded.until)`,
+		b.vault.Tag("bar", uint64(guild), uint64(user)), int64(guild), day(until))
+	return err
+}
+
+func (b *book) unbar(ctx context.Context, guild, user snowflake.ID) (bool, error) {
+	tag, err := b.db.Exec(ctx, `delete from lovebird_bar where tag = any($1)`, b.vault.Tags("bar", uint64(guild), uint64(user)))
+	return tag.RowsAffected() > 0, err
+}
+
+func (b *book) barred(ctx context.Context, guild, user snowflake.ID, now time.Time) (bool, error) {
+	var yes bool
+	err := b.db.QueryRow(ctx, `select exists (select from lovebird_bar where tag = any($1) and until > $2)`, b.vault.Tags("bar", uint64(guild), uint64(user)), day(now)).Scan(&yes)
+	return yes, err
+}
+
+// sweep erases what has been kept long enough.
+func (b *book) sweep(ctx context.Context, now time.Time) error {
+	today := day(now)
+	for _, q := range []struct {
+		sql string
+		day time.Time
+	}{
+		// A held profile waits for its moderator, whose own clock is the same.
+		{`delete from lovebird_profile where seen_on <= $1`, today.AddDate(0, 0, -eraseAfter)},
+		{`delete from lovebird_card where dealt_on <= $1`, today.AddDate(0, 0, -cardLife)},
+		{`delete from lovebird_block where until <= $1`, today},
+		{`delete from lovebird_bar where until <= $1`, today},
+	} {
+		if _, err := b.db.Exec(ctx, q.sql, q.day); err != nil {
+			return err
+		}
+	}
+	// A deleted row stays on disk until its space is given back, its sealed
+	// key with it, so it's given back now rather than when Postgres likes.
+	for _, t := range []string{"lovebird_profile", "lovebird_photo", "lovebird_card"} {
+		if _, err := b.db.Exec(ctx, `vacuum `+t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// rotate keeps every profile sealed by an older master key under the
+// current one, so the old one can be thrown away.
+func (b *book) rotate(ctx context.Context) (int, error) {
+	all, err := b.everyone(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, p := range all {
+		if !p.stale {
+			continue
+		}
+		if _, err := b.db.Exec(ctx, `update lovebird_profile set key = $2, tag = $3 where id = $1`, []byte(p.id), b.vault.Wrap(p.key), b.tags(p.guild, p.User)[0]); err != nil {
+			return 0, err
+		}
+		n++
+	}
+	return n, nil
+}
+
+// everyone is every profile, for the sweep to check is still a member.
+func (b *book) everyone(ctx context.Context) ([]*profile, error) {
+	rows, err := b.db.Query(ctx, `select `+profileCols+` from lovebird_profile`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*profile
+	for rows.Next() {
+		p, stale, err := b.scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		p.stale = stale
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (b *book) settings(ctx context.Context) (map[snowflake.ID]settings, error) {
+	rows, err := b.db.Query(ctx, `select guild_id, channel_id, mod_channel from lovebird_guild`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[snowflake.ID]settings{}
+	for rows.Next() {
+		var g, c, mod int64
+		if err := rows.Scan(&g, &c, &mod); err != nil {
+			return nil, err
+		}
+		out[snowflake.ID(g)] = settings{channel: snowflake.ID(c), mods: snowflake.ID(mod)}
+	}
+	return out, rows.Err()
+}
+
+func (b *book) saveSettings(ctx context.Context, guild snowflake.ID, s settings) error {
+	_, err := b.db.Exec(ctx, `insert into lovebird_guild (guild_id, channel_id, mod_channel) values ($1, $2, $3) on conflict (guild_id) do update set channel_id = $2, mod_channel = $3`, int64(guild), int64(s.channel), int64(s.mods))
+	return err
+}
+
+// file keeps a report on subject, one per reporter, and says how many
+// members have reported them.
+func (b *book) file(ctx context.Context, subject *profile, reporter snowflake.ID, reason, note string, now time.Time) (int, error) {
+	sealed, err := seal(subject.key, "report", note)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := b.db.Exec(ctx, `insert into lovebird_report (guild_id, subject, reporter, reason, note, made_on) values ($1, $2, $3, $4, $5, $6)
+		on conflict (subject, reporter) do update set reason = excluded.reason, note = excluded.note, made_on = excluded.made_on`,
+		int64(subject.guild), []byte(subject.id), b.vault.Tag("reporter", uint64(subject.guild), uint64(reporter)), reason, sealed, day(now)); err != nil {
+		return 0, err
+	}
+	var n int
+	err = b.db.QueryRow(ctx, `select count(*) from lovebird_report where subject = $1`, []byte(subject.id)).Scan(&n)
+	return n, err
+}
+
+// report is one complaint, without who made it.
+type report struct{ reason, note string }
+
+func (b *book) reports(ctx context.Context, subject *profile) ([]report, error) {
+	rows, err := b.db.Query(ctx, `select reason, note from lovebird_report where subject = $1 order by id`, []byte(subject.id))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []report
+	for rows.Next() {
+		var r report
+		var sealed []byte
+		if err := rows.Scan(&r.reason, &sealed); err != nil {
+			return nil, err
+		}
+		if err := unseal(subject.key, "report", sealed, &r.note); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (b *book) settle(ctx context.Context, subject profileID) error {
+	_, err := b.db.Exec(ctx, `delete from lovebird_report where subject = $1`, []byte(subject))
+	return err
+}
+
+func (b *book) dropGuild(ctx context.Context, guild snowflake.ID) error {
+	for _, t := range []string{"profile", "block", "bar", "guild"} {
+		if _, err := b.db.Exec(ctx, `delete from lovebird_`+t+` where guild_id = $1`, int64(guild)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func seal(k *vault.Key, slot string, v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	// Padded with spaces, which json ignores, so a sealed value's length
+	// doesn't tell a like with a note from a pass.
+	const block = 2048
+	raw = append(raw, bytes.Repeat([]byte{' '}, (block-len(raw)%block)%block)...)
+	return k.Seal(slot, raw), nil
+}
+
+func unseal(k *vault.Key, slot string, sealed []byte, v any) error {
+	raw, err := k.Open(slot, sealed)
+	if err != nil {
+		return err
+	}
+	if json.Unmarshal(raw, v) != nil {
+		return errors.New("lovebird: a sealed value isn't json")
+	}
+	return nil
+}
+
+// day is now's date in utc, the only precision anything is dated in.
+func day(now time.Time) time.Time { return now.UTC().Truncate(24 * time.Hour) }
