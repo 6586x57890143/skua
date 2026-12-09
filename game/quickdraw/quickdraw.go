@@ -104,6 +104,8 @@ type Round struct {
 	Players []Player
 	// LobbyEnds is when joining closes; DrawAt when the draw is due.
 	LobbyEnds, DrawAt time.Time
+	// fullLobby is LobbyEnds as it was before the minimum joining cut it short.
+	fullLobby time.Time
 	// Drawn is the time Discord stamped on the draw edit, which shots are judged against.
 	Drawn time.Time
 	// drawnAt is when Drawn was called and first when the first valid shot arrived, both
@@ -405,7 +407,7 @@ func (e *Engine) Join(ch, user uint64, now time.Time) Verdict {
 			r.Players = append(r.Players, Player{User: user})
 			// Once, on the join that fills the minimum: later joins do not push it back.
 			if soon := now.Add(e.rules.Ready); len(r.Players) == e.rules.Min && soon.Before(r.LobbyEnds) {
-				r.LobbyEnds = soon
+				r.fullLobby, r.LobbyEnds = r.LobbyEnds, soon
 			}
 			v = Verdict{Kind: Joined, Debit: r.Stake}
 		}
@@ -430,6 +432,10 @@ func (e *Engine) Leave(ch, user uint64) Verdict {
 			return
 		}
 		r.Players = slices.Delete(r.Players, i, i+1)
+		if len(r.Players) < e.rules.Min && !r.fullLobby.IsZero() {
+			// The seat that cut the lobby short was never paid for, so neither was the cut.
+			r.LobbyEnds, r.fullLobby = r.fullLobby, time.Time{}
+		}
 		v = Verdict{Kind: Left, Round: r.clone()}
 		if len(r.Players) == 0 && r.Host != 0 {
 			e.end(s)

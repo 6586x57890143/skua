@@ -96,8 +96,8 @@ func split(n int) (head, rest int) {
 	return n / unit * unit, n % unit
 }
 
-// rough is a number in [lo, hi] that does not end in zero, which would make
-// the sum it is for trivial.
+// rough is a number that does not end in zero, which would make the sum it is
+// for trivial. It is in [lo, hi], or up to 9 past an hi that does end in zero.
 func rough(r rng, lo, hi int) int {
 	n := r(lo, hi)
 	if n%10 == 0 {
@@ -170,7 +170,7 @@ func timesNice(r rng) (string, int, [3]string) {
 		return fmt.Sprintf("%d × 15", a), a * 15, [3]string{
 			"15 is 10 and half of 10",
 			fmt.Sprintf("%d × 10 = %d", a, a*10),
-			fmt.Sprintf("now add half of %d to itself", a*10),
+			fmt.Sprintf("now add half of %d to %d", a*10, a*10),
 		}
 	}
 	a := 4 * r(4, 32)
@@ -183,6 +183,9 @@ func timesNice(r rng) (string, int, [3]string) {
 
 func division(r rng) (string, int, [3]string) {
 	d, q := r(3, 14), rough(r, 13, 79)
+	if d == 10 {
+		d = 15
+	}
 	n, tens := d*q, q/10*10
 	return fmt.Sprintf("%d ÷ %d", n, d), q, [3]string{
 		fmt.Sprintf("build up to %d in tens of %d", n, d),
@@ -272,6 +275,9 @@ func squares(r rng) (string, int, [3]string) {
 
 func missing(r rng) (string, int, [3]string) {
 	a, x, b := r(3, 12), r(12, 45), r(7, 89)
+	if a == 10 {
+		a = 13
+	}
 	if r(0, 1) == 0 {
 		return fmt.Sprintf("%d × ? + %d = %d", a, b, a*x+b), x, [3]string{
 			"undo it from the right",

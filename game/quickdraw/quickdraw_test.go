@@ -523,3 +523,15 @@ func TestALobbyClosesSoonAfterTheMinimumIsIn(t *testing.T) {
 		t.Errorf("a late join moved the close to %v", v.Round.LobbyEnds)
 	}
 }
+
+func TestLeavingGivesTheLobbyItsTimeBack(t *testing.T) {
+	e := New(Standard(), fixed(0))
+	mustOpen(t, e, 9, 1, 1, 10, t0)
+	e.Join(1, 2, t0.Add(time.Second))
+	if v := e.Leave(1, 2); !v.Round.LobbyEnds.Equal(t0.Add(e.rules.Lobby)) {
+		t.Fatalf("lobby ends %v after the seat came back, want the full %v", v.Round.LobbyEnds, e.rules.Lobby)
+	}
+	if v := e.Tick(1, t0.Add(12*time.Second)); v.Kind != Ignored {
+		t.Errorf("the host's lobby closed early: %v", v.Kind)
+	}
+}

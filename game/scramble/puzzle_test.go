@@ -107,11 +107,72 @@ func TestARunRemembersItsKind(t *testing.T) {
 	}
 }
 
-func TestTakeDeletionsHandsOverEverything(t *testing.T) {
+func TestARunKeepsOtherKindsOutOfItsGaps(t *testing.T) {
+	dict, err := LoadDictionary("", DictionaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(dict, nil, nil, Options{GauntletGap: time.Hour})
+	if _, err := m.QueueKind("c", "math", 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StartPuzzle("c", puzzle()); err != nil {
+		t.Fatal(err)
+	}
+	m.Guess("c", "703")
+	if _, err := m.Start("c"); !errors.Is(err, ErrGauntletInProgress) {
+		t.Errorf("a word started inside a math run: %v", err)
+	}
+	other := puzzle()
+	other.Kind = "other"
+	if _, err := m.StartPuzzle("c", other); !errors.Is(err, ErrGauntletInProgress) {
+		t.Errorf("another kind started inside a math run: %v", err)
+	}
+	for range 2 {
+		if _, err := m.StartPuzzle("c", puzzle()); err != nil {
+			t.Fatal(err)
+		}
+		m.Guess("c", "703")
+	}
+	if len(m.readyAt) != 0 {
+		t.Errorf("a finished run left %v behind", m.readyAt)
+	}
+}
+
+func TestHintsCannotBeWrittenThrough(t *testing.T) {
+	m, _ := clocked(Options{Timeout: time.Minute, HintAfter: time.Second, HintLevels: 3})
+	p := puzzle()
+	g, err := m.StartPuzzle("c", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Hints[2] = "changed"
+	g.HintLevel = 1
+	_ = append(g.Hints(), "over b")
+	g.HintLevel = 3
+	if !slices.Equal(g.Hints(), []string{"a", "b", "c"}) {
+		t.Errorf("hints = %v", g.Hints())
+	}
+}
+
+func TestDrainHandsOverEveryMessage(t *testing.T) {
 	m, _ := clocked(Options{AnnounceTTL: time.Hour})
 	m.DeleteLater("c", "1")
-	m.DeleteLater("c", "2")
-	if got := m.TakeDeletions(); len(got) != 2 || len(m.TakeDeletions()) != 0 {
-		t.Errorf("took %v", got)
+	if _, err := m.QueueKind("c", "math", 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StartPuzzle("c", puzzle()); err != nil {
+		t.Fatal(err)
+	}
+	m.Announced("c", "2")
+	if _, err := m.StartPuzzle("unannounced", puzzle()); err != nil {
+		t.Fatal(err)
+	}
+	got := m.Drain()
+	if len(got) != 2 || got[0].MessageID != "1" || got[1].MessageID != "2" || got[1].ChannelID != "c" {
+		t.Errorf("drained %+v", got)
+	}
+	if m.Active() != 0 || m.Playing("c") || len(m.DueStarts()) != 0 || len(m.Drain()) != 0 {
+		t.Error("something survived the drain")
 	}
 }
