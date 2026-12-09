@@ -34,7 +34,8 @@ a code block grid (`core.Readout`), art on an exact pixel grid.
   (`github.com/6586x57890143/skua/game`, tagged `game/vX.Y.Z`) so every bird imports it.
   Stdlib only, no Discord and no store in it: per-key state (`Table`), a write-behind
   (`Dirty`), a sha256 chain (`Link`), ranks, seasons, levels and combos. The engines are
-  packages in it: `count` (counting), `scramble` and `wheel` (from peregrine) and
+  packages in it: `count` (counting), `scramble` (words, or any `Puzzle`) and `wheel` (from peregrine),
+  `mental` (arithmetic problems) and
   `quickdraw` (a reaction duel). skua builds against the tree through a `replace`; other
   birds require a tag, so tag `game/vX.Y.Z` after a change they need merges. CI tests it
   in its own job, since `./...` from the root does not reach a nested module. Skua's

@@ -35,6 +35,9 @@ import (
 type Rules struct {
 	// Lobby is how long joining stays open.
 	Lobby time.Duration
+	// Ready is the longest joining stays open once Min are in: long enough for one more,
+	// short enough that those waiting are still there for the draw.
+	Ready time.Duration
 	// Min and Max are how many players a round needs and holds.
 	Min, Max int
 	// DelayMin and DelayMax bound the wait between steady and draw.
@@ -56,7 +59,7 @@ type Rules struct {
 // Standard is the rules a round uses unless a caller says otherwise.
 func Standard() Rules {
 	return Rules{
-		Lobby: 30 * time.Second, Min: 2, Max: 12,
+		Lobby: 30 * time.Second, Ready: 10 * time.Second, Min: 2, Max: 12,
 		DelayMin: 2 * time.Second, DelayMax: 8 * time.Second,
 		Settle: 1500 * time.Millisecond, Window: 6 * time.Second,
 		BountyPer: 25, MaxStake: 1000, Channels: 500,
@@ -253,6 +256,7 @@ func (r Rules) withDefaults() Rules {
 		}
 	}
 	pick(&r.Lobby, d.Lobby)
+	pick(&r.Ready, d.Ready)
 	pick(&r.DelayMin, d.DelayMin)
 	pick(&r.DelayMax, d.DelayMax)
 	pick(&r.Settle, d.Settle)
@@ -399,6 +403,10 @@ func (e *Engine) Join(ch, user uint64, now time.Time) Verdict {
 			v.Kind = Full
 		default:
 			r.Players = append(r.Players, Player{User: user})
+			// Once, on the join that fills the minimum: later joins do not push it back.
+			if soon := now.Add(e.rules.Ready); len(r.Players) == e.rules.Min && soon.Before(r.LobbyEnds) {
+				r.LobbyEnds = soon
+			}
 			v = Verdict{Kind: Joined, Debit: r.Stake}
 		}
 		v.Round = r.clone()

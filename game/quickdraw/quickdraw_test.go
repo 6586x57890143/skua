@@ -504,3 +504,22 @@ func TestAHouseLobbyEmptiedByLeaveStaysOpen(t *testing.T) {
 		}
 	}
 }
+
+func TestALobbyClosesSoonAfterTheMinimumIsIn(t *testing.T) {
+	e := New(Standard(), fixed(0))
+	mustOpen(t, e, 9, 1, 1, 0, t0)
+	joined := t0.Add(5 * time.Second)
+	v := e.Join(1, 2, joined)
+	want := joined.Add(e.rules.Ready)
+	if !v.Round.LobbyEnds.Equal(want) {
+		t.Fatalf("lobby ends %v, want %v", v.Round.LobbyEnds, want)
+	}
+	if v := e.Join(1, 3, joined.Add(9*time.Second)); v.Kind != Joined || !v.Round.LobbyEnds.Equal(want) {
+		t.Errorf("a third join moved the close to %v", v.Round.LobbyEnds)
+	}
+	// Late in the lobby there is nothing to shorten.
+	mustOpen(t, e, 9, 2, 1, 0, t0)
+	if v := e.Join(2, 2, t0.Add(25*time.Second)); !v.Round.LobbyEnds.Equal(t0.Add(e.rules.Lobby)) {
+		t.Errorf("a late join moved the close to %v", v.Round.LobbyEnds)
+	}
+}
