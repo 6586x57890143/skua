@@ -85,6 +85,7 @@ type fake struct {
 	edits []discord.MessageUpdate
 	told  []string // followups
 	left  map[snowflake.ID]bool
+	down  snowflake.ID // a server Discord won't answer for
 	// lost is the card having been dismissed.
 	lost error
 	gone map[snowflake.ID]bool
@@ -139,6 +140,9 @@ func (f *fake) GetMember(_, user snowflake.ID, _ ...rest.RequestOpt) (*discord.M
 func (f *fake) GetGuild(g snowflake.ID, _ bool, _ ...rest.RequestOpt) (*discord.RestGuild, error) {
 	if f.left[g] {
 		return nil, &rest.Error{Code: rest.JSONErrorCodeMissingAccess, Response: &http.Response{StatusCode: http.StatusForbidden}}
+	}
+	if g == f.down {
+		return nil, &rest.Error{Response: &http.Response{StatusCode: http.StatusBadGateway}}
 	}
 	return &discord.RestGuild{}, f.fail
 }
@@ -669,8 +673,10 @@ func TestBuilding(t *testing.T) {
 			t.Errorf("the %s form doesn't have %q: %s", part, want, raw)
 		}
 	}
-	// Taking away what it needs closes it rather than dealing a husk.
+	// Taking away what it needs closes it rather than dealing a husk, and
+	// leaves the way to matches and reporting.
 	h.submit(robin, "answer:1", map[string]any{"text": " "}).has(t, "it closed")
+	h.run(robin).id(t, "matches")
 	h.submit(robin, "answer:1", map[string]any{"prompt": pick("call"), "text": "caw"})
 	h.press(robin, custom("open"))
 	h.press(robin, custom("pause")).has(t, "✓ closed")
@@ -1241,7 +1247,17 @@ func TestPrivacyAlwaysWorks(t *testing.T) {
 	h.run(robin).has(t, "lovebird is off")
 	r := h.command(robin, "privacy")
 	r.has(t, "agreed", testConfig.Contact)
-	h.press(robin, private("notice")).has(t, testConfig.Keeper)
+	whole := h.press(robin, private("notice"))
+	whole.has(t, testConfig.Keeper)
+	// No button on the way leads into lovebird, which is off.
+	for _, at := range []reply{r, whole, h.press(robin, private("erase"))} {
+		for _, id := range at.ids {
+			if !strings.HasPrefix(id, privateID+":") || strings.HasSuffix(id, ":in") {
+				t.Errorf("%s leads somewhere shut", id)
+			}
+		}
+	}
+	h.press(robin, within("show")).id(t, "home")
 	if len(h.press(robin, private("export")).zip) == 0 {
 		t.Error("no copy")
 	}
@@ -1348,6 +1364,149 @@ func TestTheLongestCards(t *testing.T) {
 	h.press(robin, custom("match")+":"+b.id.String()).has(t, "it's a match")
 }
 
+// TestAMatchLastsFromTheDayItsMade, however long the first like waited.
+func TestAMatchLastsFromTheDayItsMade(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	h.settle(wren, "wren", "woman")
+	like := func(a, b snowflake.ID) {
+		t.Helper()
+		if err := h.m.book.deal(t.Context(), h.profile(a), h.profile(b).id, h.clock); err != nil {
+			t.Fatal(err)
+		}
+		h.submit(a, "like:"+h.profile(b).id.String(), map[string]any{"part": radio("all")})
+	}
+	later := func(days int) {
+		t.Helper()
+		h.clock = h.clock.AddDate(0, 0, days)
+		for _, u := range []snowflake.ID{robin, wren} {
+			h.run(u)
+		}
+		if err := h.m.sweep(t.Context(), h.rest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	like(robin, wren)
+	later(cardLife - 1)
+	like(wren, robin)
+	later(cardLife - 1)
+	h.press(robin, custom("matches")).has(t, "wren")
+	h.press(wren, custom("matches")).has(t, "robin")
+	later(1)
+	h.press(robin, custom("matches")).has(t, "nobody yet")
+}
+
+func TestManyMatches(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	p := h.profile(robin)
+	for i := range 27 {
+		o := wren + snowflake.ID(100+i)
+		h.settle(o, fmt.Sprintf("bird%02d", i), "woman")
+		for _, pair := range [][2]*profile{{p, h.profile(o)}, {h.profile(o), p}} {
+			if err := h.m.book.deal(t.Context(), pair[0], pair[1].id, h.clock); err != nil {
+				t.Fatal(err)
+			}
+			c, err := h.m.book.card(t.Context(), pair[0], pair[1].id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Verdict = liked
+			if err := h.m.book.judge(t.Context(), pair[0], c, h.clock); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	first := h.press(robin, custom("matches"))
+	first.has(t, "bird00", "bird24")
+	first.hasnt(t, "bird25")
+	second := h.press(robin, custom("matches", "1"))
+	second.has(t, "bird25", "bird26")
+	second.hasnt(t, "bird24")
+	h.press(robin, custom("matches", "99")).has(t, "bird26")
+}
+
+// TestReportsAtTheSameMoment: however two land together, the second one
+// counts the first.
+func TestReportsAtTheSameMoment(t *testing.T) {
+	h := newHouse(t)
+	h.settle(wren, "wren", "woman")
+	for range 20 {
+		o := h.profile(wren)
+		var both sync.WaitGroup
+		for _, who := range []snowflake.ID{robin, finch} {
+			both.Go(func() {
+				if _, _, err := h.m.book.file(t.Context(), o, who, "harassment", "", false, h.clock); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		both.Wait()
+		if o = h.profile(wren); o.state != held {
+			t.Fatal("two members' reports didn't hide her")
+		}
+		_, mark, err := h.m.book.reports(t.Context(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.m.book.settle(t.Context(), o, mark); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.m.book.settle(t.Context(), o, mark); !errors.Is(err, errSettled) {
+			t.Errorf("settling twice: %v", err)
+		}
+	}
+}
+
+// TestHeldWhileEditing: a form read before the hold can't write after it,
+// and a save read during one can't put it back once it's lifted.
+func TestHeldWhileEditing(t *testing.T) {
+	h := newHouse(t)
+	h.settle(wren, "wren", "woman")
+	was := h.profile(wren)
+	if _, _, err := h.m.book.file(t.Context(), was, robin, "explicit", "", true, h.clock); err != nil {
+		t.Fatal(err)
+	}
+	was.Name = "innocent"
+	if err := h.m.book.save(t.Context(), was); !errors.Is(err, errMoved) {
+		t.Errorf("an edit after the hold: %v", err)
+	}
+	now := h.profile(wren)
+	_, mark, err := h.m.book.reports(t.Context(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.book.settle(t.Context(), now, mark); err != nil {
+		t.Fatal(err)
+	}
+	now.Nudge = true
+	if err := h.m.book.save(t.Context(), now); err != nil || h.profile(wren).state != paused {
+		t.Errorf("a lifted hold came back: %s, %v", h.profile(wren).state, err)
+	}
+}
+
+func TestStealingTakesAPlace(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	h.settle(wren, "wren", "woman")
+	h.press(robin, h.press(robin, custom("deck")).id(t, "pass"))
+	h.clock = h.clock.AddDate(0, 0, 1)
+	h.press(robin, custom("steal")).has(t, "up to 7 more")
+	h.press(robin, custom("deck")).has(t, "up to 7 more")
+}
+
+// TestNewEggsWhileLooking: a guess at eggs that have changed isn't spent.
+func TestNewEggsWhileLooking(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	h.settle(wren, "wren", "woman")
+	c := h.press(robin, custom("deck"))
+	h.submit(wren, "eggs", map[string]any{"a": "new one", "b": "new two", "lie": "new lie"})
+	r := h.press(robin, c.id(t, "guess"))
+	r.has(t, "didn't count", "new lie")
+	h.press(robin, r.id(t, "guess")).has(t, "✓ that's the cuckoo's")
+}
+
 // TestNewEggsAfterAGuess: a guess is about the eggs it was made at.
 func TestNewEggsAfterAGuess(t *testing.T) {
 	h := newHouse(t)
@@ -1405,6 +1564,13 @@ func TestKeepingNothingTooLong(t *testing.T) {
 	if count("profile") != 3 {
 		t.Fatal("a server she's still in was forgotten")
 	}
+	// One server not answering doesn't keep someone who left another.
+	h.settle(finch+50, "owl", "woman")
+	h.rest.gone[finch+50], h.rest.down = true, other
+	if h.m.sweep(t.Context(), h.rest) == nil || count("profile") != 3 {
+		t.Errorf("%d profiles with one server down", count("profile"))
+	}
+	h.rest.down = 0
 	h.rest.left[other] = true
 	sweep()
 	if count("profile") != 2 {
@@ -1530,10 +1696,10 @@ func TestTwoThingsAtOnce(t *testing.T) {
 	one, _ := h.m.book.card(t.Context(), p, o.id)
 	two, _ := h.m.book.card(t.Context(), p, o.id)
 	one.Guess, two.Guess = 1, 0
-	if err := h.m.book.judge(t.Context(), p, one); err != nil {
+	if err := h.m.book.judge(t.Context(), p, one, h.clock); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.m.book.judge(t.Context(), p, two); !errors.Is(err, errMoved) {
+	if err := h.m.book.judge(t.Context(), p, two, h.clock); !errors.Is(err, errMoved) {
 		t.Errorf("two guesses at once: %v", err)
 	}
 	again, err := h.m.book.create(t.Context(), guildID, robin, h.clock)

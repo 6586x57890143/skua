@@ -126,7 +126,7 @@ func (m *Module) report(ctx context.Context, e *events.ModalSubmitInteractionCre
 		lead = "✓ sent. if you met them here and they haven't left, you're kept apart and a moderator sees any report. if it's urgent, tell an admin too"
 	}
 	if p.state != open {
-		return m.matches(ctx, v, p, lead)
+		return m.matches(ctx, v, p, lead, "")
 	}
 	return m.deck(ctx, v, p, lead)
 }
@@ -190,21 +190,12 @@ func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCre
 		return err
 	}
 	if len(list) == 0 {
-		return core.Tell("that report has been dealt with")
+		return errSettled
 	}
 	m.log.Info("lovebird: a moderator on a report", "guild", o.guild, "profile", o.id.String(), "moderator", e.User().ID, "did", verb)
 	switch verb {
 	case "clear":
-		if seen != mark {
-			return core.Tell("another report came in since you opened this; press review again to read it first")
-		}
-		if o.state == held {
-			// They open it again themselves.
-			if err := m.book.setState(ctx, o.id, paused); err != nil {
-				return err
-			}
-		}
-		if err := m.book.settle(ctx, o.id); err != nil {
+		if err := m.book.settle(ctx, o, seen); err != nil {
 			return err
 		}
 		return e.UpdateMessage(page("report", "✓ cleared. if it was hidden, they can open it again from their nest").update(), rest.WithCtx(ctx))

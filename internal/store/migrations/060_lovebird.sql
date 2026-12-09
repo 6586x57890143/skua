@@ -34,11 +34,12 @@ create table lovebird_card (
 	viewer   bytea not null references lovebird_profile on delete cascade,
 	subject  bytea not null references lovebird_profile on delete cascade,
 	dealt_on date not null,
+	kept_on  date not null, -- the last day the viewer guessed, liked or passed
 	body     bytea not null,
 	primary key (viewer, subject)
 );
 create index lovebird_card_subject on lovebird_card (subject);
-create index lovebird_card_dealt on lovebird_card (dealt_on);
+create index lovebird_card_kept on lovebird_card (kept_on);
 
 -- Two members who must never meet, as one keyed hash of the pair. It
 -- outlives their profiles, so leaving and joining again doesn't undo it.

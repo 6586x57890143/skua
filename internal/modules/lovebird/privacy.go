@@ -19,6 +19,10 @@ const privateID = "lovebird-privacy"
 
 func private(verb string) string { return privateID + ":" + verb }
 
+// within is private from one of lovebird's own screens, so the way back is
+// to lovebird. From /privacy it never is: lovebird may be off or elsewhere.
+func within(verb string) string { return private(verb) + ":in" }
+
 // Privacy is /privacy: seeing, copying and erasing what lovebird keeps. It
 // is a module of its own with no page in /help, so no server can switch it
 // off: a member's right to their data can't depend on lovebird being on,
@@ -47,7 +51,7 @@ func (x *Privacy) Commands() []core.Command {
 			if err != nil && !errors.Is(err, errNone) {
 				return err
 			}
-			return e.CreateMessage(x.m.privacy(p).create(), rest.WithCtx(ctx))
+			return e.CreateMessage(x.m.privacy(p, private, false).create(), rest.WithCtx(ctx))
 		},
 	}}
 }
@@ -67,15 +71,20 @@ func (x *Privacy) press(ctx context.Context, e *events.ComponentInteractionCreat
 		return err
 	}
 	_, verb, _ := strings.Cut(e.Data.CustomID(), ":")
+	verb, in := strings.CutSuffix(verb, ":in")
+	link := private
+	if in {
+		link = within
+	}
 	switch {
 	case verb == "notice":
-		return show(m.notice(p))
+		return show(m.notice(p, link, in))
 	case p == nil || verb == "show":
-		return show(m.privacy(p))
+		return show(m.privacy(p, link, in))
 	case verb == "export":
 		return m.export(ctx, e, p)
 	case verb == "erase":
-		return show(eraseScreen())
+		return show(eraseScreen(link))
 	case verb == "erased":
 		if err := m.forget(ctx, p); err != nil {
 			return err

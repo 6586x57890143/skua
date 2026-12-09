@@ -132,7 +132,7 @@ func cardScreen(o *profile, c *card, photos [][]byte, left int, lead string) scr
 		}
 		s.text(hint)
 		for i, e := range o.Eggs {
-			s.add(discord.NewSection(discord.NewTextDisplay(plain(e))).WithAccessory(discord.NewSecondaryButton("cuckoo?", custom("guess", them, strconv.Itoa(i)))))
+			s.add(discord.NewSection(discord.NewTextDisplay(plain(e))).WithAccessory(discord.NewSecondaryButton("cuckoo?", custom("guess", them, fmt.Sprintf("%d.%d", o.Clutch, i)))))
 		}
 	case c.Right:
 		s.told(o)
@@ -162,7 +162,8 @@ func cardScreen(o *profile, c *card, photos [][]byte, left int, lead string) scr
 }
 
 func (m *Module) guess(ctx context.Context, v visitor, p, o *profile, c *card, arg string) error {
-	n, err := strconv.Atoi(arg)
+	clutch, egg, _ := strings.Cut(arg, ".")
+	n, err := strconv.Atoi(egg)
 	if err != nil || n < 0 || n >= eggs {
 		return errOld
 	}
@@ -172,9 +173,11 @@ func (m *Module) guess(ctx context.Context, v visitor, p, o *profile, c *card, a
 		return errGone
 	}
 	lead := ""
-	if c.Guess < 0 {
+	if c.Guess < 0 && clutch != strconv.Itoa(o.Clutch) {
+		lead = "they laid new eggs while you were looking, so that guess didn't count. have another look"
+	} else if c.Guess < 0 {
 		c.Guess, c.Right, c.Clutch = n, n == o.Cuckoo, o.Clutch
-		if err := m.book.judge(ctx, p, c); err != nil {
+		if err := m.book.judge(ctx, p, c, m.now()); err != nil {
 			return err
 		}
 		switch photos, err := m.book.photoCount(ctx, o.id); {
@@ -200,7 +203,7 @@ func (m *Module) guess(ctx context.Context, v visitor, p, o *profile, c *card, a
 func (m *Module) pass(ctx context.Context, v visitor, p *profile, c *card) error {
 	if c.Verdict == dealt {
 		c.Verdict = passed
-		if err := m.book.judge(ctx, p, c); err != nil {
+		if err := m.book.judge(ctx, p, c, m.now()); err != nil {
 			return err
 		}
 	}
@@ -246,7 +249,7 @@ func (m *Module) like(ctx context.Context, e *events.ModalSubmitInteractionCreat
 		c.Note = note
 	}
 	c.Verdict, c.Part = liked, part
-	if err := m.book.judge(ctx, p, c); err != nil {
+	if err := m.book.judge(ctx, p, c, m.now()); err != nil {
 		return err
 	}
 	// Both write before either reads, so of two likes at once at least one
@@ -302,6 +305,9 @@ func (m *Module) steal(ctx context.Context, v visitor, p *profile) error {
 	}
 	o := lost[m.pick(len(lost))]
 	c := t.cards[string(o.id)]
+	if !c.on.Equal(today) {
+		t.left = max(t.left-1, 0) // it takes one of today's places
+	}
 	if err := m.book.redeal(ctx, p, c, m.now()); err != nil {
 		return err
 	}
@@ -368,21 +374,30 @@ func (m *Module) mutual(ctx context.Context, p *profile, c *card) (*profile, *ca
 	return o, theirs, err
 }
 
-func (m *Module) matches(ctx context.Context, v visitor, p *profile, lead string) error {
+func (m *Module) matches(ctx context.Context, v visitor, p *profile, lead, at string) error {
 	found, err := m.found(ctx, p)
 	if err != nil {
 		return err
 	}
 	// Always there and naming nobody, so it can't tell anyone they were
 	// blocked or by whom.
-	last := discord.NewActionRow(back("back", "home"), discord.NewSecondaryButton("report someone", custom("safety", someone)))
+	row := []discord.InteractiveComponent{back("back", "home"), discord.NewSecondaryButton("report someone", custom("safety", someone))}
 	if lead != "" {
 		lead += "\n"
 	}
 	if len(found) == 0 {
-		return v.show(page("matches", lead+"## nobody yet\na match turns up here when someone you liked likes you too", last))
+		return v.show(page("matches", lead+"## nobody yet\na match turns up here when someone you liked likes you too", discord.NewActionRow(row...)))
 	}
-	found = found[:min(len(found), 25)] // a select's most
+	const most = 25 // options in a select
+	n, _ := strconv.Atoi(at)
+	n = min(max(n, 0), (len(found)-1)/most)
+	if n > 0 {
+		row = append(row, discord.NewSecondaryButton("◂ earlier ones", custom("matches", strconv.Itoa(n-1))))
+	}
+	if (n+1)*most < len(found) {
+		row = append(row, discord.NewSecondaryButton("more ▸", custom("matches", strconv.Itoa(n+1))))
+	}
+	found = found[n*most : min(len(found), (n+1)*most)]
 	menu := discord.NewStringSelectMenu(custom("match"), "open one")
 	for _, f := range found {
 		lead += "**" + plain(f.other.Name) + "**, " + strconv.Itoa(f.other.Age)
@@ -393,7 +408,7 @@ func (m *Module) matches(ctx context.Context, v visitor, p *profile, lead string
 		menu.Options = append(menu.Options, discord.NewStringSelectMenuOption(f.other.Name+", "+strconv.Itoa(f.other.Age), f.other.id.String()))
 	}
 	s := page("matches", strings.TrimSuffix(lead, "\n"), discord.NewActionRow(menu))
-	s.add(last)
+	s.add(discord.NewActionRow(row...))
 	s.text(fmt.Sprintf("-# a match is kept %d days, so say hello before then", cardLife))
 	return v.show(s)
 }
@@ -409,7 +424,7 @@ func (m *Module) showMatch(ctx context.Context, v visitor, p, o *profile, c *car
 	first := !c.Seen
 	if first {
 		c.Seen = true
-		if err := m.book.judge(ctx, p, c); err != nil {
+		if err := m.book.judge(ctx, p, c, c.kept); err != nil { // looking isn't doing
 			return err
 		}
 	}
@@ -452,5 +467,5 @@ func (m *Module) unmatch(ctx context.Context, v visitor, p, o *profile) error {
 	if err := m.book.block(ctx, p.guild, p.User, o.User, m.now()); err != nil {
 		return err
 	}
-	return m.matches(ctx, v, p, "✓ gone from both your lists, and you won't be dealt each other again. they aren't told")
+	return m.matches(ctx, v, p, "✓ gone from both your lists, and you won't be dealt each other again. they aren't told", "")
 }

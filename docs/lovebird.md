@@ -14,7 +14,7 @@ at the end is what only a person can do.
 |---|---|---|
 | discord id, name, age, gender, who they'd like to meet, answers, eggs, the consent given and when | `lovebird_profile.body`, sealed | they erase it, leave, or stay away 90 days |
 | photos, clear and as pixel art | `lovebird_photo`, sealed | the same |
-| what they made of each card: guess, like, pass, note | `lovebird_card.body`, sealed, every one the same size | 60 days |
+| what they made of each card: guess, like, pass, note | `lovebird_card.body`, sealed, every one the same size | 60 days after the last thing either of the two did with the other's card |
 | that two members must not meet | `lovebird_block`, one keyed hash of the pair | 2 years |
 | that a member may not join | `lovebird_bar`, a keyed hash | its term: until about 18 for someone who gives a younger age, 2 years when a moderator removes them, 90 days for erasing while held, a week before joining again for anyone who had been dealt people |
 | a report's reason, and its note sealed | `lovebird_report` | it's dealt with, or the profile goes |

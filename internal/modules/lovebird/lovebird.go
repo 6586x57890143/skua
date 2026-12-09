@@ -282,7 +282,7 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		case "steal":
 			return m.steal(ctx, v, p)
 		case "matches":
-			return m.matches(ctx, v, p, "")
+			return m.matches(ctx, v, p, "", arg)
 		case "safety":
 			// Opened without looking them up: whether it opens mustn't say
 			// if they're still here.
@@ -445,13 +445,17 @@ func (m *Module) sweep(ctx context.Context, r rest.Rest) error {
 	if err != nil {
 		return err
 	}
+	// One server that won't answer is left for tomorrow, not the rest too.
+	var errs []error
+	skip := map[snowflake.ID]bool{}
 	for _, g := range guilds {
 		_, err := r.GetGuild(g, false, rest.WithCtx(ctx))
 		if rest.IsJSONErrorCode(err, rest.JSONErrorCodeUnknownGuild, rest.JSONErrorCodeMissingAccess) {
 			err = m.leave(ctx, g)
 		}
 		if err != nil {
-			return fmt.Errorf("lovebird: checking skua is still in a server: %w", err)
+			skip[g] = true
+			errs = append(errs, fmt.Errorf("lovebird: checking skua is still in %s: %w", g, err))
 		}
 	}
 	all, err := m.book.everyone(ctx)
@@ -459,17 +463,24 @@ func (m *Module) sweep(ctx context.Context, r rest.Rest) error {
 		return err
 	}
 	for _, p := range all {
+		if skip[p.guild] {
+			continue
+		}
 		_, err := r.GetMember(p.guild, p.User, rest.WithCtx(ctx))
 		// Only Discord saying this member isn't there counts as gone.
 		if rest.IsJSONErrorCode(err, rest.JSONErrorCodeUnknownMember, rest.JSONErrorCodeUnknownUser) {
 			if err := m.forget(ctx, p); err != nil {
 				return err
 			}
-		} else if guard.Struggling(err) || ctx.Err() != nil {
-			return errors.New("lovebird: discord stopped answering partway through checking who left")
+		} else if guard.Struggling(err) {
+			skip[p.guild] = true
+			errs = append(errs, fmt.Errorf("lovebird: discord stopped answering partway through checking who left %s", p.guild))
+		}
+		if ctx.Err() != nil {
+			return errors.Join(append(errs, ctx.Err())...)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // barAfterHeld is how long someone who erases or leaves while a moderator

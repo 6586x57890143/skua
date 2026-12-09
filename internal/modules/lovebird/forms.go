@@ -170,7 +170,7 @@ func (m *Module) keep(ctx context.Context, v visitor, p *profile, lead string) e
 		return err
 	}
 	switch {
-	case p.state == draft && was == open:
+	case p.state == paused && was == open:
 		lead += ". it closed, since there isn't enough in it now"
 	case p.state == draft && p.ready():
 		lead += ". that's everything it takes, so open it when you're ready"

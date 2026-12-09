@@ -24,13 +24,14 @@ type DB interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
 // How long things are kept, in days.
 const (
 	hideAfter  = 30  // away this long, a profile isn't dealt
 	eraseAfter = 90  // and this long, it's erased
-	cardLife   = 60  // a like, a pass or a match
+	cardLife   = 60  // two people's cards, from the last thing either did
 	blockLife  = 730 // a block, past both profiles
 )
 
@@ -137,18 +138,35 @@ func (b *book) create(ctx context.Context, guild, user snowflake.ID, now time.Ti
 	return p, err
 }
 
+// locked runs do in a transaction holding the profile's row, so what it
+// reads of the profile and its reports is still so when it writes.
+func (b *book) locked(ctx context.Context, id profileID, do func(b *book, state string) error) error {
+	return pgx.BeginFunc(ctx, b.db, func(tx pgx.Tx) error {
+		var state string
+		err := tx.QueryRow(ctx, `select state from lovebird_profile where id = $1 for update`, []byte(id)).Scan(&state)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNone
+		}
+		if err != nil {
+			return err
+		}
+		return do(&book{db: tx, vault: b.vault}, state)
+	})
+}
+
 // save keeps p's body, and its state unless a moderator holds it. It's
-// refused if the body isn't the one p was read with.
+// refused if the body isn't the one p was read with, or if the profile was
+// held since: what was reported has to still be there for a moderator.
 func (b *book) save(ctx context.Context, p *profile) error {
 	if p.state == open && !p.ready() {
-		p.state = draft
+		p.state = paused // not draft, which has no matches to get back to
 	}
 	next, err := seal(p.key, "body", p.body)
 	if err != nil {
 		return err
 	}
-	err = b.db.QueryRow(ctx, `update lovebird_profile set body = $3, state = case when state = 'held' then state else $4 end where id = $1 and body = $2 returning state`,
-		[]byte(p.id), p.sealed, next, p.state).Scan(&p.state)
+	err = b.db.QueryRow(ctx, `update lovebird_profile set body = $3, state = case when $5 then state else $4 end where id = $1 and body = $2 and ($5 or state <> 'held') returning state`,
+		[]byte(p.id), p.sealed, next, p.state, p.state == held).Scan(&p.state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errMoved
 	}
@@ -264,21 +282,23 @@ func (b *book) deal(ctx context.Context, viewer *profile, subject profileID, now
 	if err != nil {
 		return err
 	}
-	_, err = b.db.Exec(ctx, `insert into lovebird_card (viewer, subject, dealt_on, body) values ($1, $2, $3, $4) on conflict do nothing`, []byte(viewer.id), []byte(subject), day(now), sealed)
+	_, err = b.db.Exec(ctx, `insert into lovebird_card (viewer, subject, dealt_on, kept_on, body) values ($1, $2, $3, $3, $4) on conflict do nothing`, []byte(viewer.id), []byte(subject), day(now), sealed)
 	return err
 }
 
-// card is a view, who it's of and the day it was dealt.
+// card is a view, who it's of, the day it was dealt and the last day the
+// viewer did something with it.
 type card struct {
 	view
 	subject profileID
 	on      time.Time
+	kept    time.Time
 	sealed  []byte
 }
 
 // cards is everything dealt to viewer, by subject.
 func (b *book) cards(ctx context.Context, viewer *profile) (map[string]*card, error) {
-	rows, err := b.db.Query(ctx, `select subject, dealt_on, body from lovebird_card where viewer = $1`, []byte(viewer.id))
+	rows, err := b.db.Query(ctx, `select subject, dealt_on, kept_on, body from lovebird_card where viewer = $1`, []byte(viewer.id))
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +306,7 @@ func (b *book) cards(ctx context.Context, viewer *profile) (map[string]*card, er
 	out := map[string]*card{}
 	for rows.Next() {
 		c := &card{}
-		if err := rows.Scan(&c.subject, &c.on, &c.sealed); err != nil {
+		if err := rows.Scan(&c.subject, &c.on, &c.kept, &c.sealed); err != nil {
 			return nil, err
 		}
 		if err := unseal(viewer.key, cardSlot(c.subject), c.sealed, &c.view); err != nil {
@@ -301,7 +321,7 @@ func (b *book) cards(ctx context.Context, viewer *profile) (map[string]*card, er
 // the check every button on a card starts with.
 func (b *book) card(ctx context.Context, viewer *profile, subject profileID) (*card, error) {
 	c := &card{subject: subject}
-	err := b.db.QueryRow(ctx, `select dealt_on, body from lovebird_card where viewer = $1 and subject = $2`, []byte(viewer.id), []byte(subject)).Scan(&c.on, &c.sealed)
+	err := b.db.QueryRow(ctx, `select dealt_on, kept_on, body from lovebird_card where viewer = $1 and subject = $2`, []byte(viewer.id), []byte(subject)).Scan(&c.on, &c.kept, &c.sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNone
 	}
@@ -312,13 +332,14 @@ func (b *book) card(ctx context.Context, viewer *profile, subject profileID) (*c
 }
 
 // judge keeps what viewer made of a card, refused if it changed meanwhile:
-// a second press can't guess twice.
-func (b *book) judge(ctx context.Context, viewer *profile, c *card) error {
+// a second press can't guess twice. Any verdict moves the day it's kept
+// from, so a like looks no different from a pass.
+func (b *book) judge(ctx context.Context, viewer *profile, c *card, now time.Time) error {
 	next, err := seal(viewer.key, cardSlot(c.subject), c.view)
 	if err != nil {
 		return err
 	}
-	tag, err := b.db.Exec(ctx, `update lovebird_card set body = $4 where viewer = $1 and subject = $2 and body = $3`, []byte(viewer.id), []byte(c.subject), c.sealed, next)
+	tag, err := b.db.Exec(ctx, `update lovebird_card set body = $4, kept_on = $5 where viewer = $1 and subject = $2 and body = $3`, []byte(viewer.id), []byte(c.subject), c.sealed, next, day(now))
 	if err == nil && tag.RowsAffected() == 0 {
 		return errMoved
 	}
@@ -329,7 +350,7 @@ func (b *book) judge(ctx context.Context, viewer *profile, c *card) error {
 // redeal puts a passed card back on top of viewer's deck today.
 func (b *book) redeal(ctx context.Context, viewer *profile, c *card, now time.Time) error {
 	c.Verdict = dealt
-	if err := b.judge(ctx, viewer, c); err != nil {
+	if err := b.judge(ctx, viewer, c, now); err != nil {
 		return err
 	}
 	_, err := b.db.Exec(ctx, `update lovebird_card set dealt_on = $3 where viewer = $1 and subject = $2`, []byte(viewer.id), []byte(c.subject), day(now))
@@ -419,7 +440,9 @@ func (b *book) sweep(ctx context.Context, now time.Time) error {
 	}{
 		// A held profile waits for its moderator, whose own clock is the same.
 		{`delete from lovebird_profile where seen_on <= $1`, today.AddDate(0, 0, -eraseAfter)},
-		{`delete from lovebird_card where dealt_on <= $1`, today.AddDate(0, 0, -cardLife)},
+		// Both cards of two people go together, so a match lasts its whole
+		// time from the day it was made, however old the first like was.
+		{`delete from lovebird_card c where kept_on <= $1 and not exists (select from lovebird_card o where o.viewer = c.subject and o.subject = c.viewer and o.kept_on > $1)`, today.AddDate(0, 0, -cardLife)},
 		{`delete from lovebird_block where until <= $1`, today},
 		{`delete from lovebird_bar where until <= $1`, today},
 	} {
@@ -499,7 +522,7 @@ func (b *book) saveSettings(ctx context.Context, guild snowflake.ID, s settings)
 }
 
 // file keeps a report on subject, one per reporter, and holds the profile
-// in the same statement when stop is set or enough members have complained,
+// in the same transaction when stop is set or enough members have complained,
 // so a report is never kept without what it should do. It gives how many
 // have reported and the state the profile is left in.
 func (b *book) file(ctx context.Context, subject *profile, reporter snowflake.ID, reason, note string, stop bool, now time.Time) (n int, state string, err error) {
@@ -510,15 +533,22 @@ func (b *book) file(ctx context.Context, subject *profile, reporter snowflake.ID
 	// Every key's tag, so someone who reported before a new master key is
 	// still the same one person after it.
 	tags := b.vault.Tags("reporter", uint64(subject.guild), uint64(reporter))
-	err = b.db.QueryRow(ctx, `with others as (select count(*) + 1 as n from lovebird_report where subject = $2 and reporter <> all($3::bytea[])),
+	err = b.locked(ctx, subject.id, func(b *book, _ string) error {
+		return b.db.QueryRow(ctx, `with others as (select count(*) + 1 as n from lovebird_report where subject = $2 and reporter <> all($3::bytea[])),
 		older as (delete from lovebird_report where subject = $2 and reporter = any($3::bytea[]) and reporter <> $4),
 		filed as (insert into lovebird_report (guild_id, subject, reporter, reason, note, made_on) values ($1, $2, $4, $5, $6, $7)
 			on conflict (subject, reporter) do update set reason = excluded.reason, note = excluded.note, made_on = excluded.made_on),
 		stopped as (update lovebird_profile set state = 'held' where id = $2 and ($8 or (select n from others) >= $9) returning state)
 		select n, coalesce((select state from stopped), (select state from lovebird_profile where id = $2)) from others`,
-		int64(subject.guild), []byte(subject.id), tags, tags[0], reason, sealed, day(now), stop, holdAt).Scan(&n, &state)
+			int64(subject.guild), []byte(subject.id), tags, tags[0], reason, sealed, day(now), stop, holdAt).Scan(&n, &state)
+	})
 	return n, state, err
 }
+
+var (
+	errSettled = core.Tell("that report has been dealt with")
+	errUnread  = core.Tell("another report came in since you opened this; press review again to read it first")
+)
 
 // complaint is one report, without who made it.
 type complaint struct{ reason, note string }
@@ -573,9 +603,29 @@ func (b *book) waiting(ctx context.Context, guild snowflake.ID) ([]wait, error) 
 	return out, rows.Err()
 }
 
-func (b *book) settle(ctx context.Context, subject profileID) error {
-	_, err := b.db.Exec(ctx, `delete from lovebird_report where subject = $1`, []byte(subject))
-	return err
+// settle clears the reports on subject and lifts a hold, unless they aren't
+// the ones seen marks any more.
+func (b *book) settle(ctx context.Context, subject *profile, seen string) error {
+	return b.locked(ctx, subject.id, func(b *book, state string) error {
+		list, mark, err := b.reports(ctx, subject)
+		if err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			return errSettled
+		}
+		if mark != seen {
+			return errUnread
+		}
+		if state == held {
+			// They open it again themselves.
+			if err := b.setState(ctx, subject.id, paused); err != nil {
+				return err
+			}
+		}
+		_, err = b.db.Exec(ctx, `delete from lovebird_report where subject = $1`, []byte(subject.id))
+		return err
+	})
 }
 
 // guilds is every server anything is kept about.
