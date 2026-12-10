@@ -64,7 +64,7 @@ func chosen(d discord.ModalSubmitInteractionData, key string, list []choice) str
 }
 
 func joinForm() discord.ModalCreate {
-	return modal("join lovebird", "join",
+	return modal("join lovebird", "join:"+strconv.Itoa(noticeVersion()),
 		labelled("i'm 18 or over", "lovebird is only for adults", discord.CheckboxComponent{CustomID: "adult"}),
 		labelled("keep and show my profile", "as the privacy notice says, until i erase it", discord.CheckboxComponent{CustomID: "profile"}),
 		labelled("use my gender and who i'd like to meet", "they can say something about my orientation", discord.CheckboxComponent{CustomID: "sensitive"}),
@@ -92,7 +92,7 @@ func (m *Module) join(ctx context.Context, v visitor, p *profile, d discord.Moda
 		}
 		p, err = m.book.create(ctx, *v.GuildID(), v.User().ID, m.now())
 	} else {
-		p.Agreed, p.On = noticeVersion, m.now().UTC().Truncate(time.Second)
+		p.Agreed, p.On = noticeVersion(), m.now().UTC().Truncate(time.Second)
 		err = m.book.save(ctx, p)
 	}
 	if err != nil {
@@ -341,7 +341,7 @@ func (m *Module) hang(ctx context.Context, e *events.ModalSubmitInteractionCreat
 		}
 		done = append(done, ph)
 	}
-	if bad := m.glance(ctx, done); bad >= 0 {
+	if bad := m.glance(ctx, p, done); bad >= 0 {
 		return core.Tell("none of those were kept. an automatic check says of photo " + strconv.Itoa(bad+1) + ": " + label(refusals, done[bad].doubt) + ". if it's wrong, write to " + m.cfg.Contact)
 	}
 	_, waiting, err := m.book.photoCount(ctx, p.id)

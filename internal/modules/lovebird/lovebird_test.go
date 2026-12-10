@@ -69,7 +69,7 @@ func database(t *testing.T) *pgxpool.Pool {
 	if err := store.Migrate(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
-	for _, tb := range []string{"profile", "block", "bar", "guild"} {
+	for _, tb := range []string{"profile", "block", "bar", "guild", "eye"} {
 		if _, err := p.Exec(t.Context(), "delete from lovebird_"+tb); err != nil {
 			t.Fatal(err)
 		}
@@ -411,6 +411,9 @@ type (
 
 func (h *house) submit(user snowflake.ID, what string, fields map[string]any) (out reply) {
 	h.t.Helper()
+	if what == "join" { // from a button that was just shown
+		what += ":" + strconv.Itoa(noticeVersion())
+	}
 	e, _ := coretest.Modal(h.t, form+":"+what, nil, func(p map[string]any) {
 		h.as(user)(p)
 		var parts []any
@@ -585,7 +588,7 @@ func TestConsent(t *testing.T) {
 	// Nothing before consent, and each box is its own.
 	h.press(robin, custom("nest")).has(t, "find your bird")
 	h.submit(robin, "basics", map[string]any{"name": "robin", "age": "27"}).has(t, "find your bird")
-	f := h.press(robin, custom("join"))
+	f := h.press(robin, custom("join", strconv.Itoa(noticeVersion())))
 	for _, c := range f.modal.Components {
 		if b := c.(discord.LabelComponent).Component.(discord.CheckboxComponent); b.Default {
 			t.Errorf("%s is ticked for them", b.CustomID)
@@ -605,7 +608,7 @@ func TestConsent(t *testing.T) {
 	h.settle(robin, "robin", "man")
 	h.settle(wren, "wren", "woman")
 	p := h.profile(robin)
-	p.Agreed = noticeVersion - 1
+	p.Agreed = noticeVersion() - 1
 	if err := h.m.book.save(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +616,7 @@ func TestConsent(t *testing.T) {
 	h.press(robin, custom("deck")).has(t, "the privacy notice changed")
 	h.press(robin, private("show")).has(t, "agreed")
 	h.submit(robin, "join", yes).has(t, "your nest is open")
-	if h.profile(robin).Agreed != noticeVersion {
+	if h.profile(robin).Agreed != noticeVersion() {
 		t.Error("agreeing again wasn't kept")
 	}
 }
@@ -807,7 +810,7 @@ func FuzzScan(f *testing.F) {
 
 func TestWhoMeetsWhom(t *testing.T) {
 	full := func(user snowflake.ID, gender string, into ...string) *body {
-		return &body{User: user, Agreed: noticeVersion, Name: "a", Age: 20, For: "love", Gender: gender, Into: into,
+		return &body{User: user, Agreed: noticeVersion(), Name: "a", Age: 20, For: "love", Gender: gender, Into: into,
 			Answers: [prompts]answer{{"steal", "x"}, {"call", "y"}}, Eggs: [eggs]string{"a", "b", "c"}}
 	}
 	for _, c := range []struct {
@@ -1708,7 +1711,7 @@ func TestSettings(t *testing.T) {
 	h.pickChannel(admin, "other", "71").has(t, "older skua")
 	h.pickChannel(admin, "channel", "4").has(t, "✓ lovebird lives in <#4>", "shut until both")
 	h.pickChannel(admin, "mods", "70").has(t, "✓ reports go to <#70>")
-	if r := h.m.Report(guildID); len(r.Rows) != 2 {
+	if r := h.m.Report(guildID); len(r.Rows) != 3 {
 		t.Errorf("%+v", r)
 	}
 	if set, err := h.m.book.settings(t.Context()); err != nil || set[guildID] != (settings{loveCh, staffCh}) {

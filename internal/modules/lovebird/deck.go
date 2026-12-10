@@ -409,7 +409,7 @@ func (m *Module) mutual(ctx context.Context, p *profile, c *card) (*profile, *ca
 		return nil, nil, nil
 	}
 	o, err := m.book.byID(ctx, p.guild, c.subject)
-	if errors.Is(err, errNone) || err == nil && (o.state == held || o.Agreed != noticeVersion) {
+	if errors.Is(err, errNone) || err == nil && (o.state == held || o.Agreed != noticeVersion()) {
 		return nil, nil, nil
 	}
 	if err != nil {

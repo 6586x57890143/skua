@@ -362,6 +362,7 @@ func run(log *slog.Logger) error {
 			log.Error("lovebird is off: it couldn't start", "err", err)
 		} else {
 			lb.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
+			lb.Keeper = bootstrap.Has
 			all = append(all, lb, lb.Privacy())
 		}
 	}

@@ -121,7 +121,7 @@ func (b *book) byID(ctx context.Context, guild snowflake.ID, id profileID) (*pro
 
 // create starts a member's profile with the notice they agreed to.
 func (b *book) create(ctx context.Context, guild, user snowflake.ID, now time.Time) (*profile, error) {
-	p := &profile{id: make([]byte, 16), guild: guild, state: draft, body: body{User: user, Agreed: noticeVersion, On: now.UTC().Truncate(time.Second)}}
+	p := &profile{id: make([]byte, 16), guild: guild, state: draft, body: body{User: user, Agreed: noticeVersion(), On: now.UTC().Truncate(time.Second)}}
 	rand.Read(p.id)
 	var key []byte
 	var err error
@@ -161,7 +161,7 @@ func (b *book) locked(ctx context.Context, id profileID, do func(b *book, state 
 func (b *book) save(ctx context.Context, p *profile) error {
 	// One waiting to agree to a new notice is dealt to nobody as it is, and
 	// is open again once they do.
-	if p.state == open && p.Agreed == noticeVersion && !p.ready() {
+	if p.state == open && p.Agreed == noticeVersion() && !p.ready() {
 		p.state = paused // not draft, which has no matches to get back to
 	}
 	next, err := seal(p.key, "body", p.body)
@@ -616,6 +616,51 @@ func (b *book) everyone(ctx context.Context) ([]*profile, error) {
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// eyeRecord is the one record the automatic check's settings are sealed as.
+var eyeRecord = []byte("eye")
+
+// eye is the automatic check as it was set, or nothing, kept again if an
+// older master key sealed it.
+func (b *book) eye(ctx context.Context) (s eyeSet, err error) {
+	var key, sealed []byte
+	err = b.db.QueryRow(ctx, `select key, body from lovebird_eye`).Scan(&key, &sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	k, stale, err := b.vault.Unwrap(eyeRecord, key)
+	if err != nil {
+		return s, err
+	}
+	if err := unseal(k, "body", sealed, &s); err != nil {
+		return s, err
+	}
+	if stale {
+		return s, b.saveEye(ctx, s)
+	}
+	return s, nil
+}
+
+// saveEye keeps s, or with no key in it forgets what was there.
+func (b *book) saveEye(ctx context.Context, s eyeSet) error {
+	if s.Key == "" {
+		_, err := b.db.Exec(ctx, `delete from lovebird_eye`)
+		return err
+	}
+	k, key, err := b.vault.NewKey(eyeRecord)
+	if err != nil {
+		return err
+	}
+	sealed, err := seal(k, "body", s)
+	if err != nil {
+		return err
+	}
+	_, err = b.db.Exec(ctx, `insert into lovebird_eye (key, body) values ($1, $2) on conflict (one) do update set key = excluded.key, body = excluded.body`, key, sealed)
+	return err
 }
 
 func (b *book) settings(ctx context.Context) (map[snowflake.ID]settings, error) {

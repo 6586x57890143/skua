@@ -8,6 +8,14 @@ create table lovebird_guild (
 	mod_channel bigint not null default 0
 );
 
+-- The automatic photo check, one for all of skua: its OpenRouter key and
+-- models, sealed. No row is no check.
+create table lovebird_eye (
+	one  boolean primary key default true check (one),
+	key  bytea not null,
+	body bytea not null
+);
+
 create table lovebird_profile (
 	id       bytea primary key, -- random, so it says nothing
 	guild_id bigint not null,

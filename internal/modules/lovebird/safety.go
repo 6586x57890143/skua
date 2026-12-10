@@ -312,13 +312,17 @@ func (m *Module) Report(guild snowflake.ID) core.Report {
 	}
 	r := core.Report{Controls: []discord.ContainerSubComponent{
 		menu("channel", "its channel, which has to be age-restricted", s.channel), menu("mods", "where reports and photos to check go, for staff only", s.mods),
-		discord.NewActionRow(discord.NewSecondaryButton("reports and photos waiting", custom("queue"))),
+		discord.NewActionRow(discord.NewSecondaryButton("reports and photos waiting", custom("queue")), discord.NewSecondaryButton("photo check, for skua's keeper", custom("eye"))),
 	}}
+	looks := "staff alone"
+	if y := m.eye.Load(); y != nil {
+		looks = y.models[0] + ", then staff"
+	}
 	if !s.ready() {
 		r.Notes = append(r.Notes, "-# shut until it has an age-restricted channel and a staff channel: pick them below")
 		return r
 	}
-	r.Rows = [][2]string{{"channel", "<#" + s.channel.String() + ">"}, {"reports", "<#" + s.mods.String() + ">"}}
+	r.Rows = [][2]string{{"channel", "<#" + s.channel.String() + ">"}, {"reports", "<#" + s.mods.String() + ">"}, {"photos checked by", looks}}
 	return r
 }
 

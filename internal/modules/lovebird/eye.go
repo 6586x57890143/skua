@@ -6,15 +6,24 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"image"
 	"image/jpeg"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/disgo/rest"
 	"golang.org/x/image/draw"
+
+	"github.com/6586x57890143/skua/internal/core"
 )
 
 // eye is the automatic look at a photo before staff have to, through
@@ -34,19 +43,37 @@ type eye struct {
 // nothing. The second is asked when the first fails.
 var eyeModels = []string{"anthropic/claude-haiku-5.5", "mistralai/mistral-small-2603"}
 
-func newEye(key, models string) *eye {
-	if key == "" {
-		return nil
-	}
-	e := &eye{key: key, models: eyeModels, url: "https://openrouter.ai/api/v1/chat/completions", client: &http.Client{
+const openRouter = "https://openrouter.ai/api/v1/chat/completions"
+
+// eyeSet is the check as skua's keeper set it on /help. No key is no check.
+type eyeSet struct {
+	Key    string   `json:"key"`
+	Models []string `json:"models"`
+}
+
+func newEye(url string, s eyeSet) *eye {
+	return &eye{key: s.Key, models: s.Models, url: url, client: &http.Client{
 		Timeout: 25 * time.Second,
 		// A redirect would take the photo somewhere nobody agreed to.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
-	if list := strings.FieldsFunc(models, func(r rune) bool { return r == ',' || r == ' ' }); len(list) > 0 {
-		e.models = list
+}
+
+// watch puts s to use, and with it the notice that's true of it.
+func (m *Module) watch(s eyeSet) {
+	if s.Key == "" {
+		m.eye.Store(nil)
+	} else {
+		m.eye.Store(newEye(m.eyeURL, s))
 	}
-	return e
+	watched.Store(s.Key != "")
+}
+
+// eyeStatus is OpenRouter answering with anything but a finding.
+type eyeStatus int
+
+func (s eyeStatus) Error() string {
+	return "lovebird: the photo check answered " + strconv.Itoa(int(s))
 }
 
 // doubts are what the check can make of a photo short of nothing, as staff
@@ -122,7 +149,7 @@ func (y *eye) look(ctx context.Context, photo []byte) (doubt string, refuse bool
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return blind, false, errors.New("lovebird: the photo check answered " + res.Status)
+		return blind, false, eyeStatus(res.StatusCode)
 	}
 	var out struct {
 		Choices []struct {
@@ -148,8 +175,17 @@ func (y *eye) look(ctx context.Context, photo []byte) (doubt string, refuse bool
 
 // glance has the check look at photos together, so a slow answer costs one
 // wait, notes its doubts on them and returns the first it turns away, or -1.
-func (m *Module) glance(ctx context.Context, photos []photo) int {
-	if m.eye == nil {
+// It's only for someone who agreed to a notice that says so: switched on
+// while p's photos were on their way, it leaves them to staff.
+func (m *Module) glance(ctx context.Context, p *profile, photos []photo) int {
+	y := m.eye.Load()
+	if y == nil {
+		return -1
+	}
+	if p.Agreed != versionOf(true) {
+		for i := range photos {
+			photos[i].doubt = blind
+		}
 		return -1
 	}
 	refuse := make([]bool, len(photos))
@@ -163,11 +199,118 @@ func (m *Module) glance(ctx context.Context, photos []photo) int {
 				}
 			}()
 			var err error
-			if photos[i].doubt, refuse[i], err = m.eye.look(ctx, photos[i].image); err != nil {
+			if photos[i].doubt, refuse[i], err = y.look(ctx, photos[i].image); err != nil {
 				m.log.Warn("lovebird: a photo goes to staff without the automatic check", "err", err)
 			}
 		})
 	}
 	wg.Wait()
 	return slices.Index(refuse, true)
+}
+
+// errEye turns away everyone but skua's keeper, a server's admins included:
+// whoever's key it is could have their account keep the photos it sends.
+var errEye = core.Tell("only skua's keeper can set the photo check; it's the same in every server")
+
+// eyeForm asks for the key, which is never shown again, and the models.
+func (m *Module) eyeForm(ctx context.Context, e *events.ComponentInteractionCreate) error {
+	if m.Keeper == nil || !m.Keeper(e.User().ID) {
+		return errEye
+	}
+	models, hint := eyeModels, "sk-or-"
+	if y := m.eye.Load(); y != nil {
+		models, hint = y.models, "leave it empty to keep the one that's set"
+	}
+	return e.Modal(modal("the photo check", "eye",
+		labelled("openrouter key", "one of its own with a low limit, on an account set to zdr only", input("key", "", hint, 200, discord.TextInputStyleShort, false)),
+		labelled("models", "up to three that read images, asked in order", input("models", strings.Join(models, ", "), strings.Join(eyeModels, ", "), 300, discord.TextInputStyleShort, false)),
+		labelled("switch it off", "forgets the key. on or off, everyone has to agree to the notice again", discord.CheckboxComponent{CustomID: "off"}),
+	), rest.WithCtx(ctx))
+}
+
+var modelID = regexp.MustCompile(`^[\w.~-]+/[\w.:-]+$`)
+
+// setEye keeps the form, once every model in it has looked at a blank
+// picture: that proves the key, its credit, that the model sees and that
+// somebody runs it without keeping anything.
+func (m *Module) setEye(ctx context.Context, e *events.ModalSubmitInteractionCreate) error {
+	if m.Keeper == nil || !m.Keeper(e.User().ID) {
+		return errEye
+	}
+	s := eyeSet{Key: strings.TrimSpace(e.Data.Text("key")), Models: strings.FieldsFunc(e.Data.Text("models"), func(r rune) bool { return r == ',' || r == ' ' })}
+	off := ticked(e.Data, "off")
+	if off {
+		s = eyeSet{}
+	} else {
+		if y := m.eye.Load(); s.Key == "" && y != nil {
+			s.Key = y.key
+		}
+		if s.Key == "" {
+			return core.Tell("it needs an openrouter key")
+		}
+		if len(s.Models) == 0 {
+			s.Models = eyeModels
+		}
+		if len(s.Models) > 3 || slices.ContainsFunc(s.Models, func(id string) bool { return !modelID.MatchString(id) }) {
+			return core.Tell("models are up to three openrouter ids, like " + eyeModels[0])
+		}
+	}
+	if err := e.DeferCreateMessage(true, rest.WithCtx(ctx)); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
+	m.work.Go(func() {
+		defer cancel()
+		said := "✓ the photo check is off and its key is gone"
+		if !off {
+			said = "✓ photos go to " + strings.Join(s.Models, ", then ") + " before staff"
+		}
+		err := m.trial(ctx, s)
+		if err == nil {
+			m.mu.Lock()
+			if err = m.book.saveEye(ctx, s); err == nil {
+				m.watch(s)
+			}
+			m.mu.Unlock()
+		}
+		if err != nil {
+			tell, ok := errors.AsType[core.Tell](err)
+			if !ok {
+				tell = "something went wrong keeping that"
+			}
+			m.log.Warn("lovebird: setting the photo check", "err", err)
+			said = "✗ " + string(tell) + ". nothing changed"
+		} else {
+			m.log.Info("lovebird: the photo check was set", "models", s.Models, "by", e.User().ID)
+		}
+		m.followUp(ctx, e, said)
+	})
+	return nil
+}
+
+// trial has each of s's models look at a blank picture.
+func (m *Module) trial(ctx context.Context, s eyeSet) error {
+	var blank bytes.Buffer
+	if err := jpeg.Encode(&blank, image.NewGray(image.Rect(0, 0, 256, 256)), nil); err != nil {
+		return err
+	}
+	for _, id := range s.Models {
+		_, _, err := newEye(m.eyeURL, eyeSet{Key: s.Key, Models: []string{id}}).look(ctx, blank.Bytes())
+		if err == nil {
+			continue
+		}
+		why := core.Tell(id + " didn't give a usable answer; try again or pick another")
+		if code, ok := errors.AsType[eyeStatus](err); ok {
+			switch code {
+			case http.StatusUnauthorized:
+				why = "openrouter doesn't know that key"
+			case http.StatusPaymentRequired:
+				why = "that key has no credit left"
+			case http.StatusBadRequest, http.StatusNotFound, http.StatusServiceUnavailable:
+				why = core.Tell("openrouter has nobody who runs " + id + " on images without keeping them")
+			}
+		}
+		return fmt.Errorf("%w: %w", why, err)
+	}
+	return nil
 }

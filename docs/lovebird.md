@@ -116,8 +116,11 @@ see the result.
 
 ### The automatic check
 
-Off unless `SKUA_LOVEBIRD_EYE_KEY` holds an OpenRouter key (`eye.go`). With it, an AI model
-looks at each photo before staff do:
+Off until skua's keeper (`SKUA_BOOTSTRAP_ADMIN_USER_ID`) gives it an OpenRouter key and models,
+with "photo check" on lovebird's `/help` page (`eye.go`). It's one setting for every server, and a
+server's admins can't change it: whoever owns the key could have their account log the photos.
+The key is kept sealed and never shown again. Before anything is kept, each model has to look
+at a blank picture. With it on, an AI model looks at each photo before staff do:
 
 - plainly sexual or gross: refused on the spot, the whole upload with it. Nothing is kept and
   staff never see it. It isn't counted as one of the three refusals.
@@ -144,6 +147,7 @@ everyone is asked to agree again before anyone is dealt them.
 ## If something goes wrong
 
 1. Stop it: clear every `SKUA_LOVEBIRD_` variable and restart. The rest of skua runs on.
+   If the photo check was on, revoke its key at OpenRouter.
 2. Work out what was reachable from the table above, and write down when you found out.
 3. GDPR article 33 gives 72 hours from then to tell the supervisory authority, unless a
    risk to people is unlikely. With this data, a readable leak also means telling the

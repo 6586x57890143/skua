@@ -144,8 +144,7 @@ func TestRefusedBeforeAgreeingAgain(t *testing.T) {
 	h := newHouse(t)
 	h.settle(wren, "wren", "woman")
 	h.send()()
-	noticeVersion++
-	t.Cleanup(func() { noticeVersion = versionOf(false) })
+	watched.Store(true)
 	p := h.profile(wren)
 	_, batch, err := h.m.book.unseen(t.Context(), p)
 	if err != nil {

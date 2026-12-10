@@ -191,7 +191,7 @@ func (s *screen) told(p *profile) {
 
 // home is where /lovebird lands.
 func (m *Module) home(ctx context.Context, v visitor, p *profile) error {
-	if p == nil || p.Agreed != noticeVersion {
+	if p == nil || p.Agreed != noticeVersion() {
 		return v.show(m.welcome(p))
 	}
 	if p.state == draft {
@@ -263,7 +263,7 @@ func (m *Module) welcome(p *profile) screen {
 		"▸ /privacy gives you a copy or erases it all, whenever you like",
 	}, "\n")))
 	s.scene(apart, p)
-	row := []discord.InteractiveComponent{icon(discord.NewPrimaryButton(join, custom("join")), "like"), discord.NewSecondaryButton("the whole notice", within("notice"))}
+	row := []discord.InteractiveComponent{icon(discord.NewPrimaryButton(join, custom("join", strconv.Itoa(noticeVersion()))), "like"), discord.NewSecondaryButton("the whole notice", within("notice"))}
 	if p != nil {
 		row = append(row, discord.NewSecondaryButton("privacy", within("show")))
 	}
@@ -426,11 +426,11 @@ func eraseScreen(link func(string) string) screen {
 }
 
 // notice is the privacy notice, whole: GDPR article 13's list in skua's
-// words. A change to what it promises raises noticeVersion.
+// words. A change to what it promises raises notices.
 func (m *Module) notice(p *profile, link func(string) string, in bool) screen {
 	s := page("the privacy notice", "")
 	machine := ""
-	if m.eye != nil {
+	if watched.Load() {
 		machine = "each photo is first sent, without your name or id, through openrouter in the us to an ai model that may run outside the eu, only ones that promise not to keep it or train on it. it turns away what's plainly sexual or gross, and you can write if it gets yours wrong. "
 	}
 	for _, part := range []string{
@@ -451,8 +451,8 @@ func (m *Module) notice(p *profile, link func(string) string, in bool) screen {
 		return s
 	}
 	row := []discord.InteractiveComponent{back("back", "home")}
-	if p == nil || p.Agreed != noticeVersion {
-		row = append(row, discord.NewPrimaryButton("join", custom("join")))
+	if p == nil || p.Agreed != noticeVersion() {
+		row = append(row, discord.NewPrimaryButton("join", custom("join", strconv.Itoa(noticeVersion()))))
 	}
 	s.add(discord.NewActionRow(row...))
 	return s

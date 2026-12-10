@@ -16,8 +16,10 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/disgoorg/disgo/bot"
@@ -51,9 +53,6 @@ type Config struct {
 	// Keeper and Contact are who answers for the data and where to write,
 	// as the privacy notice gives them.
 	Keeper, Contact string
-	// EyeKey is an OpenRouter key for the automatic photo check, which is
-	// off without one, and EyeModels what it asks instead of eyeModels.
-	EyeKey, EyeModels string
 }
 
 func FromEnv() Config {
@@ -61,8 +60,6 @@ func FromEnv() Config {
 		Keys:    os.Getenv("SKUA_LOVEBIRD_KEYS"),
 		Keeper:  strings.TrimSpace(os.Getenv("SKUA_LOVEBIRD_KEEPER")),
 		Contact: strings.TrimSpace(os.Getenv("SKUA_LOVEBIRD_CONTACT")),
-
-		EyeKey: strings.TrimSpace(os.Getenv("SKUA_LOVEBIRD_EYE_KEY")), EyeModels: os.Getenv("SKUA_LOVEBIRD_EYE_MODELS"),
 	}
 }
 
@@ -85,6 +82,9 @@ type Module struct {
 	pick   func(n int) int
 	// Admin is the router's rule, checked again on every admin control.
 	Admin func(discord.Interaction) bool
+	// Keeper is whether someone runs skua herself. Only they set the
+	// automatic photo check, which is the same in every server.
+	Keeper func(snowflake.ID) bool
 
 	boot sync.Once
 	// work is what runs off the gateway's goroutine; a test waits on it.
@@ -93,7 +93,9 @@ type Module struct {
 	darkroom chan struct{}
 	// easels is how many pictures are drawn at a time.
 	easels chan struct{}
-	eye    *eye // nil when photos go straight to staff
+	// eye is nil when photos go straight to staff.
+	eye    atomic.Pointer[eye]
+	eyeURL string
 
 	mu  sync.Mutex
 	set map[snowflake.ID]settings
@@ -116,10 +118,13 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, cfg Confi
 	}
 	m := &Module{
 		log: log, guard: g, book: &book{db: db, vault: v}, filter: filter.Default(), cfg: cfg, now: time.Now, pick: rand.IntN,
-		darkroom: make(chan struct{}, 1), easels: make(chan struct{}, 2), prints: map[string]drawing{}, set: map[snowflake.ID]settings{},
+		darkroom: make(chan struct{}, 1), easels: make(chan struct{}, 2), prints: map[string]drawing{}, set: map[snowflake.ID]settings{}, eyeURL: openRouter,
 	}
-	m.eye = newEye(cfg.EyeKey, cfg.EyeModels)
-	noticeVersion = versionOf(m.eye != nil)
+	s, err := m.book.eye(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.watch(s)
 	if m.set, err = m.book.settings(ctx); err != nil {
 		return nil, err
 	}
@@ -264,6 +269,8 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 	switch verb {
 	case "set":
 		return m.setting(ctx, e, arg)
+	case "eye":
+		return m.eyeForm(ctx, e)
 	case "queue":
 		return m.queue(ctx, e)
 	case "review", "clear", "remove":
@@ -297,12 +304,15 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		case "home":
 			return m.home(ctx, v, p)
 		case "join":
+			if arg != strconv.Itoa(noticeVersion()) { // not the notice they were shown
+				return m.home(ctx, v, p)
+			}
 			return v.ask(joinForm())
 		}
 		if p == nil {
 			return m.home(ctx, v, nil)
 		}
-		if p.Agreed != noticeVersion {
+		if p.Agreed != noticeVersion() {
 			return m.home(ctx, v, p)
 		}
 		switch verb {
@@ -362,12 +372,18 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 func (m *Module) submit(ctx context.Context, e *events.ModalSubmitInteractionCreate) error {
 	parts := append(strings.Split(e.Data.CustomID, ":"), "", "")
 	what, arg := parts[1], parts[2]
+	if what == "eye" {
+		return m.setEye(ctx, e)
+	}
 	v := visitor{e, m.shown(ctx, func(ctx context.Context, s screen) error { return e.UpdateMessage(s.update(), rest.WithCtx(ctx)) }), nil}
 	return m.enter(ctx, v, func(ctx context.Context, v visitor, p *profile) error {
 		if what == "join" {
+			if arg != strconv.Itoa(noticeVersion()) {
+				return core.Tell("the privacy notice just changed, so nothing was kept; run /lovebird again to read it")
+			}
 			return m.join(ctx, v, p, e.Data)
 		}
-		if p == nil || p.Agreed != noticeVersion {
+		if p == nil || p.Agreed != noticeVersion() {
 			return m.home(ctx, v, p)
 		}
 		if p.state == held && slices.Contains([]string{"basics", "answer", "eggs", "photos"}, what) {

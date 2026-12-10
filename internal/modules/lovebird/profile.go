@@ -3,6 +3,7 @@ package lovebird
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -12,14 +13,16 @@ import (
 	"github.com/6586x57890143/skua/internal/filter"
 )
 
-// noticeVersion is the privacy notice a member agreed to. Raise notices
+// notices counts the privacy notices members have agreed to. Raise it
 // when the notice changes what is kept or why: everyone is asked again
 // before anything else, and nobody who hasn't agreed is dealt. Photos going
 // to the automatic check is such a change, so each notice has two versions,
-// and New picks the one that's true.
+// and watched says which is true now.
 const notices = 1
 
-var noticeVersion = versionOf(false)
+var watched atomic.Bool
+
+func noticeVersion() int { return versionOf(watched.Load()) }
 
 func versionOf(eye bool) int {
 	if eye {
@@ -134,7 +137,7 @@ func (b *body) laid() bool { return !slices.Contains(b.Eggs[:], "") }
 
 // ready is whether the profile can be dealt.
 func (b *body) ready() bool {
-	return b.Agreed == noticeVersion && b.basics() && b.answered() >= needed && b.laid()
+	return b.Agreed == noticeVersion() && b.basics() && b.answered() >= needed && b.laid()
 }
 
 // wants is whether a is open to meeting someone of b's gender. Whoever
