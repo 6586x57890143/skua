@@ -3,9 +3,12 @@ package lovebird
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/disgoorg/disgo/discord"
 
@@ -19,6 +22,83 @@ type screen struct {
 	color int
 	parts []discord.ContainerSubComponent
 	files []*discord.File
+	pic   *picture
+}
+
+// picture is a drawing still to be made, set under the screen's first
+// line. key names one with nobody in it, which is drawn once and kept.
+type picture struct {
+	alt   string
+	key   string
+	still bool
+	draw  func(still bool) (drawing, error)
+}
+
+// paint makes s's picture and puts it in. A screen says everything in
+// words too, so one that can't be drawn, or not soon, goes without.
+func (m *Module) paint(ctx context.Context, s *screen) {
+	if s.pic == nil {
+		return
+	}
+	pic := *s.pic
+	s.pic = nil
+	d, err := m.drawn(ctx, pic)
+	if err != nil {
+		m.log.Warn("lovebird: a screen went without its picture", "err", err)
+		return
+	}
+	name := "lovebird." + d.ext
+	s.files = append([]*discord.File{discord.NewFile(name, pic.alt, bytes.NewReader(d.raw))}, s.files...)
+	s.parts = slices.Insert(s.parts, 1, discord.ContainerSubComponent(discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: pic.alt})))
+}
+
+// keptPictures bounds the scenes kept: past it they start over.
+const keptPictures = 32
+
+func (m *Module) drawn(ctx context.Context, p picture) (d drawing, err error) {
+	defer func() {
+		if recover() != nil { // whose text could hold the picture
+			err = errors.New("lovebird: drawing a picture panicked")
+		}
+	}()
+	key := ""
+	if p.key != "" {
+		key = fmt.Sprint(p.key, p.still)
+		m.mu.Lock()
+		d, ok := m.prints[key]
+		m.mu.Unlock()
+		if ok {
+			return d, nil
+		}
+	}
+	// Discord waits three seconds for an answer, so a queue isn't worth it.
+	wait, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	select {
+	case m.easels <- struct{}{}:
+		defer func() { <-m.easels }()
+	case <-wait.Done():
+		return d, errors.New("lovebird: too many pictures at once")
+	}
+	if d, err = p.draw(p.still); err != nil || key == "" {
+		return d, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.prints) >= keptPictures {
+		clear(m.prints)
+	}
+	m.prints[key] = d
+	return d, nil
+}
+
+// scene puts a perch on s.
+func (s *screen) scene(kind string, p *profile) {
+	alt := map[string]string{
+		together: "two lovebirds side by side on a blossoming branch, hearts going up", apart: "two lovebirds at either end of a blossoming branch, looking over",
+		alone: "a lovebird on a blossoming branch", asleep: "a lovebird asleep on a branch under the moon",
+	}[kind]
+	s.pic = &picture{alt: alt, key: kind, still: p != nil && p.Still, draw: func(still bool) (drawing, error) { return perch(kind, still) }}
 }
 
 func page(what, text string, parts ...discord.ContainerSubComponent) screen {
@@ -61,18 +141,15 @@ func back(label, verb string) discord.ButtonComponent {
 	return discord.NewSecondaryButton("◂ "+label, custom(verb))
 }
 
-// gallery is a profile's photos, with words for whoever can't see them.
-// covered puts each behind a spoiler.
-func (s *screen) gallery(photos [][]byte, clear, covered bool) {
+// gallery is a profile's photos as they are, with words for whoever can't
+// see them. covered puts each behind a spoiler.
+func (s *screen) gallery(photos [][]byte, covered bool) {
 	if len(photos) == 0 {
 		return
 	}
 	items := make([]discord.MediaGalleryItem, 0, len(photos))
 	for i, p := range photos {
-		name, alt := "hidden"+strconv.Itoa(i)+".png", "a photo hidden as pixel art"
-		if clear {
-			name, alt = "photo"+strconv.Itoa(i)+".jpg", "a photo of them"
-		}
+		name, alt := "photo"+strconv.Itoa(i)+".jpg", "a photo of them"
 		s.files = append(s.files, discord.NewFile(name, alt, bytes.NewReader(p)))
 		items = append(items, discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt, Spoiler: covered})
 	}
@@ -141,16 +218,27 @@ func (m *Module) home(ctx context.Context, v visitor, p *profile) error {
 	default:
 		text += "\nthere might be someone in today's deck"
 	}
+	if p.Refusal != "" {
+		text += "\n! " + refused(p)
+	}
 	s := page("", text)
+	switch {
+	case p.state != open:
+		s.scene(asleep, p)
+	case fresh > 0:
+		s.scene(together, p)
+	default:
+		s.scene(apart, p)
+	}
 	var row []discord.InteractiveComponent
 	if p.state == open {
-		row = append(row, discord.NewPrimaryButton("today's deck", custom("deck")))
+		row = append(row, icon(discord.NewPrimaryButton("today's deck", custom("deck")), "deck"))
 	}
 	matches := "matches"
 	if fresh > 0 {
 		matches = fmt.Sprintf("matches · %d new", fresh)
 	}
-	row = append(row, discord.NewSecondaryButton(matches, custom("matches")), discord.NewSecondaryButton("my nest", custom("nest")), discord.NewSecondaryButton("privacy", within("show")))
+	row = append(row, icon(discord.NewSecondaryButton(matches, custom("matches")), "pair"), icon(discord.NewSecondaryButton("my nest", custom("nest")), "nest"), discord.NewSecondaryButton("privacy", within("show")))
 	s.add(discord.NewActionRow(row...))
 	return v.show(s)
 }
@@ -165,6 +253,7 @@ func (m *Module) welcome(p *profile) screen {
 		"**how it goes**",
 		"▸ one of your three eggs is a cuckoo's, planted and false",
 		"▸ whoever calls it sees your photos; until then they're pixel art",
+		"▸ a moderator checks every photo before anyone else can see it",
 		"▸ a like is secret unless it's returned",
 	}, "\n")), discord.NewSmallSeparator(), discord.NewTextDisplay(strings.Join([]string{
 		"**before you join**",
@@ -173,7 +262,8 @@ func (m *Module) welcome(p *profile) screen {
 		"▸ what you tell it is encrypted where it's stored. skua can read it, since she has to show it, and discord carries it like any message",
 		"▸ /privacy gives you a copy or erases it all, whenever you like",
 	}, "\n")))
-	row := []discord.InteractiveComponent{discord.NewPrimaryButton(join, custom("join")), discord.NewSecondaryButton("the whole notice", within("notice"))}
+	s.scene(apart, p)
+	row := []discord.InteractiveComponent{icon(discord.NewPrimaryButton(join, custom("join")), "like"), discord.NewSecondaryButton("the whole notice", within("notice"))}
 	if p != nil {
 		row = append(row, discord.NewSecondaryButton("privacy", within("show")))
 	}
@@ -184,14 +274,25 @@ func (m *Module) welcome(p *profile) screen {
 // nest is where a profile is built: what's done, what's left, and one
 // select that opens the form for each part.
 func (m *Module) nest(ctx context.Context, v visitor, p *profile, lead string) error {
-	n, err := m.book.photoCount(ctx, p.id)
+	n, waiting, err := m.book.photoCount(ctx, p.id)
 	if err != nil {
 		return err
 	}
-	return v.show(nestScreen(p, n, lead))
+	return v.show(nestScreen(p, n, waiting, lead))
 }
 
-func nestScreen(p *profile, photos int, lead string) screen {
+// refused is why a member's last photos were turned down.
+func refused(p *profile) string {
+	return "a moderator took your photos down: " + label(refusals, p.Refusal)
+}
+
+// icon puts one of lovebird's icons on a button, once Discord has them.
+func icon(b discord.ButtonComponent, name string) discord.ButtonComponent {
+	b.Emoji = brand.ComponentEmoji("lb_" + name)
+	return b
+}
+
+func nestScreen(p *profile, photos, waiting int, lead string) screen {
 	line := func(done bool, what, detail string) string {
 		mark := "▸ "
 		if done {
@@ -211,13 +312,20 @@ func nestScreen(p *profile, photos int, lead string) screen {
 	if photos > 0 {
 		pics = fmt.Sprintf("%d of %d, hidden until they're earned", photos, maxPhotos)
 	}
+	if waiting > 0 {
+		pics = fmt.Sprintf("%d of %d, and nobody sees them until a moderator has checked them", photos, maxPhotos)
+	} else if photos == 0 && p.Refusal != "" {
+		pics = refused(p)
+	}
 	what := map[string]string{draft: "your nest", open: "your nest, open", paused: "your nest, closed", held: "your nest, on hold"}[p.state]
 	s := page(what, lead)
+	b := build{named: p.basics(), answers: p.answered(), laid: p.laid(), photos: photos, waiting: waiting > 0, open: p.state == open}
+	s.pic = &picture{alt: "your nest as far as it's built", key: b.key(), still: p.Still, draw: b.draw}
 	s.text(strings.Join([]string{
 		line(p.basics(), "basics", basics),
 		line(p.answered() >= needed, "answers", fmt.Sprintf("%d of %d, and it takes %d", p.answered(), prompts, needed)),
 		line(p.laid(), "eggs", laid),
-		line(photos > 0, "photos", pics),
+		line(photos > 0 && waiting == 0, "photos", pics),
 	}, "\n"))
 	option := func(label, value, detail string) discord.StringSelectMenuOption {
 		return discord.NewStringSelectMenuOption(label, value).WithDescription(detail)
@@ -252,18 +360,29 @@ func nestScreen(p *profile, photos int, lead string) screen {
 	if p.Nudge {
 		nudge, flip = "she dms you when you match, and the dm doesn't say what it's about", "don't dm me"
 	}
+	moves, stop := "the pictures move", "keep them still"
+	if p.Still {
+		moves, stop = "the pictures keep still", "let them move"
+	}
 	s.add(discord.NewActionRow(row...), discord.NewSmallSeparator(),
-		discord.NewSection(discord.NewTextDisplay("-# "+nudge)).WithAccessory(discord.NewSecondaryButton(flip, custom("nudge"))))
+		discord.NewSection(discord.NewTextDisplay("-# "+nudge)).WithAccessory(discord.NewSecondaryButton(flip, custom("nudge"))),
+		discord.NewSection(discord.NewTextDisplay("-# "+moves)).WithAccessory(discord.NewSecondaryButton(stop, custom("still"))))
 	return s
 }
 
 func (m *Module) preview(ctx context.Context, v visitor, p *profile) error {
-	photos, err := m.book.photos(ctx, p, false)
+	photos, err := m.book.album(ctx, p, false)
 	if err != nil {
 		return err
 	}
 	s := page("how you look", "")
-	s.gallery(photos, false, false)
+	s.pic = &picture{alt: "your card as someone who's dealt it sees it", still: p.Still, draw: func(still bool) (drawing, error) {
+		me, err := sit(p, nil, photos)
+		if err != nil {
+			return drawing{}, err
+		}
+		return deal(me, nil, fromDeck, perDay-1, still)
+	}}
 	s.who(p)
 	if p.laid() {
 		t := "-# one of these is a cuckoo's"
@@ -310,12 +429,16 @@ func eraseScreen(link func(string) string) screen {
 // words. A change to what it promises raises noticeVersion.
 func (m *Module) notice(p *profile, link func(string) string, in bool) screen {
 	s := page("the privacy notice", "")
+	machine := ""
+	if m.eye != nil {
+		machine = "each photo is first sent, without your name or id, through openrouter in the us to an ai model that may run outside the eu, only ones that promise not to keep it or train on it. it turns away what's plainly sexual or gross, and you can write if it gets yours wrong. "
+	}
 	for _, part := range []string{
 		"**who** " + m.cfg.Keeper + " runs lovebird and answers for what it keeps. write to " + m.cfg.Contact,
 		"**what** your discord id, the name, age, answers, eggs and photos you give, and your gender and who you'd like to meet if you say. also what you made of the people you were dealt, any reports and the last day you came by. photos are redrawn when they arrive, so where and when they were taken is gone",
 		"**why** to introduce you to people here and to keep them safe. nothing else: no ads, no selling, no training",
-		"**on what basis** your consent, and your explicit consent for what your gender, who you'd like to meet and who you like may say about your sex life or orientation. reports, blocks and bars rest on the legitimate interest in keeping members safe. take your consent back by erasing yourself; what was done before that stays lawful",
-		"**who sees it** members here with an open nest can be dealt your card, which never has your gender, preferences or discord name. whoever calls your cuckoo's egg sees your photos clearly, and a match sees those and your discord name. if you're reported, this server's admins can open your card. discord carries what it shows and keeps its own copies under its own policy, outside the eu too",
+		"**on what basis** your consent, and your explicit consent for what your gender, who you'd like to meet and who you like may say about your sex life or orientation. checking photos, reports, blocks and bars rest on the legitimate interest in keeping members safe. take your consent back by erasing yourself; what was done before that stays lawful",
+		"**who sees it** members here with an open nest can be dealt your card, which never has your gender, preferences or discord name. " + machine + "this server's admins look at your photos, with the name and age on your card, before anyone else can. whoever calls your cuckoo's egg sees them clearly, and a match sees those and your discord name. if you're reported, this server's admins can open your card. discord carries what it shows and keeps its own copies under its own policy, outside the eu too",
 		"**how it decides** by preference both ways, then at random. nobody is scored",
 		fmt.Sprintf("**how long** until you erase it, leave the server or stay away %d days. likes, passes and matches go %d days after the last thing either of you did with them. a block lasts %d days and a bar its term, each kept as a scrambled code rather than a name, so leaving doesn't undo them. erasing yourself while a moderator holds your profile bars you for 90 days, and after being dealt anyone you wait a week to join again", eraseAfter, cardLife, blockLife),
 		"**how it's kept** encrypted with a key of its own for each profile, and those keys with one held outside the database. whoever runs skua's server could still open it",

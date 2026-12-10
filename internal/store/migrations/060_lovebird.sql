@@ -25,8 +25,12 @@ create table lovebird_photo (
 	slot    smallint not null check (slot between 0 and 3),
 	image   bytea not null,
 	pixels  bytea not null, -- the same picture as pixel art
+	batch   bytea not null, -- random, one an upload, so a moderator's word is only about what they saw
+	doubt   bytea not null, -- what the automatic check made of it, sealed
+	checked boolean not null default false, -- nobody else sees it until a moderator has
 	primary key (profile, slot)
 );
+create index lovebird_photo_unchecked on lovebird_photo (profile) where not checked;
 
 -- One profile dealt to another's deck. What the viewer made of it is in
 -- body under the viewer's key, so a pass and a like look alike here.

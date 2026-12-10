@@ -179,6 +179,10 @@ type house struct {
 	channel snowflake.ID
 }
 
+// rooms are the scenes drawn so far, shared so each test doesn't draw them
+// again.
+var rooms = map[string]drawing{}
+
 func newHouse(t *testing.T) *house {
 	t.Helper()
 	h := &house{t: t, db: database(t), logs: &bytes.Buffer{}, clock: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC), nsfw: true, channel: loveCh,
@@ -190,6 +194,7 @@ func newHouse(t *testing.T) *house {
 	}
 	h.m.now = func() time.Time { return h.clock }
 	h.m.pick = func(int) int { return 0 }
+	h.m.prints = rooms
 	h.r = core.NewRouter(core.Admins{admin}, func(snowflake.ID) (snowflake.ID, bool) { return 0, false }, log)
 	h.m.Admin = h.r.Admin
 	if err := h.r.Add(h.m); err != nil {
@@ -346,6 +351,7 @@ func (h *house) command(user snowflake.ID, name string) (out reply) {
 	e, _ := coretest.Event(h.t, name, h.as(user))
 	e.Client().Rest, e.Respond = h.rest, h.capture(&out)
 	h.r.OnCommand(e)
+	h.m.work.Wait()
 	return out
 }
 
@@ -362,6 +368,7 @@ func (h *house) press(user snowflake.ID, id string) (out reply) {
 	})
 	e.Client().Rest, e.Respond = h.rest, h.capture(&out)
 	h.r.OnComponent(e)
+	h.m.work.Wait()
 	return out
 }
 
@@ -373,6 +380,7 @@ func (h *house) pressSelect(user snowflake.ID, menu, value string) (out reply) {
 	})
 	e.Client().Rest, e.Respond = h.rest, h.capture(&out)
 	h.r.OnComponent(e)
+	h.m.work.Wait()
 	return out
 }
 
@@ -384,6 +392,7 @@ func (h *house) pickChannel(user snowflake.ID, what string, ch ...string) (out r
 	})
 	e.Client().Rest, e.Respond = h.rest, h.capture(&out)
 	h.r.OnComponent(e)
+	h.m.work.Wait()
 	return out
 }
 
@@ -432,7 +441,7 @@ func (h *house) submit(user snowflake.ID, what string, fields map[string]any) (o
 	})
 	e.Client().Rest, e.Respond = h.rest, h.capture(&out)
 	h.r.OnModal(e)
-	if what == "photos" && !h.async {
+	if !h.async {
 		h.m.work.Wait()
 	}
 	return out
@@ -504,9 +513,11 @@ func (h *house) camera() string {
 func (h *house) photograph(user snowflake.ID) {
 	h.t.Helper()
 	h.submit(user, "photos", map[string]any{"photos": upload{h.camera() + "/me.jpg"}, "mine": true})
-	if n, _ := h.m.book.photoCount(h.t.Context(), h.profile(user).id); n != 1 {
+	if n, _, _ := h.m.book.photoCount(h.t.Context(), h.profile(user).id); n != 1 {
 		h.t.Fatalf("%d photos kept", n)
 	}
+	h.press(admin, h.press(admin, custom("check", h.profile(user).id.String())).id(h.t, "fine")).has(h.t, "✓ they're up")
+	delete(h.rest.sent, staffCh) // the card that asked for it
 }
 
 func TestConfig(t *testing.T) {
@@ -693,7 +704,7 @@ func TestPhotos(t *testing.T) {
 	h.submit(robin, "photos", map[string]any{"photos": upload{at + "/me.jpg"}}).has(t, "tick the box")
 	for _, bad := range []string{"/text.jpg", "/away.jpg", "/none.jpg"} {
 		h.submit(robin, "photos", map[string]any{"photos": upload{at + bad}, "mine": true})
-		if n, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 0 {
+		if n, _, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 0 {
 			t.Fatalf("%s was kept", bad)
 		}
 	}
@@ -708,7 +719,7 @@ func TestPhotos(t *testing.T) {
 	if len(h.rest.edits) != 1 {
 		t.Fatalf("%d edits", len(h.rest.edits))
 	}
-	clear, err := h.m.book.photos(t.Context(), h.profile(robin), true)
+	clear, err := h.m.book.album(t.Context(), h.profile(robin), true)
 	if err != nil || len(clear) != 3 {
 		t.Fatalf("%d photos, %v", len(clear), err)
 	}
@@ -717,11 +728,11 @@ func TestPhotos(t *testing.T) {
 	}
 	// Fewer replaces them all, and none takes them down.
 	h.submit(robin, "photos", map[string]any{"photos": upload{at + "/me.jpg"}, "mine": true})
-	if n, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 1 {
+	if n, _, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 1 {
 		t.Errorf("%d photos after sending one", n)
 	}
 	h.submit(robin, "photos", map[string]any{"photos": upload{}})
-	if n, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 0 {
+	if n, _, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 0 {
 		t.Errorf("%d photos after sending none", n)
 	}
 }
@@ -827,7 +838,7 @@ func TestTheWholeThing(t *testing.T) {
 	// Who she is on discord, and what she told skua in confidence, aren't
 	// anywhere in what discord is sent.
 	card.hasnt(t, wren.String(), `"woman"`, `"man"`)
-	if !slices.Equal(card.files, []string{"hidden0.png"}) {
+	if !slices.Equal(card.files, []string{"lovebird.webp"}) {
 		t.Fatalf("an unearned card shows %v", card.files)
 	}
 	// Coming back shows the same card, not a new one.
@@ -836,11 +847,11 @@ func TestTheWholeThing(t *testing.T) {
 	// A wrong guess is the only guess.
 	wrong := h.press(robin, card.id(t, "guess")[:len(card.id(t, "guess"))-1]+"1")
 	wrong.has(t, "that one's true")
-	if !slices.Equal(wrong.files, []string{"hidden0.png"}) {
+	if !slices.Equal(wrong.files, []string{"lovebird.webp"}) {
 		t.Fatalf("a wrong guess shows %v", wrong.files)
 	}
 	again := h.press(robin, card.id(t, "guess"))
-	if !slices.Equal(again.files, []string{"hidden0.png"}) {
+	if !slices.Equal(again.files, []string{"lovebird.png"}) { // nothing happened, so nothing moves
 		t.Fatal("a second guess was taken")
 	}
 	again.hasnt(t, "the cuckoo's: ")
@@ -861,7 +872,7 @@ func TestTheWholeThing(t *testing.T) {
 	hers.hasnt(t, robin.String(), "have my")
 	right := h.press(wren, hers.id(t, "guess"))
 	right.has(t, "✓ that's the cuckoo's", "✗ the cuckoo's: robin has a twin")
-	if !slices.Equal(right.files, []string{"photo0.jpg"}) {
+	if !slices.Equal(right.files, []string{"lovebird.webp", "photo0.jpg"}) {
 		t.Fatalf("an earned card shows %v", right.files)
 	}
 	match := like(wren, hers, "")
@@ -884,7 +895,7 @@ func TestTheWholeThing(t *testing.T) {
 	list.has(t, "wren", "new")
 	shown := h.press(robin, list.id(t, "match"+":"+h.profile(wren).id.String()))
 	shown.has(t, "it's a match", "<@"+wren.String()+">", "✗ the cuckoo's: wren has a twin")
-	if !slices.Equal(shown.files, []string{"photo0.jpg"}) {
+	if !slices.Equal(shown.files, []string{"lovebird.webp", "photo0.jpg"}) {
 		t.Fatalf("a match shows %v", shown.files)
 	}
 	h.press(robin, list.id(t, "match"+":"+h.profile(wren).id.String())).hasnt(t, "it's a match")
@@ -1287,12 +1298,12 @@ func TestPhotosDontHoldUpTheGateway(t *testing.T) {
 	t.Cleanup(func() { srv.Close(); cdn = was })
 	h.async = true
 	h.submit(robin, "photos", map[string]any{"photos": upload{srv.URL}, "mine": true})
-	if n, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 0 {
+	if n, _, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 0 {
 		t.Error("it was kept before it arrived")
 	}
 	close(let)
 	h.m.work.Wait()
-	if n, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 1 {
+	if n, _, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 1 {
 		t.Error("it was never kept")
 	}
 }

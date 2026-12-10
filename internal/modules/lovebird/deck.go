@@ -81,7 +81,23 @@ func (m *Module) next(ctx context.Context, p *profile) (*profile, *card, int, er
 	return o, c, t.left - 1, err
 }
 
-func (m *Module) deck(ctx context.Context, v visitor, p *profile, lead string) error {
+// gone is o's card on its way out, judged verdict by c's owner, or nil when
+// it can't be shown, which costs only the animation. It's drawn from the
+// pixel art, so a photo is never opened just to be thrown away.
+func (m *Module) gone(ctx context.Context, o *profile, c *card, verdict string) *leaving {
+	photos, err := m.book.photos(ctx, o, false)
+	if err != nil {
+		return nil
+	}
+	s, err := sit(o, c, photos)
+	if err != nil {
+		return nil
+	}
+	return &leaving{s, verdict}
+}
+
+// deck shows whoever is next, after out has gone.
+func (m *Module) deck(ctx context.Context, v visitor, p *profile, lead string, out *leaving) error {
 	if p.state != open {
 		return m.home(ctx, v, p) // you see people only while they can see you
 	}
@@ -90,49 +106,74 @@ func (m *Module) deck(ctx context.Context, v visitor, p *profile, lead string) e
 		return err
 	}
 	if o != nil {
-		return m.showCard(ctx, v, o, c, left, lead)
+		return m.showCard(ctx, v, p, o, c, left, lead, out, fromDeck)
 	}
 	text := "## that's everyone for today\nthe deck fills again at <t:" + strconv.FormatInt(day(m.now()).AddDate(0, 0, 1).Unix(), 10) + ":t>, if there's anyone you haven't met"
 	if lead != "" {
 		text = lead + "\n" + text
 	}
 	s := page("the deck", text)
+	s.scene(asleep, p)
+	if out != nil {
+		s.pic.key, s.pic.draw = "", out.dusted
+	}
 	row := []discord.InteractiveComponent{back("back", "home")}
 	if !p.Stolen.Equal(day(m.now())) {
 		s.text("-# skuas steal for a living. once a day she can bring back someone you passed on")
-		row = append(row, discord.NewPrimaryButton("steal one back", custom("steal")))
+		row = append(row, icon(discord.NewPrimaryButton("steal one back", custom("steal")), "steal"))
 	}
 	s.add(discord.NewActionRow(row...))
 	return v.show(s)
 }
 
 // showCard is somebody in the deck, their photos clear only once earned.
-func (m *Module) showCard(ctx context.Context, v visitor, o *profile, c *card, left int, lead string) error {
-	photos, err := m.book.photos(ctx, o, c.Right)
+// how is what brought them there.
+func (m *Module) showCard(ctx context.Context, v visitor, p, o *profile, c *card, left int, lead string, out *leaving, how int) error {
+	pixels, err := m.book.photos(ctx, o, false)
 	if err != nil {
 		return err
 	}
-	return v.show(cardScreen(o, c, photos, left, lead))
+	var clear [][]byte
+	if c.Right {
+		if clear, err = m.book.photos(ctx, o, true); err != nil {
+			return err
+		}
+	}
+	s := cardScreen(o, c, len(pixels), clear, left, lead)
+	s.pic = &picture{alt: "their card", still: p.Still, draw: func(still bool) (drawing, error) {
+		them, err := sit(o, c, pixels)
+		if err != nil {
+			return drawing{}, err
+		}
+		if c.Right {
+			return reveal(them, clear, left, still || how != fromGuess)
+		}
+		return deal(them, out, how, left, still)
+	}}
+	if len(pixels) > 0 && !c.Right {
+		s.pic.alt = "their card, with the photos hidden as pixel art"
+	}
+	return v.show(s)
 }
 
-func cardScreen(o *profile, c *card, photos [][]byte, left int, lead string) screen {
+func cardScreen(o *profile, c *card, photos int, clear [][]byte, left int, lead string) screen {
 	what := "the last one today"
 	if left > 0 {
 		what = fmt.Sprintf("the deck, up to %d more today", left)
 	}
 	s := page(what, lead)
-	s.gallery(photos, c.Right, false)
+	s.gallery(clear, false)
 	s.who(o)
 	them := o.id.String()
 	switch {
 	case c.Guess < 0:
 		hint := "-# one of these is a cuckoo's. you get one guess"
-		if len(photos) > 0 {
+		if photos > 0 {
 			hint += ", and a right one clears up the photos"
 		}
 		s.text(hint)
 		for i, e := range o.Eggs {
-			s.add(discord.NewSection(discord.NewTextDisplay(plain(e))).WithAccessory(discord.NewSecondaryButton("cuckoo?", custom("guess", them, fmt.Sprintf("%d.%d", o.Clutch, i)))))
+			s.add(discord.NewSection(discord.NewTextDisplay(plain(e))).WithAccessory(icon(discord.NewSecondaryButton("cuckoo?", custom("guess", them, fmt.Sprintf("%d.%d", o.Clutch, i))), "egg")))
 		}
 	case c.Right:
 		s.told(o)
@@ -154,8 +195,8 @@ func cardScreen(o *profile, c *card, photos [][]byte, left int, lead string) scr
 		s.text(t)
 	}
 	s.add(discord.NewSmallSeparator(), discord.NewActionRow(
-		discord.NewPrimaryButton("like", custom("like", them)),
-		discord.NewSecondaryButton("pass", custom("pass", them)),
+		icon(discord.NewSecondaryButton("pass", custom("pass", them)), "pass"),
+		icon(discord.NewPrimaryButton("like", custom("like", them)), "like"),
 		discord.NewSecondaryButton("block or report", custom("safety", them)),
 	))
 	return s
@@ -172,7 +213,7 @@ func (m *Module) guess(ctx context.Context, v visitor, p, o *profile, c *card, a
 	if c.Verdict != dealt || p.state != open || o.state != open || !suits(&p.body, &o.body) {
 		return errGone
 	}
-	lead := ""
+	lead, how := "", fromHere
 	if c.Guess < 0 && clutch != strconv.Itoa(o.Clutch) {
 		lead = "they laid new eggs while you were looking, so that guess didn't count. have another look"
 	} else if c.Guess < 0 {
@@ -180,9 +221,14 @@ func (m *Module) guess(ctx context.Context, v visitor, p, o *profile, c *card, a
 		if err := m.book.judge(ctx, p, c, m.now()); err != nil {
 			return err
 		}
-		switch photos, err := m.book.photoCount(ctx, o.id); {
-		case err != nil:
+		if how = fromShake; c.Right {
+			how = fromGuess
+		}
+		all, waiting, err := m.book.photoCount(ctx, o.id)
+		if err != nil {
 			return err
+		}
+		switch photos := all - waiting; {
 		case c.Right && photos > 0:
 			lead = "✓ that's the cuckoo's. here they are properly"
 		case c.Right:
@@ -197,17 +243,19 @@ func (m *Module) guess(ctx context.Context, v visitor, p, o *profile, c *card, a
 	if err != nil {
 		return err
 	}
-	return m.showCard(ctx, v, o, c, t.left, lead)
+	return m.showCard(ctx, v, p, o, c, t.left, lead, nil, how)
 }
 
-func (m *Module) pass(ctx context.Context, v visitor, p *profile, c *card) error {
+func (m *Module) pass(ctx context.Context, v visitor, p, o *profile, c *card) error {
+	var out *leaving
 	if c.Verdict == dealt {
+		out = m.gone(ctx, o, c, passed)
 		c.Verdict = passed
 		if err := m.book.judge(ctx, p, c, m.now()); err != nil {
 			return err
 		}
 	}
-	return m.deck(ctx, v, p, "")
+	return m.deck(ctx, v, p, "", out)
 }
 
 // parts are what a like can be for.
@@ -230,7 +278,7 @@ func likeForm(o *profile) discord.ModalCreate {
 
 func (m *Module) like(ctx context.Context, e *events.ModalSubmitInteractionCreate, v visitor, p, o *profile, c *card) error {
 	if c.Verdict != dealt {
-		return m.deck(ctx, v, p, "")
+		return m.deck(ctx, v, p, "", nil)
 	}
 	// Either may have closed up, been held or changed who they'd like to
 	// meet since the card was dealt.
@@ -259,7 +307,7 @@ func (m *Module) like(ctx context.Context, e *events.ModalSubmitInteractionCreat
 		return err
 	}
 	if theirs == nil {
-		return m.deck(ctx, v, p, "✓ she'll keep that to herself unless they like you too")
+		return m.deck(ctx, v, p, "✓ she'll keep that to herself unless they like you too", m.gone(ctx, o, c, liked))
 	}
 	if o.Nudge && !theirs.Seen {
 		ctx, r := context.WithoutCancel(ctx), e.Client().Rest
@@ -286,7 +334,7 @@ func (m *Module) nudge(ctx context.Context, r rest.Rest, guild, user snowflake.I
 func (m *Module) steal(ctx context.Context, v visitor, p *profile) error {
 	today := day(m.now())
 	if p.state != open || p.Stolen.Equal(today) {
-		return m.deck(ctx, v, p, "")
+		return m.deck(ctx, v, p, "", nil)
 	}
 	t, err := m.table(ctx, p)
 	if err != nil {
@@ -311,7 +359,7 @@ func (m *Module) steal(ctx context.Context, v visitor, p *profile) error {
 	if err := m.book.redeal(ctx, p, c, m.now()); err != nil {
 		return err
 	}
-	return m.showCard(ctx, v, o, c, t.left, "she dropped this one back in your lap. look again")
+	return m.showCard(ctx, v, p, o, c, t.left, "she dropped this one back in your lap. look again", nil, fromBeak)
 }
 
 // pairing is a match from one side.
@@ -386,7 +434,9 @@ func (m *Module) matches(ctx context.Context, v visitor, p *profile, lead, at st
 		lead += "\n"
 	}
 	if len(found) == 0 {
-		return v.show(page("matches", lead+"## nobody yet\na match turns up here when someone you liked likes you too", discord.NewActionRow(row...)))
+		s := page("matches", lead+"## nobody yet\na match turns up here when someone you liked likes you too", discord.NewActionRow(row...))
+		s.scene(alone, p)
+		return v.show(s)
 	}
 	const most = 25 // options in a select
 	n, _ := strconv.Atoi(at)
@@ -432,7 +482,23 @@ func (m *Module) showMatch(ctx context.Context, v visitor, p, o *profile, c *car
 	if err != nil {
 		return err
 	}
-	return v.show(matchScreen(o, c, theirs, photos, first))
+	mine, err := m.book.photos(ctx, p, true)
+	if err != nil {
+		return err
+	}
+	s := matchScreen(o, c, theirs, photos, first)
+	s.pic = &picture{alt: "the two of you, side by side with a heart between", still: p.Still || !first, draw: func(still bool) (drawing, error) {
+		me, err := snapshot(p, mine)
+		if err != nil {
+			return drawing{}, err
+		}
+		them, err := snapshot(o, photos)
+		if err != nil {
+			return drawing{}, err
+		}
+		return match(me, them, still)
+	}}
+	return v.show(s)
 }
 
 func matchScreen(o *profile, mine, theirs *card, photos [][]byte, first bool) screen {
@@ -440,7 +506,7 @@ func matchScreen(o *profile, mine, theirs *card, photos [][]byte, first bool) sc
 	if first {
 		s = page("a match", "# it's a match\nyou liked each other. they're <@"+o.User.String()+">, and one of you has to say hello first")
 	}
-	s.gallery(photos, true, false)
+	s.gallery(photos, false)
 	s.who(o)
 	s.told(o)
 	because := func(who string, c *card) string {

@@ -128,7 +128,7 @@ func (m *Module) report(ctx context.Context, e *events.ModalSubmitInteractionCre
 	if p.state != open {
 		return m.matches(ctx, v, p, lead, "")
 	}
-	return m.deck(ctx, v, p, lead)
+	return m.deck(ctx, v, p, lead, nil)
 }
 
 // standing is a reported profile's state for staff.
@@ -209,7 +209,7 @@ func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCre
 		}
 		return e.UpdateMessage(page("report", "✓ erased, and <@"+o.User.String()+"> can't join again for two years\n-# /lovebird-unbar undoes that. if someone may be under 18 or in danger, report it to discord as well").update(), rest.WithCtx(ctx))
 	}
-	photos, err := m.book.photos(ctx, o, true)
+	photos, err := m.book.album(ctx, o, true)
 	if err != nil {
 		return err
 	}
@@ -237,7 +237,7 @@ func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCre
 		}
 	}
 	s.text(strings.TrimSuffix(t.String(), "\n"))
-	s.gallery(photos, true, true) // a reported picture opens only on purpose
+	s.gallery(photos, true) // a reported picture opens only on purpose
 	s.who(o)
 	if o.laid() {
 		s.told(o)
@@ -246,7 +246,7 @@ func (m *Module) moderate(ctx context.Context, e *events.ComponentInteractionCre
 	return e.CreateMessage(s.create(), rest.WithCtx(ctx))
 }
 
-// queue is every profile with a report open, for a staff card that never
+// queue is every profile with a report open or photos to check, for a staff card that never
 // arrived or was deleted.
 func (m *Module) queue(ctx context.Context, e *events.ComponentInteractionCreate) error {
 	if e.GuildID() == nil || m.Admin == nil || !m.Admin(e) {
@@ -256,14 +256,30 @@ func (m *Module) queue(ctx context.Context, e *events.ComponentInteractionCreate
 	if err != nil {
 		return err
 	}
-	if len(list) == 0 {
-		return e.CreateMessage(page("reports", "✓ nothing is waiting").create(), rest.WithCtx(ctx))
+	photos, err := m.book.unchecked(ctx, *e.GuildID())
+	if err != nil {
+		return err
 	}
-	menu := discord.NewStringSelectMenu(custom("review"), "open one")
+	if len(list)+len(photos) == 0 {
+		return e.CreateMessage(page("waiting", "✓ nothing is waiting").create(), rest.WithCtx(ctx))
+	}
+	s := page("waiting", "these are waiting for someone to look, oldest first")
+	if len(photos) > 0 {
+		menu := discord.NewStringSelectMenu(custom("check"), "photos to check")
+		for i, id := range photos {
+			menu.Options = append(menu.Options, discord.NewStringSelectMenuOption("photos "+strconv.Itoa(i+1), id.String()))
+		}
+		s.add(discord.NewActionRow(menu))
+	}
+	if len(list) == 0 {
+		return e.CreateMessage(s.create(), rest.WithCtx(ctx))
+	}
+	menu := discord.NewStringSelectMenu(custom("review"), "reports")
 	for _, w := range list {
 		menu.Options = append(menu.Options, discord.NewStringSelectMenuOption(label(reasons, w.reason), w.id.String()).WithDescription(fmt.Sprintf("%d in all, %s", w.n, standing(w.state))))
 	}
-	return e.CreateMessage(page("reports", "these profiles are waiting for someone to look, oldest first", discord.NewActionRow(menu)).create(), rest.WithCtx(ctx))
+	s.add(discord.NewActionRow(menu))
+	return e.CreateMessage(s.create(), rest.WithCtx(ctx))
 }
 
 func (m *Module) unbar(ctx context.Context, e *events.ApplicationCommandInteractionCreate) error {
@@ -295,8 +311,8 @@ func (m *Module) Report(guild snowflake.ID) core.Report {
 		return discord.NewActionRow(c)
 	}
 	r := core.Report{Controls: []discord.ContainerSubComponent{
-		menu("channel", "its channel, which has to be age-restricted", s.channel), menu("mods", "where reports go, for staff only", s.mods),
-		discord.NewActionRow(discord.NewSecondaryButton("reports waiting", custom("queue"))),
+		menu("channel", "its channel, which has to be age-restricted", s.channel), menu("mods", "where reports and photos to check go, for staff only", s.mods),
+		discord.NewActionRow(discord.NewSecondaryButton("reports and photos waiting", custom("queue"))),
 	}}
 	if !s.ready() {
 		r.Notes = append(r.Notes, "-# shut until it has an age-restricted channel and a staff channel: pick them below")

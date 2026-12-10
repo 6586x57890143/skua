@@ -1096,6 +1096,11 @@ func gameIcons(out string) {
 		drawScaled(img, g, 0, 0, pixel.IconInks, emojiSize/pixel.IconCells)
 		mustWrite(filepath.Join(out, "mq_"+name+".png"), img)
 	}
+	for name, g := range pixel.Lovebird {
+		img := image.NewNRGBA(image.Rect(0, 0, emojiSize, emojiSize))
+		drawScaled(img, g, 0, 0, pixel.IconInks, emojiSize/pixel.IconCells)
+		mustWrite(filepath.Join(out, "lb_"+name+".png"), img)
+	}
 }
 
 // bare writes a glyph alone in bone on nothing, for a coloured button: on

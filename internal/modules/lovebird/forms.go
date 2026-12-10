@@ -124,11 +124,11 @@ func editForm(p *profile, part string) discord.ModalCreate {
 		)
 	case "photos":
 		return modal("photos", "photos",
-			labelled("photos of you", "these replace the ones you have; send none to take them all down", discord.FileUploadComponent{
+			labelled("photos of you", "a moderator checks each one first. they replace what you have; none takes them down", discord.FileUploadComponent{
 				CustomID: "photos", MinValues: new(0), MaxValues: maxPhotos,
 				FileTypes: []discord.FileType{discord.MustNewFileType(".jpg"), discord.MustNewFileType(".jpeg"), discord.MustNewFileType(".png"), discord.MustNewFileType(".webp")},
 			}),
-			labelled("they're of me, clothed, with no minors", "anything else is removed, and you with it", discord.CheckboxComponent{CustomID: "mine"}),
+			labelled("they're of me, clothed, with no minors", "nothing sexual, violent or gross. that gets you removed", discord.CheckboxComponent{CustomID: "mine"}),
 		)
 	}
 	if n, ok := slot(strings.TrimPrefix(part, "answer")); ok {
@@ -274,6 +274,9 @@ func (m *Module) photos(ctx context.Context, e *events.ModalSubmitInteractionCre
 	if len(files) > maxPhotos {
 		return core.Tell("four photos is the most")
 	}
+	if len(files) > 0 && p.Refused >= maxRefused {
+		return core.Tell("moderators have turned your photos down too often, so you can't add more; lovebird works without them")
+	}
 	for _, f := range files {
 		if f.Size > maxUpload {
 			return errPhoto
@@ -338,18 +341,39 @@ func (m *Module) hang(ctx context.Context, e *events.ModalSubmitInteractionCreat
 		}
 		done = append(done, ph)
 	}
+	if bad := m.glance(ctx, done); bad >= 0 {
+		return core.Tell("none of those were kept. an automatic check says of photo " + strconv.Itoa(bad+1) + ": " + label(refusals, done[bad].doubt) + ". if it's wrong, write to " + m.cfg.Contact)
+	}
+	_, waiting, err := m.book.photoCount(ctx, p.id)
+	if err != nil {
+		return err
+	}
 	if err := m.book.setPhotos(ctx, p, done); err != nil {
 		return err
 	}
 	// They're kept now, so nothing from here on may say they weren't.
 	lead := "✓ photos taken down"
 	if len(done) > 0 {
-		lead = "✓ photos kept, without the place and time in them"
+		lead = "✓ photos kept, without the place and time in them. a moderator looks at them before anyone else can"
+		// One card in the staff channel is enough for one nest.
+		if waiting == 0 {
+			if err := m.develops(ctx, e.Client().Rest, p); err != nil {
+				m.log.Error("lovebird: photos to check didn't reach the staff channel; they're listed on its /help page", "guild", p.guild, "err", err)
+			}
+		}
 	}
 	// Read again: it may have changed while they developed.
 	p, err = m.book.byID(ctx, p.guild, p.id)
 	if err == nil {
-		_, err = e.Client().Rest.UpdateInteractionResponse(e.ApplicationID(), e.Token(), nestScreen(p, len(done), lead).update(), rest.WithCtx(ctx))
+		if p.Refusal != "" { // answered
+			p.Refusal = ""
+			if err := m.book.save(ctx, p); err != nil {
+				m.log.Warn("lovebird: clearing why photos were refused", "err", err)
+			}
+		}
+		s := nestScreen(p, len(done), len(done), lead)
+		m.paint(ctx, &s)
+		_, err = e.Client().Rest.UpdateInteractionResponse(e.ApplicationID(), e.Token(), s.update(), rest.WithCtx(ctx))
 	}
 	if err != nil {
 		m.log.Warn("lovebird: showing a nest after its photos changed", "err", err)
@@ -388,7 +412,12 @@ func (m *Module) export(ctx context.Context, e *events.ComponentInteractionCreat
 		Profile body   `json:"profile"`
 		State   string `json:"state"`
 		Cards   []made `json:"cards"`
+		// Doubts are what the automatic check made of photos still waiting.
+		Doubts []string `json:"photo_check"`
 	}{Profile: p.body, State: p.state, Cards: []made{}}
+	if out.Doubts, err = m.book.doubts(ctx, p); err != nil {
+		return err
+	}
 	for _, c := range cards {
 		out.Cards = append(out.Cards, made{c.on.Format(time.DateOnly), c.view})
 	}
@@ -396,7 +425,7 @@ func (m *Module) export(ctx context.Context, e *events.ComponentInteractionCreat
 	if err != nil {
 		return errors.New("lovebird: an export wouldn't encode")
 	}
-	photos, err := m.book.photos(ctx, p, true)
+	photos, err := m.book.album(ctx, p, true)
 	if err != nil {
 		return err
 	}

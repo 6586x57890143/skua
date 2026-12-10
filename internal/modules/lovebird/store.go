@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -214,41 +215,64 @@ func (b *book) pool(ctx context.Context, guild snowflake.ID, now time.Time) ([]*
 	return out, rows.Err()
 }
 
-// photo is one picture, clear and as pixel art, both JPEG or PNG bytes.
-type photo struct{ image, pixels []byte }
+// photo is one picture, clear and as pixel art, both JPEG or PNG bytes, and
+// a key of doubts.
+type photo struct {
+	image, pixels []byte
+	doubt         string
+}
 
 func photoSlot(kind string, i int) string { return fmt.Sprintf("%s:%d", kind, i) }
 
 // setPhotos replaces every photo in one statement, so a failure leaves the
 // old ones. A profile held or erased while they developed takes none: what
-// was reported has to still be there for a moderator.
+// was reported has to still be there for a moderator. New ones are
+// unchecked, whatever was there before.
 func (b *book) setPhotos(ctx context.Context, p *profile, photos []photo) error {
-	slots, images, pixels := []int16{}, [][]byte{}, [][]byte{}
+	slots, images, pixels, doubts := []int16{}, [][]byte{}, [][]byte{}, [][]byte{}
 	for i, ph := range photos {
 		slots = append(slots, int16(i))
 		images = append(images, p.key.Seal(photoSlot("image", i), ph.image))
 		pixels = append(pixels, p.key.Seal(photoSlot("pixels", i), ph.pixels))
+		doubt, err := seal(p.key, photoSlot("doubt", i), ph.doubt)
+		if err != nil {
+			return err
+		}
+		doubts = append(doubts, doubt)
 	}
+	batch := make([]byte, 8)
+	rand.Read(batch)
 	var ok bool
 	err := b.db.QueryRow(ctx, `with mine as (select id from lovebird_profile where id = $1 and state <> 'held' for update),
 		gone as (delete from lovebird_photo where profile in (select id from mine) and slot >= cardinality($2::smallint[])),
-		hung as (insert into lovebird_photo (profile, slot, image, pixels) select mine.id, u.* from mine, unnest($2::smallint[], $3::bytea[], $4::bytea[]) u
-			on conflict (profile, slot) do update set image = excluded.image, pixels = excluded.pixels)
-		select exists (select from mine)`, []byte(p.id), slots, images, pixels).Scan(&ok)
+		hung as (insert into lovebird_photo (profile, slot, image, pixels, doubt, batch) select mine.id, u.*, $6 from mine, unnest($2::smallint[], $3::bytea[], $4::bytea[], $5::bytea[]) u
+			on conflict (profile, slot) do update set image = excluded.image, pixels = excluded.pixels, doubt = excluded.doubt, batch = excluded.batch, checked = false)
+		select exists (select from mine)`, []byte(p.id), slots, images, pixels, doubts, batch).Scan(&ok)
 	if err == nil && !ok {
 		return errMoved
 	}
 	return err
 }
 
-// photos is p's pictures, clear or as pixel art. Only the kind asked for
-// is read, so a clear photo is never in memory for a card that hides it.
+// photos is p's pictures as anyone else may see them, clear or as pixel
+// art: only ones a moderator has checked. Only the kind asked for is read,
+// so a clear photo is never in memory for a card that hides it.
 func (b *book) photos(ctx context.Context, p *profile, clear bool) ([][]byte, error) {
+	return b.hung(ctx, p, clear, `checked`)
+}
+
+// album is every picture of p's, checked or not: for p and for staff.
+func (b *book) album(ctx context.Context, p *profile, clear bool) ([][]byte, error) {
+	return b.hung(ctx, p, clear, `true`)
+}
+
+// hung is the pictures that are which, a condition from this file.
+func (b *book) hung(ctx context.Context, p *profile, clear bool, which string) ([][]byte, error) {
 	kind := "pixels"
 	if clear {
 		kind = "image"
 	}
-	rows, err := b.db.Query(ctx, `select slot, `+kind+` from lovebird_photo where profile = $1 order by slot`, []byte(p.id))
+	rows, err := b.db.Query(ctx, `select slot, `+kind+` from lovebird_photo where profile = $1 and `+which+` order by slot`, []byte(p.id))
 	if err != nil {
 		return nil, err
 	}
@@ -269,9 +293,99 @@ func (b *book) photos(ctx context.Context, p *profile, clear bool) ([][]byte, er
 	return out, rows.Err()
 }
 
-func (b *book) photoCount(ctx context.Context, id profileID) (n int, err error) {
-	err = b.db.QueryRow(ctx, `select count(*) from lovebird_photo where profile = $1`, []byte(id)).Scan(&n)
-	return n, err
+// photoCount is how many pictures a profile has, and how many of them
+// nobody has checked.
+func (b *book) photoCount(ctx context.Context, id profileID) (n, unchecked int, err error) {
+	err = b.db.QueryRow(ctx, `select count(*), count(*) filter (where not checked) from lovebird_photo where profile = $1`, []byte(id)).Scan(&n, &unchecked)
+	return n, unchecked, err
+}
+
+// unseen is a profile's pictures that nobody has checked and the batch
+// they're in.
+func (b *book) unseen(ctx context.Context, p *profile) (photos [][]byte, batch string, err error) {
+	var raw []byte
+	err = b.db.QueryRow(ctx, `select batch from lovebird_photo where profile = $1 and not checked limit 1`, []byte(p.id)).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	// Swapped between the two reads, they're shown with the old batch, and
+	// a decision on that is refused.
+	photos, err = b.hung(ctx, p, true, `not checked`)
+	return photos, hex.EncodeToString(raw), err
+}
+
+// doubts is what the automatic check made of p's unchecked pictures, in
+// their order.
+func (b *book) doubts(ctx context.Context, p *profile) ([]string, error) {
+	rows, err := b.db.Query(ctx, `select slot, doubt from lovebird_photo where profile = $1 and not checked order by slot`, []byte(p.id))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (doubt string, err error) {
+		var slot int16
+		var sealed []byte
+		if err := row.Scan(&slot, &sealed); err != nil {
+			return "", err
+		}
+		err = unseal(p.key, photoSlot("doubt", int(slot)), sealed, &doubt)
+		return doubt, err
+	})
+}
+
+// errSwapped is a decision about pictures that aren't there any more.
+var errSwapped = core.Tell("those photos changed or were dealt with while you were looking; open it again")
+
+// approve lets everyone see the pictures in batch, and only those.
+func (b *book) approve(ctx context.Context, id profileID, batch string) error {
+	raw, err := hex.DecodeString(batch)
+	if err != nil {
+		return errOld
+	}
+	tag, err := b.db.Exec(ctx, `update lovebird_photo set checked = true, doubt = '' where profile = $1 and batch = $2 and not checked`, []byte(id), raw)
+	if err == nil && tag.RowsAffected() == 0 {
+		return errSwapped
+	}
+	return err
+}
+
+// refuse deletes the pictures in batch and leaves their owner why.
+func (b *book) refuse(ctx context.Context, p *profile, batch, why string) error {
+	raw, err := hex.DecodeString(batch)
+	if err != nil {
+		return errOld
+	}
+	return b.locked(ctx, p.id, func(b *book, _ string) error {
+		tag, err := b.db.Exec(ctx, `delete from lovebird_photo where profile = $1 and batch = $2 and not checked`, []byte(p.id), raw)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errSwapped
+		}
+		p, err := b.byID(ctx, p.guild, p.id) // as it is now, under the lock
+		if err != nil {
+			return err
+		}
+		p.Refused++
+		p.Refusal = why
+		return b.save(ctx, p)
+	})
+}
+
+// unchecked is the profiles in guild with pictures waiting for a
+// moderator, as many as a select holds.
+func (b *book) unchecked(ctx context.Context, guild snowflake.ID) ([]profileID, error) {
+	rows, err := b.db.Query(ctx, `select id from lovebird_profile p where guild_id = $1 and exists (select from lovebird_photo where profile = p.id and not checked) order by seen_on, id limit 25`, int64(guild))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (id profileID, err error) {
+		err = row.Scan(&id)
+		return id, err
+	})
 }
 
 func cardSlot(subject profileID) string { return "card:" + subject.String() }

@@ -182,6 +182,11 @@ taken from the environment, is said out loud before it is used.
   screen to it: nothing overlaps anything and nothing leaves a window's parchment,
   every mark at least a pixel inside it, so a new screen comes with its fixtures
   there.
+- `/lovebird`'s pictures are drawn from shapes on the same 384 by 216 grid (`art.go`,
+  `scenes.go`, `stage.go` in its package) and sent crisp, two pixels a cell. A room loops;
+  something that happens plays once, and opens for a blink on the frame it ends on, so a
+  Discord that doesn't play moving pictures never shows the last person over the next one's
+  name. Whatever moves has a still version, and the words under it say the same without it.
 - Edit `art/source` or `tools/sprites` and rerun the generator, never the output PNGs.
 
 ## performance readout

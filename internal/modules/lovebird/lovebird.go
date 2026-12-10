@@ -51,6 +51,9 @@ type Config struct {
 	// Keeper and Contact are who answers for the data and where to write,
 	// as the privacy notice gives them.
 	Keeper, Contact string
+	// EyeKey is an OpenRouter key for the automatic photo check, which is
+	// off without one, and EyeModels what it asks instead of eyeModels.
+	EyeKey, EyeModels string
 }
 
 func FromEnv() Config {
@@ -58,6 +61,8 @@ func FromEnv() Config {
 		Keys:    os.Getenv("SKUA_LOVEBIRD_KEYS"),
 		Keeper:  strings.TrimSpace(os.Getenv("SKUA_LOVEBIRD_KEEPER")),
 		Contact: strings.TrimSpace(os.Getenv("SKUA_LOVEBIRD_CONTACT")),
+
+		EyeKey: strings.TrimSpace(os.Getenv("SKUA_LOVEBIRD_EYE_KEY")), EyeModels: os.Getenv("SKUA_LOVEBIRD_EYE_MODELS"),
 	}
 }
 
@@ -86,9 +91,14 @@ type Module struct {
 	work sync.WaitGroup
 	// darkroom lets one photo be decoded at a time: a big one takes 100 MB.
 	darkroom chan struct{}
+	// easels is how many pictures are drawn at a time.
+	easels chan struct{}
+	eye    *eye // nil when photos go straight to staff
 
 	mu  sync.Mutex
 	set map[snowflake.ID]settings
+	// prints are the scenes drawn so far, which have nobody in them.
+	prints map[string]drawing
 }
 
 // New is lovebird on db. It refuses to run half configured, or at a log
@@ -106,8 +116,10 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, cfg Confi
 	}
 	m := &Module{
 		log: log, guard: g, book: &book{db: db, vault: v}, filter: filter.Default(), cfg: cfg, now: time.Now, pick: rand.IntN,
-		darkroom: make(chan struct{}, 1), set: map[snowflake.ID]settings{},
+		darkroom: make(chan struct{}, 1), easels: make(chan struct{}, 2), prints: map[string]drawing{}, set: map[snowflake.ID]settings{},
 	}
+	m.eye = newEye(cfg.EyeKey, cfg.EyeModels)
+	noticeVersion = versionOf(m.eye != nil)
 	if m.set, err = m.book.settings(ctx); err != nil {
 		return nil, err
 	}
@@ -140,7 +152,7 @@ func (*Module) Help() core.Help {
 	return core.Help{
 		Color: brand.ColorLove,
 		Line:  "dating in this server, for adults who opt in",
-		About: "run /lovebird in its channel to build a nest: a couple of answers, up to four photos and three eggs, which are things about you where one is a cuckoo's, planted and false. then she deals you a few people a day. their photos are pixel art until you call the cuckoo's egg or the two of you match. like someone and they never know unless they like you back, and then you both get each other's name. pass on someone and once a day she can steal one back for you, since stealing is what skuas do.\n\nit's for people 18 and over, only you can see your cards, and only people with an open nest in this server can be dealt yours. what you tell it is encrypted before it's stored, with a key of its own for every profile. /privacy has the whole notice, a copy of everything kept about you and the button that erases it, and works even while lovebird is off.\n\nan admin picks an age-restricted channel for it and a staff channel for reports on this page; it stays shut until both are set",
+		About: "run /lovebird in its channel to build a nest: a couple of answers, up to four photos and three eggs, which are things about you where one is a cuckoo's, planted and false. then she deals you a few people a day. a moderator checks every photo before anyone else sees it, and then they're pixel art until you call the cuckoo's egg or the two of you match. like someone and they never know unless they like you back, and then you both get each other's name. pass on someone and once a day she can steal one back for you, since stealing is what skuas do.\n\nit's for people 18 and over, only you can see your cards, and only people with an open nest in this server can be dealt yours. what you tell it is encrypted before it's stored, with a key of its own for every profile. /privacy has the whole notice, a copy of everything kept about you and the button that erases it, and works even while lovebird is off.\n\nan admin picks an age-restricted channel for it and a staff channel on this page, where reports and photos to check go; it stays shut until both are set",
 	}
 }
 
@@ -153,7 +165,7 @@ func (m *Module) Commands() []core.Command {
 			},
 			Tier: core.Public,
 			Run: func(ctx context.Context, e *events.ApplicationCommandInteractionCreate) error {
-				v := visitor{e, func(s screen) error { return e.CreateMessage(s.create(), rest.WithCtx(ctx)) }, nil}
+				v := visitor{e, m.shown(ctx, func(ctx context.Context, s screen) error { return e.CreateMessage(s.create(), rest.WithCtx(ctx)) }), nil}
 				return m.enter(ctx, v, m.home)
 			},
 		},
@@ -184,6 +196,26 @@ type visitor struct {
 	discord.Interaction
 	show func(screen) error
 	ask  func(discord.ModalCreate) error
+}
+
+// shown is send for screens with a picture in them: drawing one and
+// sending it up takes a while, and the router runs on the gateway's
+// goroutine, so both happen off it.
+func (m *Module) shown(ctx context.Context, send func(context.Context, screen) error) func(screen) error {
+	return func(s screen) error {
+		if s.pic == nil {
+			return send(ctx, s)
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		m.work.Go(func() {
+			defer cancel()
+			m.paint(ctx, &s)
+			if err := send(ctx, s); err != nil {
+				m.log.Warn("lovebird: showing a screen", "err", err)
+			}
+		})
+		return nil
+	}
 }
 
 // enter is the door every member's interaction comes through: a server
@@ -238,6 +270,16 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 			arg = d.Values[0]
 		}
 		return m.moderate(ctx, e, verb, arg, extra)
+	case "check", "fine", "refuse", "illegal":
+		why := ""
+		if d, ok := e.Data.(discord.StringSelectMenuInteractionData); ok && len(d.Values) == 1 {
+			if verb == "check" {
+				arg = d.Values[0]
+			} else {
+				why = d.Values[0]
+			}
+		}
+		return m.check(ctx, e, verb, arg, extra, why)
 	}
 	if d, ok := e.Data.(discord.StringSelectMenuInteractionData); ok {
 		if len(d.Values) != 1 {
@@ -245,7 +287,7 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		}
 		arg = d.Values[0]
 	}
-	v := visitor{e, func(s screen) error { return e.UpdateMessage(s.update(), rest.WithCtx(ctx)) },
+	v := visitor{e, m.shown(ctx, func(ctx context.Context, s screen) error { return e.UpdateMessage(s.update(), rest.WithCtx(ctx)) }),
 		func(f discord.ModalCreate) error { return e.Modal(f, rest.WithCtx(ctx)) }}
 	return m.enter(ctx, v, func(ctx context.Context, v visitor, p *profile) error {
 		// What works without a profile, or with one whose owner hasn't
@@ -277,8 +319,14 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 				return err
 			}
 			return m.nest(ctx, v, p, "")
+		case "still":
+			p.Still = !p.Still
+			if err := m.book.save(ctx, p); err != nil {
+				return err
+			}
+			return m.nest(ctx, v, p, "")
 		case "deck":
-			return m.deck(ctx, v, p, "")
+			return m.deck(ctx, v, p, "", nil)
 		case "steal":
 			return m.steal(ctx, v, p)
 		case "matches":
@@ -299,7 +347,7 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		case "like":
 			return v.ask(likeForm(other))
 		case "pass":
-			return m.pass(ctx, v, p, c)
+			return m.pass(ctx, v, p, other, c)
 		case "match":
 			return m.showMatch(ctx, v, p, other, c)
 		case "unmatch":
@@ -313,7 +361,7 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 func (m *Module) submit(ctx context.Context, e *events.ModalSubmitInteractionCreate) error {
 	parts := append(strings.Split(e.Data.CustomID, ":"), "", "")
 	what, arg := parts[1], parts[2]
-	v := visitor{e, func(s screen) error { return e.UpdateMessage(s.update(), rest.WithCtx(ctx)) }, nil}
+	v := visitor{e, m.shown(ctx, func(ctx context.Context, s screen) error { return e.UpdateMessage(s.update(), rest.WithCtx(ctx)) }), nil}
 	return m.enter(ctx, v, func(ctx context.Context, v visitor, p *profile) error {
 		if what == "join" {
 			return m.join(ctx, v, p, e.Data)

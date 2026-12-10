@@ -12,10 +12,21 @@ import (
 	"github.com/6586x57890143/skua/internal/filter"
 )
 
-// noticeVersion is the privacy notice a member agreed to. Raise it when the
-// notice changes what is kept or why: everyone is asked again before
-// anything else, and nobody who hasn't agreed is dealt.
-const noticeVersion = 1
+// noticeVersion is the privacy notice a member agreed to. Raise notices
+// when the notice changes what is kept or why: everyone is asked again
+// before anything else, and nobody who hasn't agreed is dealt. Photos going
+// to the automatic check is such a change, so each notice has two versions,
+// and New picks the one that's true.
+const notices = 1
+
+var noticeVersion = versionOf(false)
+
+func versionOf(eye bool) int {
+	if eye {
+		return 2 * notices
+	}
+	return 2*notices - 1
+}
 
 const (
 	adult     = 18
@@ -56,6 +67,12 @@ type body struct {
 	// never read against the next.
 	Clutch int `json:"clutch"`
 
+	// Refusal is a key of refusals, why a moderator took their last photos
+	// down, and Refused how often one has.
+	Refusal string `json:"photos_refused_for,omitempty"`
+	Refused int    `json:"photos_refused,omitempty"`
+
+	Still  bool      `json:"still_pictures,omitempty"`
 	Nudge  bool      `json:"dm_me,omitempty"`
 	Stolen time.Time `json:"last_steal"` // the day skua last brought a pass back
 }
