@@ -79,6 +79,8 @@ func database(t *testing.T) *pgxpool.Pool {
 
 // fake is Discord as far as lovebird calls it.
 type fake struct {
+	next     snowflake.ID // the last message's id
+	deleted  []snowflake.ID
 	everyone discord.Permissions // what the everyone role may do
 	rest.Rest
 	mu    sync.Mutex
@@ -101,11 +103,19 @@ func (f *fake) CreateMessage(ch snowflake.ID, m discord.MessageCreate, _ ...rest
 		return nil, f.fail
 	}
 	f.sent[ch] = append(f.sent[ch], m)
+	f.next++
 	select {
 	case f.said <- struct{}{}:
 	default:
 	}
-	return &discord.Message{}, nil
+	return &discord.Message{ID: f.next}, nil
+}
+
+func (f *fake) DeleteMessage(_, msg snowflake.ID, _ ...rest.RequestOpt) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, msg)
+	return f.fail
 }
 
 func (f *fake) CreateDMChannel(user snowflake.ID, _ ...rest.RequestOpt) (*discord.DMChannel, error) {
@@ -210,19 +220,20 @@ func newHouse(t *testing.T) *house {
 	}
 	h.toggles = core.NewToggles(nil, nil)
 	h.r.Gate(h.toggles)
-	h.m.set[guildID] = settings{loveCh, staffCh}
+	h.m.set[guildID] = settings{channel: loveCh, mods: staffCh}
 	t.Cleanup(h.m.work.Wait)
 	return h
 }
 
 // reply is what the member sees after an interaction.
 type reply struct {
-	text  string
-	ids   []string
-	files []string
-	modal *discord.ModalCreate
-	zip   []byte
-	raw   string
+	updated bool // it replaced the message it was pressed on
+	text    string
+	ids     []string
+	files   []string
+	modal   *discord.ModalCreate
+	zip     []byte
+	raw     string
 }
 
 func (r reply) id(t *testing.T, verb string) string {
@@ -323,6 +334,7 @@ func (h *house) capture(out *reply) events.InteractionResponderFunc {
 			}
 			out.read(d.Content, d.Components, d.Files)
 		case discord.MessageUpdate:
+			out.updated = true
 			out.read("", *d.Components, d.Files)
 		case discord.ModalCreate:
 			out.modal = &d
@@ -571,7 +583,7 @@ func TestTheDoor(t *testing.T) {
 	h.channel = loveCh
 	h.m.set[guildID] = settings{channel: loveCh}
 	all("isn't set up")
-	h.m.set[guildID] = settings{loveCh, staffCh}
+	h.m.set[guildID] = settings{channel: loveCh, mods: staffCh}
 	if err := h.m.book.bar(t.Context(), guildID, robin, h.clock.AddDate(0, 1, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -1804,7 +1816,7 @@ func TestSettings(t *testing.T) {
 	if r := h.m.Report(guildID); len(r.Rows) != 3 {
 		t.Errorf("%+v", r)
 	}
-	if set, err := h.m.book.settings(t.Context()); err != nil || set[guildID] != (settings{loveCh, staffCh}) {
+	if set, err := h.m.book.settings(t.Context()); err != nil || set[guildID] != (settings{loveCh, staffCh, set[guildID].card, loveCh}) {
 		t.Errorf("%v, %v", set, err)
 	}
 	h.pickChannel(admin, "mods").has(t, "shut until both")

@@ -68,7 +68,8 @@ func (c Config) Configured() bool { return c.Keys != "" || c.Keeper != "" || c.C
 
 // settings is a server's lovebird: the age-restricted channel it lives in
 // and the staff channel its reports go to. It's shut until both are set.
-type settings struct{ channel, mods snowflake.ID }
+// card is the message explaining it, and cardAt the channel that's in.
+type settings struct{ channel, mods, card, cardAt snowflake.ID }
 
 func (s settings) ready() bool { return s.channel != 0 && s.mods != 0 }
 
@@ -97,6 +98,8 @@ type Module struct {
 	eye    atomic.Pointer[eye]
 	eyeURL string
 
+	// posting holds a server's card to one at a time.
+	posting sync.Mutex
 	// up ends when down is called, as skua shuts down.
 	up   context.Context
 	down context.CancelFunc
@@ -277,6 +280,11 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.setting(ctx, e, arg)
 	case "eye":
 		return m.eyeForm(ctx, e)
+	case "card":
+		return m.repost(ctx, e)
+	case "start":
+		// From the card everyone sees, so it opens beside it, for them alone.
+		return m.enter(ctx, visitor{e, m.shown(ctx, func(ctx context.Context, s screen) error { return e.CreateMessage(s.create(), rest.WithCtx(ctx)) }), nil}, m.home)
 	case "queue":
 		return m.queue(ctx, e)
 	case "review", "clear", "remove":

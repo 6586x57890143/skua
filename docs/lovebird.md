@@ -56,7 +56,8 @@ reach Discord's own copies, or a screenshot.
    `docker-compose.prod.yml` gives Postgres only its own variables. Keep it that way: a
    database that can read the master key makes the sealing pointless.
 3. Switch it on from lovebird's `/help` page in the server, and pick an age-restricted
-   channel and a staff channel that everyone can't see. It stays shut until it has both.
+   channel and a staff channel that everyone can't see. It stays shut until it has both. Then
+   skua posts a card in its channel that explains it and opens it privately (`intro.go`).
 
 A database backup and the master key must never be kept together. A backup also outlives
 an erasure, so expire backups within 30 days, and after restoring one run the bot at once:

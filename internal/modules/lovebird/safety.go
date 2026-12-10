@@ -332,9 +332,10 @@ func (m *Module) Report(guild snowflake.ID) core.Report {
 		}
 		return discord.NewActionRow(c)
 	}
+	post := discord.NewSecondaryButton("post its card again", custom("card")).WithDisabled(!s.ready())
 	r := core.Report{Controls: []discord.ContainerSubComponent{
 		menu("channel", "its channel, which has to be age-restricted", s.channel), menu("mods", "where reports and photos to check go, for staff only", s.mods),
-		discord.NewActionRow(discord.NewSecondaryButton("reports and photos waiting", custom("queue")), discord.NewSecondaryButton("photo check, for skua's keeper", custom("eye"))),
+		discord.NewActionRow(discord.NewSecondaryButton("reports and photos waiting", custom("queue")), post, discord.NewSecondaryButton("photo check, for skua's keeper", custom("eye"))),
 	}}
 	looks := "staff"
 	if m.eye.Load() != nil {
@@ -404,6 +405,12 @@ func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCrea
 		said = "✓ lovebird is shut until both channels are set"
 	case !s.ready():
 		said += "\n-# it's shut until both channels are set"
+	case s.cardAt != s.channel:
+		said += "\n-# a card that explains it goes up in <#" + s.channel.String() + ">"
 	}
-	return e.CreateMessage(page("settings", said).create(), rest.WithCtx(ctx))
+	if err := e.CreateMessage(page("settings", said).create(), rest.WithCtx(ctx)); err != nil {
+		m.log.Warn("lovebird: answering a setting", "err", err)
+	}
+	m.post(ctx, e, false)
+	return nil
 }
