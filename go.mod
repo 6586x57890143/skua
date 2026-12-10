@@ -6,7 +6,7 @@ require (
 	github.com/6586x57890143/cygnet/link v0.9.0
 	github.com/6586x57890143/skua/game v0.0.0-00010101000000-000000000000
 	github.com/HugoSmits86/nativewebp v1.3.0
-	github.com/bluenviron/mediacommon/v2 v2.10.0
+	github.com/bluenviron/mediacommon/v2 v2.10.1
 	github.com/btcsuite/btcd/btcec/v2 v2.5.1
 	github.com/disgoorg/disgo v0.20.0
 	github.com/disgoorg/omit v1.0.0
