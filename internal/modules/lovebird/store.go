@@ -689,24 +689,25 @@ func (b *book) saveEye(ctx context.Context, s eyeSet) error {
 }
 
 func (b *book) settings(ctx context.Context) (map[snowflake.ID]settings, error) {
-	rows, err := b.db.Query(ctx, `select guild_id, channel_id, mod_channel from lovebird_guild`)
+	rows, err := b.db.Query(ctx, `select guild_id, channel_id, mod_channel, card_id, card_channel from lovebird_guild`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[snowflake.ID]settings{}
 	for rows.Next() {
-		var g, c, mod int64
-		if err := rows.Scan(&g, &c, &mod); err != nil {
+		var g, c, mod, card, at int64
+		if err := rows.Scan(&g, &c, &mod, &card, &at); err != nil {
 			return nil, err
 		}
-		out[snowflake.ID(g)] = settings{channel: snowflake.ID(c), mods: snowflake.ID(mod)}
+		out[snowflake.ID(g)] = settings{channel: snowflake.ID(c), mods: snowflake.ID(mod), card: snowflake.ID(card), cardAt: snowflake.ID(at)}
 	}
 	return out, rows.Err()
 }
 
 func (b *book) saveSettings(ctx context.Context, guild snowflake.ID, s settings) error {
-	_, err := b.db.Exec(ctx, `insert into lovebird_guild (guild_id, channel_id, mod_channel) values ($1, $2, $3) on conflict (guild_id) do update set channel_id = $2, mod_channel = $3`, int64(guild), int64(s.channel), int64(s.mods))
+	_, err := b.db.Exec(ctx, `insert into lovebird_guild (guild_id, channel_id, mod_channel, card_id, card_channel) values ($1, $2, $3, $4, $5)
+		on conflict (guild_id) do update set channel_id = $2, mod_channel = $3, card_id = $4, card_channel = $5`, int64(guild), int64(s.channel), int64(s.mods), int64(s.card), int64(s.cardAt))
 	return err
 }
 

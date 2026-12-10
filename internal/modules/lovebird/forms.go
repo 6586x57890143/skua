@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/disgoorg/disgo/bot"
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/rest"
@@ -371,15 +372,18 @@ func (m *Module) Shut(d time.Duration) bool {
 	}
 }
 
-// followUp tells a member how their photos went when the card can't. It has
+// followUp tells someone how something went once the reply can't. It has
 // its own time: ctx running out may be what it's there to say.
-func (m *Module) followUp(ctx context.Context, e *events.ModalSubmitInteractionCreate, text string) {
+func (m *Module) followUp(ctx context.Context, e interface {
+	discord.Interaction
+	Client() *bot.Client
+}, text string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if _, err := e.Client().Rest.CreateFollowupMessage(e.ApplicationID(), e.Token(), discord.MessageCreate{
 		Content: text, Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings(),
 	}, rest.WithCtx(ctx)); err != nil {
-		m.log.Warn("lovebird: saying how photos went", "err", err)
+		m.log.Warn("lovebird: saying how something went", "err", err)
 	}
 }
 
