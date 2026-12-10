@@ -345,9 +345,20 @@ func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCrea
 		if what == "channel" && !text.NSFW() {
 			return core.Tell("that channel isn't age-restricted; turn that on in its settings first, then pick it again")
 		}
-		// The everyone role has the server's own ID.
-		if all, ok := text.PermissionOverwrites().Role(guild); what == "mods" && (!ok || !all.Deny.Has(discord.PermissionViewChannel)) {
-			return core.Tell("everyone can see that channel; pick one only staff can")
+		if what == "mods" {
+			// The everyone role has the server's own ID, and what the channel
+			// says of it beats what the server does.
+			all, err := e.Client().Rest.GetRole(guild, guild, rest.WithCtx(ctx))
+			if err != nil {
+				return fmt.Errorf("%w: %w", core.Tell("skua couldn't check who sees that channel; try again"), err)
+			}
+			sees := all.Permissions
+			if o, ok := text.PermissionOverwrites().Role(guild); ok {
+				sees = sees.Remove(o.Deny).Add(o.Allow)
+			}
+			if sees.Has(discord.PermissionViewChannel) || all.Permissions.Has(discord.PermissionAdministrator) {
+				return core.Tell("everyone can see that channel; pick one only staff can")
+			}
 		}
 	}
 	m.mu.Lock()

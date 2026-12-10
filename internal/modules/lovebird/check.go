@@ -49,8 +49,8 @@ func (m *Module) develops(ctx context.Context, r rest.Rest, p *profile) error {
 
 // check is an admin going through somebody's new photos. They see the name
 // and age on the profile, which the photos have to be believable for, and
-// not the Discord account. batch is the upload they were shown: a decision
-// about any other is refused.
+// not the Discord account. batch is the upload they were shown, and the
+// only one they can approve or turn down.
 func (m *Module) check(ctx context.Context, e *events.ComponentInteractionCreate, verb, arg, batch, why string) error {
 	if e.GuildID() == nil || m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only this server's admins can check photos")
@@ -86,12 +86,8 @@ func (m *Module) check(ctx context.Context, e *events.ComponentInteractionCreate
 		}
 		return done("✓ deleted, and they'll see why: " + label(refusals, why))
 	case "illegal":
-		// Only over the photos they were shown.
-		if _, now, err := m.book.unseen(ctx, o); err != nil {
-			return err
-		} else if now == "" || now != batch {
-			return errSwapped
-		}
+		// Whatever is up now: swapping them while a moderator looks doesn't
+		// undo having sent them.
 		// Barred before erased, so a failure between leaves them out.
 		if err := m.book.bar(ctx, o.guild, o.User, m.now().AddDate(2, 0, 0)); err != nil {
 			return err

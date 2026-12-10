@@ -17,7 +17,7 @@ at the end is what only a person can do.
 | why their last photos were turned down and how often that has happened | `lovebird_profile.body`, sealed | the same |
 | what they made of each card: guess, like, pass, note | `lovebird_card.body`, sealed, every one the same size | 60 days after the last thing either of the two did with the other's card |
 | that two members must not meet | `lovebird_block`, one keyed hash of the pair | 2 years |
-| that a member may not join | `lovebird_bar`, a keyed hash | its term: until about 18 for someone who gives a younger age, 2 years when a moderator removes them, 90 days for erasing while held, a week before joining again for anyone who had been dealt people |
+| that a member may not join | `lovebird_bar`, a keyed hash | its term: until about 18 for someone who gives a younger age, 2 years when a moderator removes them, 90 days for erasing while held or after three refused uploads, a week for anyone else who erases or leaves |
 | a report's reason, and its note sealed | `lovebird_report` | it's dealt with, or the profile goes |
 
 In the clear the tables hold the server's id, random profile ids, which random id was
@@ -103,8 +103,8 @@ member sees is made from it. `book.album` returns the rest, for the owner and fo
    age on the profile and not the Discord account. Nobody checks their own, so a server needs
    two admins.
 3. They approve them, turn them down for a reason the owner reads, or erase and bar whoever
-   sent them. A decision counts only for the upload they were shown.
-4. After three refusals a member can't send more.
+   sent them. An approval or refusal counts only for the upload they were shown.
+4. After three refusals a member can't send more, and erasing themselves bars them for 90 days.
 
 Say yes only to clear, clothed photos that could be of one adult of the age given. Turn
 down anything sexual, violent, gross or hateful, with a child or a stranger in it, or that

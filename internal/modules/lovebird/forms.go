@@ -348,7 +348,7 @@ func (m *Module) hang(ctx context.Context, e *events.ModalSubmitInteractionCreat
 	if err != nil {
 		return err
 	}
-	if err := m.book.setPhotos(ctx, p, done); err != nil {
+	if err := m.book.setPhotos(ctx, p, done, m.now()); err != nil {
 		return err
 	}
 	// They're kept now, so nothing from here on may say they weren't.

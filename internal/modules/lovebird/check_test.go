@@ -84,7 +84,6 @@ func TestCheckingPhotos(t *testing.T) {
 	send()
 	menu := custom("refuse", them, strings.Split(look.id(t, "fine"), ":")[3])
 	h.press(admin, look.id(t, "fine")).has(t, "while you were looking")
-	h.press(admin, look.id(t, "illegal")).has(t, "while you were looking")
 	h.pressSelect(admin, menu, "gross").has(t, "while you were looking")
 	h.press(admin, custom("fine", them, "zz")).has(t, "older skua")
 	if got, _ := h.m.book.photos(t.Context(), h.profile(wren), true); len(got) != 0 {
@@ -118,6 +117,43 @@ func TestCheckingPhotos(t *testing.T) {
 	turn("else")
 	at := h.camera()
 	h.submit(wren, "photos", map[string]any{"photos": upload{at + "/me.jpg"}, "mine": true}).has(t, "turned your photos down too often")
+	// Starting over isn't a way to send more.
+	h.press(wren, private("erased")).has(t, "all gone")
+	h.clock = h.clock.Add(restAfter)
+	h.run(wren).has(t, "closed to you")
+}
+
+// TestTheLongestWaitingPhotos come first, however often their owner visits.
+func TestTheLongestWaitingPhotos(t *testing.T) {
+	h := newHouse(t)
+	h.settle(wren, "wren", "woman")
+	h.settle(robin, "robin", "man")
+	h.send()()
+	h.clock = h.clock.AddDate(0, 0, 2)
+	h.submit(robin, "photos", map[string]any{"photos": upload{h.camera() + "/me.jpg"}, "mine": true})
+	h.clock = h.clock.AddDate(0, 0, 1)
+	h.run(wren)
+	got, err := h.m.book.unchecked(t.Context(), guildID)
+	if err != nil || len(got) != 2 || got[0].String() != h.profile(wren).id.String() {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
+// TestRefusedBeforeAgreeingAgain leaves an open nest open.
+func TestRefusedBeforeAgreeingAgain(t *testing.T) {
+	h := newHouse(t)
+	h.settle(wren, "wren", "woman")
+	h.send()()
+	noticeVersion++
+	t.Cleanup(func() { noticeVersion = versionOf(false) })
+	p := h.profile(wren)
+	_, batch, err := h.m.book.unseen(t.Context(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.book.refuse(t.Context(), p, batch, "person"); err != nil || h.profile(wren).state != open {
+		t.Errorf("%s, %v", h.profile(wren).state, err)
+	}
 }
 
 func TestIllegalPhotos(t *testing.T) {
@@ -126,6 +162,7 @@ func TestIllegalPhotos(t *testing.T) {
 	h.send()()
 	them := h.profile(wren).id.String()
 	look := h.press(admin, custom("check", them))
+	h.submit(wren, "photos", map[string]any{"photos": upload{}}) // taken down meanwhile
 	h.press(admin, look.id(t, "illegal")).has(t, "✓ erased", "discord and the police")
 	h.press(admin, look.id(t, "fine")).has(t, "that profile is gone")
 	h.run(wren).has(t, "closed to you")

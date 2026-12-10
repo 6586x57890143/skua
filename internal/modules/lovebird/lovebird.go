@@ -143,9 +143,10 @@ func (*Module) Want() intents.Want {
 	return intents.Want{Required: gateway.IntentGuilds, Optional: gateway.IntentGuildMembers}
 }
 
-// Perms is a report's card in the staff channel. The rest is replies.
+// Perms is a report's card in the staff channel, with its icon attached
+// until brand has synced. The rest is replies.
 func (*Module) Perms() discord.Permissions {
-	return discord.PermissionViewChannel | discord.PermissionSendMessages | discord.PermissionEmbedLinks
+	return discord.PermissionViewChannel | discord.PermissionSendMessages | discord.PermissionEmbedLinks | discord.PermissionAttachFiles
 }
 
 func (*Module) Help() core.Help {
@@ -532,26 +533,22 @@ func (m *Module) sweep(ctx context.Context, r rest.Rest) error {
 }
 
 // barAfterHeld is how long someone who erases or leaves while a moderator
-// holds their profile stays out, so neither is a way round a report.
+// holds their profile, or after too many refused photos, stays out, so
+// neither is a way round a moderator.
 const barAfterHeld = 90 * 24 * time.Hour
 
-// restAfter is how long somebody who was dealt people and then erased
-// themselves waits to join again. Without it, starting over would be a way
-// to a fresh deck and fresh guesses as often as anyone liked.
+// restAfter is how long somebody who erased themselves or left waits to
+// join again. Without it, starting over would be a way to a fresh deck,
+// fresh guesses and more photos for staff to look at as often as anyone
+// liked.
 const restAfter = 7 * 24 * time.Hour
 
 // forget erases p.
 func (m *Module) forget(ctx context.Context, p *profile) error {
-	cards, err := m.book.cards(ctx, p)
-	if err != nil {
+	if err := m.book.rest(ctx, p.guild, p.User, m.now().Add(restAfter)); err != nil {
 		return err
 	}
-	if len(cards) > 0 {
-		if err := m.book.rest(ctx, p.guild, p.User, m.now().Add(restAfter)); err != nil {
-			return err
-		}
-	}
-	if p.state == held {
+	if p.state == held || p.Refused >= maxRefused {
 		if err := m.book.bar(ctx, p.guild, p.User, m.now().Add(barAfterHeld)); err != nil {
 			return err
 		}

@@ -79,6 +79,7 @@ func database(t *testing.T) *pgxpool.Pool {
 
 // fake is Discord as far as lovebird calls it.
 type fake struct {
+	everyone discord.Permissions // what the everyone role may do
 	rest.Rest
 	mu    sync.Mutex
 	sent  map[snowflake.ID][]discord.MessageCreate
@@ -145,6 +146,10 @@ func (f *fake) GetGuild(g snowflake.ID, _ bool, _ ...rest.RequestOpt) (*discord.
 		return nil, &rest.Error{Response: &http.Response{StatusCode: http.StatusBadGateway}}
 	}
 	return &discord.RestGuild{}, f.fail
+}
+
+func (f *fake) GetRole(_, _ snowflake.ID, _ ...rest.RequestOpt) (*discord.Role, error) {
+	return &discord.Role{Permissions: f.everyone}, f.fail
 }
 
 func (f *fake) GetChannel(id snowflake.ID, _ ...rest.RequestOpt) (discord.Channel, error) {
@@ -607,7 +612,7 @@ func TestConsent(t *testing.T) {
 	h.press(wren, custom("deck")).has(t, "that's everyone")
 	h.press(robin, custom("deck")).has(t, "the privacy notice changed")
 	h.press(robin, private("show")).has(t, "agreed")
-	h.submit(robin, "join", yes).has(t, "✓ you're in")
+	h.submit(robin, "join", yes).has(t, "your nest is open")
 	if h.profile(robin).Agreed != noticeVersion {
 		t.Error("agreeing again wasn't kept")
 	}
@@ -1125,7 +1130,7 @@ func TestReports(t *testing.T) {
 	// Nor swap what she was reported for.
 	h.submit(wren, "answer:0", map[string]any{"prompt": pick("steal"), "text": "nothing"}).has(t, "can't change until")
 	h.submit(wren, "photos", map[string]any{"photos": upload{}}).has(t, "can't change until")
-	if err := h.m.book.setPhotos(t.Context(), h.profile(wren), nil); !errors.Is(err, errMoved) {
+	if err := h.m.book.setPhotos(t.Context(), h.profile(wren), nil, h.clock); !errors.Is(err, errMoved) {
 		t.Errorf("photos that were developing when she was held: %v", err)
 	}
 	h.press(robin, review).has(t, "only this server's admins")
@@ -1207,6 +1212,7 @@ func TestJustBlocking(t *testing.T) {
 	// It holds for her too, and through her starting over.
 	h.press(wren, custom("deck")).has(t, "that's everyone")
 	h.press(wren, private("erased"))
+	h.clock = h.clock.Add(restAfter)
 	h.settle(wren, "jenny", "woman")
 	h.press(wren, custom("deck")).has(t, "that's everyone")
 	h.press(robin, custom("deck")).has(t, "that's everyone")
@@ -1398,6 +1404,10 @@ func TestAMatchLastsFromTheDayItsMade(t *testing.T) {
 		}
 	}
 	like(robin, wren)
+	// Dealt long before she answers, and kept from when she does.
+	if err := h.m.book.deal(t.Context(), h.profile(wren), h.profile(robin).id, h.clock); err != nil {
+		t.Fatal(err)
+	}
 	later(cardLife - 1)
 	like(wren, robin)
 	later(cardLife - 1)
@@ -1530,6 +1540,18 @@ func TestNewEggsAfterAGuess(t *testing.T) {
 	r := h.press(robin, custom("deck"))
 	r.has(t, "laid new eggs", "new lie")
 	r.hasnt(t, "true after all", "the cuckoo's: ")
+}
+
+// TestNewEggsAfterARightGuess doesn't give the new lie away.
+func TestNewEggsAfterARightGuess(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	h.settle(wren, "wren", "woman")
+	h.press(robin, h.press(robin, custom("deck")).id(t, "guess")).has(t, "✓ that's the cuckoo's")
+	h.submit(wren, "eggs", map[string]any{"a": "new one", "b": "new two", "lie": "new lie"})
+	r := h.press(robin, custom("deck"))
+	r.has(t, "laid new eggs", "new lie")
+	r.hasnt(t, "the cuckoo's: ")
 }
 
 func TestKeepingNothingTooLong(t *testing.T) {
@@ -1675,7 +1697,14 @@ func TestSettings(t *testing.T) {
 	h.pickChannel(admin, "channel", "71").has(t, "isn't age-restricted")
 	h.pickChannel(admin, "channel", "90").has(t, "in this server")
 	h.pickChannel(admin, "channel", "99").has(t, "can't see that channel")
+	h.rest.everyone = discord.PermissionViewChannel
 	h.pickChannel(admin, "mods", "71").has(t, "everyone can see")
+	h.rest.everyone = discord.PermissionAdministrator
+	h.pickChannel(admin, "mods", "70").has(t, "everyone can see")
+	h.rest.everyone = 0 // a server that shows nobody anything without a role
+	h.pickChannel(admin, "mods", "71").has(t, "✓ reports go to")
+	h.pickChannel(admin, "mods")
+	h.rest.everyone = discord.PermissionViewChannel
 	h.pickChannel(admin, "other", "71").has(t, "older skua")
 	h.pickChannel(admin, "channel", "4").has(t, "✓ lovebird lives in <#4>", "shut until both")
 	h.pickChannel(admin, "mods", "70").has(t, "✓ reports go to <#70>")

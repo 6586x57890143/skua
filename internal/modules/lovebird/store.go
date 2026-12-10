@@ -159,7 +159,9 @@ func (b *book) locked(ctx context.Context, id profileID, do func(b *book, state 
 // refused if the body isn't the one p was read with, or if the profile was
 // held since: what was reported has to still be there for a moderator.
 func (b *book) save(ctx context.Context, p *profile) error {
-	if p.state == open && !p.ready() {
+	// One waiting to agree to a new notice is dealt to nobody as it is, and
+	// is open again once they do.
+	if p.state == open && p.Agreed == noticeVersion && !p.ready() {
 		p.state = paused // not draft, which has no matches to get back to
 	}
 	next, err := seal(p.key, "body", p.body)
@@ -228,7 +230,7 @@ func photoSlot(kind string, i int) string { return fmt.Sprintf("%s:%d", kind, i)
 // old ones. A profile held or erased while they developed takes none: what
 // was reported has to still be there for a moderator. New ones are
 // unchecked, whatever was there before.
-func (b *book) setPhotos(ctx context.Context, p *profile, photos []photo) error {
+func (b *book) setPhotos(ctx context.Context, p *profile, photos []photo, now time.Time) error {
 	slots, images, pixels, doubts := []int16{}, [][]byte{}, [][]byte{}, [][]byte{}
 	for i, ph := range photos {
 		slots = append(slots, int16(i))
@@ -245,9 +247,9 @@ func (b *book) setPhotos(ctx context.Context, p *profile, photos []photo) error 
 	var ok bool
 	err := b.db.QueryRow(ctx, `with mine as (select id from lovebird_profile where id = $1 and state <> 'held' for update),
 		gone as (delete from lovebird_photo where profile in (select id from mine) and slot >= cardinality($2::smallint[])),
-		hung as (insert into lovebird_photo (profile, slot, image, pixels, doubt, batch) select mine.id, u.*, $6 from mine, unnest($2::smallint[], $3::bytea[], $4::bytea[], $5::bytea[]) u
-			on conflict (profile, slot) do update set image = excluded.image, pixels = excluded.pixels, doubt = excluded.doubt, batch = excluded.batch, checked = false)
-		select exists (select from mine)`, []byte(p.id), slots, images, pixels, doubts, batch).Scan(&ok)
+		hung as (insert into lovebird_photo (profile, slot, image, pixels, doubt, batch, sent_on) select mine.id, u.*, $6, $7 from mine, unnest($2::smallint[], $3::bytea[], $4::bytea[], $5::bytea[]) u
+			on conflict (profile, slot) do update set image = excluded.image, pixels = excluded.pixels, doubt = excluded.doubt, batch = excluded.batch, sent_on = excluded.sent_on, checked = false)
+		select exists (select from mine)`, []byte(p.id), slots, images, pixels, doubts, batch, day(now)).Scan(&ok)
 	if err == nil && !ok {
 		return errMoved
 	}
@@ -376,9 +378,9 @@ func (b *book) refuse(ctx context.Context, p *profile, batch, why string) error 
 }
 
 // unchecked is the profiles in guild with pictures waiting for a
-// moderator, as many as a select holds.
+// moderator, the longest waiting first and as many as a select holds.
 func (b *book) unchecked(ctx context.Context, guild snowflake.ID) ([]profileID, error) {
-	rows, err := b.db.Query(ctx, `select id from lovebird_profile p where guild_id = $1 and exists (select from lovebird_photo where profile = p.id and not checked) order by seen_on, id limit 25`, int64(guild))
+	rows, err := b.db.Query(ctx, `select p.id from lovebird_profile p join lovebird_photo f on f.profile = p.id and not f.checked where p.guild_id = $1 group by p.id order by min(f.sent_on), p.id limit 25`, int64(guild))
 	if err != nil {
 		return nil, err
 	}
@@ -454,11 +456,14 @@ func (b *book) judge(ctx context.Context, viewer *profile, c *card, now time.Tim
 		return err
 	}
 	tag, err := b.db.Exec(ctx, `update lovebird_card set body = $4, kept_on = $5 where viewer = $1 and subject = $2 and body = $3`, []byte(viewer.id), []byte(c.subject), c.sealed, next, day(now))
-	if err == nil && tag.RowsAffected() == 0 {
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
 		return errMoved
 	}
-	c.sealed = next
-	return err
+	c.sealed, c.kept = next, day(now)
+	return nil
 }
 
 // redeal puts a passed card back on top of viewer's deck today.

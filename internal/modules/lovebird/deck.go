@@ -175,14 +175,14 @@ func cardScreen(o *profile, c *card, photos int, clear [][]byte, left int, lead 
 		for i, e := range o.Eggs {
 			s.add(discord.NewSection(discord.NewTextDisplay(plain(e))).WithAccessory(icon(discord.NewSecondaryButton("cuckoo?", custom("guess", them, fmt.Sprintf("%d.%d", o.Clutch, i))), "egg")))
 		}
-	case c.Right:
-		s.told(o)
-	case c.Clutch != o.Clutch:
+	case c.Clutch != o.Clutch: // first: a right guess at the old ones says nothing of these
 		t := "-# they've laid new eggs since your guess, and one is a cuckoo's; you'll find out if you match"
 		for _, e := range o.Eggs {
 			t += "\n▸ " + plain(e)
 		}
 		s.text(t)
+	case c.Right:
+		s.told(o)
 	default:
 		t := "-# one of the others is the cuckoo's; you'll find out if you match"
 		for i, e := range o.Eggs {

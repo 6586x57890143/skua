@@ -419,7 +419,7 @@ func (m *Module) privacy(p *profile, link func(string) string, in bool) screen {
 }
 
 func eraseScreen(link func(string) string) screen {
-	s := page("erase", "## erase everything?\nyour answers, eggs, photos, likes and matches go now and can't be brought back. your matches lose you from their list",
+	s := page("erase", "## erase everything?\nyour answers, eggs, photos, likes and matches go now and can't be brought back. your matches lose you from their list. it's at least a week before you can join again",
 		discord.NewActionRow(discord.NewDangerButton("erase it all", link("erased")), discord.NewSecondaryButton("keep it", link("show"))))
 	s.color = brand.ColorError
 	return s
@@ -440,7 +440,7 @@ func (m *Module) notice(p *profile, link func(string) string, in bool) screen {
 		"**on what basis** your consent, and your explicit consent for what your gender, who you'd like to meet and who you like may say about your sex life or orientation. checking photos, reports, blocks and bars rest on the legitimate interest in keeping members safe. take your consent back by erasing yourself; what was done before that stays lawful",
 		"**who sees it** members here with an open nest can be dealt your card, which never has your gender, preferences or discord name. " + machine + "this server's admins look at your photos, with the name and age on your card, before anyone else can. whoever calls your cuckoo's egg sees them clearly, and a match sees those and your discord name. if you're reported, this server's admins can open your card. discord carries what it shows and keeps its own copies under its own policy, outside the eu too",
 		"**how it decides** by preference both ways, then at random. nobody is scored",
-		fmt.Sprintf("**how long** until you erase it, leave the server or stay away %d days. likes, passes and matches go %d days after the last thing either of you did with them. a block lasts %d days and a bar its term, each kept as a scrambled code rather than a name, so leaving doesn't undo them. erasing yourself while a moderator holds your profile bars you for 90 days, and after being dealt anyone you wait a week to join again", eraseAfter, cardLife, blockLife),
+		fmt.Sprintf("**how long** until you erase it, leave the server or stay away %d days. likes, passes and matches go %d days after the last thing either of you did with them. a block lasts %d days and a bar its term, each kept as a scrambled code rather than a name, so leaving doesn't undo them. erasing yourself or leaving means a week's wait to join again, or 90 days if a moderator holds your profile or has turned your photos down three times", eraseAfter, cardLife, blockLife),
 		"**how it's kept** encrypted with a key of its own for each profile, and those keys with one held outside the database. whoever runs skua's server could still open it",
 		"**your rights** see it, copy it, correct it, erase it, limit it or object, with /privacy, in my nest or by writing. you can complain to your country's data protection authority. you never have to join, and nothing else skua does depends on it",
 	} {

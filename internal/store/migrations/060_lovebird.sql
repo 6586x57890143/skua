@@ -27,6 +27,7 @@ create table lovebird_photo (
 	pixels  bytea not null, -- the same picture as pixel art
 	batch   bytea not null, -- random, one an upload, so a moderator's word is only about what they saw
 	doubt   bytea not null, -- what the automatic check made of it, sealed
+	sent_on date not null,
 	checked boolean not null default false, -- nobody else sees it until a moderator has
 	primary key (profile, slot)
 );
