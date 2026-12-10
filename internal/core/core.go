@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/disgoorg/disgo/discord"
@@ -262,7 +263,7 @@ func (r *Router) OnCommand(e *events.ApplicationCommandInteractionCreate) {
 	default:
 		err = r.run(cmdKey{e.Data.Type(), name}, e.ID(), func(ctx context.Context) error { return c.Run(ctx, e) })
 	}
-	r.report(name, err, *responded, e.CreateMessage, func(m discord.MessageCreate) error {
+	r.report(name, err, responded.Load(), e.CreateMessage, func(m discord.MessageCreate) error {
 		_, err := e.Client().Rest.CreateFollowupMessage(e.ApplicationID(), e.Token(), m)
 		return err
 	})
@@ -282,7 +283,7 @@ func (r *Router) OnModal(e *events.ModalSubmitInteractionCreate) {
 	if err == nil {
 		err = r.run("modal:"+id, e.ID(), func(ctx context.Context) error { return md.Run(ctx, e) })
 	}
-	r.report(id, err, *responded, e.CreateMessage, func(m discord.MessageCreate) error {
+	r.report(id, err, responded.Load(), e.CreateMessage, func(m discord.MessageCreate) error {
 		_, err := e.Client().Rest.CreateFollowupMessage(e.ApplicationID(), e.Token(), m)
 		return err
 	})
@@ -305,7 +306,7 @@ func (r *Router) OnComponent(e *events.ComponentInteractionCreate) {
 	}
 	// Which component, and how long since Discord made the interaction:
 	// a press that timed out is told apart from one that arrived late.
-	r.report(id, err, *responded, e.CreateMessage, func(m discord.MessageCreate) error {
+	r.report(id, err, responded.Load(), e.CreateMessage, func(m discord.MessageCreate) error {
 		_, err := e.Client().Rest.CreateFollowupMessage(e.ApplicationID(), e.Token(), m)
 		return err
 	}, "custom_id", e.Data.CustomID(), "age", time.Since(e.ID().Time()).Round(time.Millisecond))
@@ -343,11 +344,15 @@ func deadline(id snowflake.ID) (context.Context, context.CancelFunc) {
 // track wraps a responder to record whether anything answered. Once a
 // handler has answered or deferred, an error has to go out as a followup: a
 // second initial response is refused and nobody sees it.
-func track(respond *events.InteractionResponderFunc) *bool {
-	responded, inner := new(bool), *respond
+//
+// It's atomic because a handler may answer from a goroutine it leaves behind.
+func track(respond *events.InteractionResponderFunc) *atomic.Bool {
+	responded, inner := new(atomic.Bool), *respond
 	*respond = func(t discord.InteractionResponseType, d discord.InteractionResponseData, opts ...rest.RequestOpt) error {
 		err := inner(t, d, opts...)
-		*responded = *responded || err == nil
+		if err == nil {
+			responded.Store(true)
+		}
 		return err
 	}
 	return responded

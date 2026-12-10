@@ -241,39 +241,12 @@ func Animate(frames []*Canvas, beats []int, scale int) ([]byte, error) {
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
-	// The container as nativewebp's EncodeAll writes it, byte for byte, but
-	// round streams that may have come from the cache.
-	var body bytes.Buffer
-	u24 := func(v int) { body.Write([]byte{byte(v), byte(v >> 8), byte(v >> 16)}) }
-	u32 := func(v int) { _ = binary.Write(&body, binary.LittleEndian, uint32(v)) }
-	body.WriteString("VP8X")
-	u32(10)
-	body.Write([]byte{1 << 1, 0, 0, 0}) // animated, opaque
-	u24(full.Dx() - 1)
-	u24(full.Dy() - 1)
-	body.WriteString("ANIM")
-	u32(6)
-	u32(0)                   // background
-	body.Write([]byte{0, 0}) // loop forever
+	boxes := make([]image.Rectangle, len(parts))
+	held := make([]int, len(parts))
 	for k, p := range parts {
-		body.WriteString("ANMF")
-		u32(16 + 8 + len(streams[k]))
-		u24(p.box.Min.X / 2)
-		u24(p.box.Min.Y / 2)
-		u24(p.box.Dx() - 1)
-		u24(p.box.Dy() - 1)
-		u24(min(p.beat, 1<<24-1))
-		body.WriteByte(0) // blend, and keep the frame under the next
-		body.WriteString("VP8L")
-		u32(len(streams[k]))
-		body.Write(streams[k])
+		boxes[k], held[k] = p.box, p.beat
 	}
-	out := bytes.NewBuffer(make([]byte, 0, 12+body.Len()))
-	out.WriteString("RIFF")
-	_ = binary.Write(out, binary.LittleEndian, uint32(4+body.Len()))
-	out.WriteString("WEBP")
-	out.Write(body.Bytes())
-	return out.Bytes(), nil
+	return mux(boxes, held, streams, 0), nil
 }
 
 // streams caches the VP8L stream of every frame part Animate encodes, by

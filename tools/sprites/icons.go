@@ -14,6 +14,32 @@ import (
 // and kept here as text so a change is reviewable. The source icon is
 // named beside each.
 var moduleGlyphs = map[string][]string{
+	"lovebird": { // drawn on the grid: a heart
+		"........................",
+		"........................",
+		"........................",
+		"........................",
+		"....wwwwww....wwwwww....",
+		"....wwwwww....wwwwww....",
+		"..ww......wwww......ww..",
+		"..ww......wwww......ww..",
+		"ww....................ww",
+		"ww....................ww",
+		"ww....................ww",
+		"ww....................ww",
+		"..ww................ww..",
+		"..ww................ww..",
+		"....ww............ww....",
+		"....ww............ww....",
+		"......ww........ww......",
+		"......ww........ww......",
+		"........ww....ww........",
+		"........ww....ww........",
+		"..........wwww..........",
+		"..........wwww..........",
+		"........................",
+		"........................",
+	},
 	"games": { // drawn on the grid: a gamepad
 		"........................",
 		"........................",
@@ -1069,6 +1095,11 @@ func gameIcons(out string) {
 		img := image.NewNRGBA(image.Rect(0, 0, emojiSize, emojiSize))
 		drawScaled(img, g, 0, 0, pixel.IconInks, emojiSize/pixel.IconCells)
 		mustWrite(filepath.Join(out, "mq_"+name+".png"), img)
+	}
+	for name, g := range pixel.Lovebird {
+		img := image.NewNRGBA(image.Rect(0, 0, emojiSize, emojiSize))
+		drawScaled(img, g, 0, 0, pixel.IconInks, emojiSize/pixel.IconCells)
+		mustWrite(filepath.Join(out, "lb_"+name+".png"), img)
 	}
 }
 

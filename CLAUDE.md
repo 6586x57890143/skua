@@ -27,6 +27,12 @@ a code block grid (`core.Readout`), art on an exact pixel grid.
   `voice.go`
   is her status line, rotated on the re-probe tick; `voice_test` holds every line to the
   shared bird voice (lowercase, no oxford commas or generated-text punctuation).
+- `internal/vault`: encryption at rest for what members trust skua with: a key per record
+  under a master key the database never holds. `lovebird` is the one module that keeps
+  personal data. Before touching it read `docs/lovebird.md`: nothing a member told it is
+  logged, cached or put in a custom ID, no photo reaches another member unchecked
+  (`book.photos`, never `book.album`), and a change to what it keeps or why raises
+  `noticeVersion`, which asks everyone for consent again.
 - `internal/modules/*`: features. `status` is the reference module.
 - `internal/roles`: whether a self-pick role is safe to hand out (no permissions, below
   skua, no channel overwrites). notify's ping me and forever's role both ask it.

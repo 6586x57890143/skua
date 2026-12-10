@@ -23,6 +23,8 @@ const (
 	ColorError   = 0xC04A3E
 	ColorNotice  = 0x4F7C86
 	ColorIdle    = 0x6A707A
+	// ColorLove is lovebird's, a rose muted like the rest.
+	ColorLove = 0xB5677A
 )
 
 // platforms are the platforms notify follows, each in its colour muted into

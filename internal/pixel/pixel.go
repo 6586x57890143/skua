@@ -495,20 +495,7 @@ func (c *Canvas) hand(x, y int) {
 // took 11 ms a screen to save 2 KB where default takes under 2.
 func (c *Canvas) PNG(scale int) ([]byte, error) {
 	c = c.frame(0)
-	w, h := c.Rect.Dx(), c.Rect.Dy()
-	big := image.NewPaletted(image.Rect(0, 0, w*scale, h*scale), c.Palette)
-	for y := range h {
-		src := c.Pix[c.PixOffset(0, y):c.PixOffset(w, y)]
-		row := big.Pix[big.PixOffset(0, y*scale):big.PixOffset(w*scale, y*scale)]
-		for x, i := range src {
-			for k := range scale {
-				row[x*scale+k] = i
-			}
-		}
-		for k := 1; k < scale; k++ {
-			copy(big.Pix[big.PixOffset(0, y*scale+k):], row)
-		}
-	}
+	big := c.Crisp(c.Rect, scale)
 	var buf bytes.Buffer
 	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
 	if err := enc.Encode(&buf, big); err != nil {

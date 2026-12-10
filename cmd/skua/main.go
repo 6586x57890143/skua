@@ -44,6 +44,7 @@ import (
 	"github.com/6586x57890143/skua/internal/modules/forever"
 	"github.com/6586x57890143/skua/internal/modules/games"
 	"github.com/6586x57890143/skua/internal/modules/help"
+	"github.com/6586x57890143/skua/internal/modules/lovebird"
 	"github.com/6586x57890143/skua/internal/modules/marquee"
 	"github.com/6586x57890143/skua/internal/modules/notify"
 	"github.com/6586x57890143/skua/internal/modules/pace"
@@ -155,6 +156,7 @@ func run(log *slog.Logger) error {
 	toggles.OptIn(pace.Name)
 	toggles.OptIn(fix.Name)
 	toggles.OptIn(forever.Name)
+	toggles.OptIn(lovebird.Name)
 	pacer := pace.New(func(guild snowflake.ID) bool { return toggles.On(guild, pace.Name) })
 	// check answers cygnet from purge's index, so purge exists before the
 	// link too, and a server opts in to it.
@@ -352,6 +354,19 @@ func run(log *slog.Logger) error {
 	// remind keeps every reminder in the database, so it runs only with one.
 	if purgeDB != nil {
 		all = append(all, remind.New(log, g, purgeDB, func(i discord.Interaction) bool { return router.Admin(i) }))
+	}
+	// lovebird keeps people's profiles sealed in the database, so it runs
+	// only with one, its own keys and somebody named to answer for it.
+	var love *lovebird.Module
+	if cfg := lovebird.FromEnv(); purgeDB != nil && cfg.Configured() {
+		if lb, err := lovebird.New(ctx, log, g, purgeDB, cfg); err != nil {
+			log.Error("lovebird is off: it couldn't start", "err", err)
+		} else {
+			lb.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
+			lb.Keeper = bootstrap.Has
+			love = lb
+			all = append(all, lb, lb.Privacy())
+		}
 	}
 	// marquee keeps its nights in the database and its films come from
 	// TMDB, so it runs only with both; without a key it isn't offered.
@@ -560,6 +575,14 @@ func run(log *slog.Logger) error {
 			// before the REST client closes (docker-compose.prod.yml gives 30s).
 			<-linked
 			client.Gateway.Close(context.Background())
+			// Beside the rest, so it adds nothing to the wait.
+			loved := make(chan struct{})
+			go func() {
+				defer close(loved)
+				if love != nil && !love.Shut(5*time.Second) {
+					log.Warn("shutting down with lovebird work unfinished")
+				}
+			}()
 			if !preener.Drain(drainBy) {
 				log.Warn("shutting down with preen work still owed")
 			}
@@ -574,6 +597,7 @@ func run(log *slog.Logger) error {
 				cancel()
 				pot.Save()
 			}
+			<-loved
 			return nil
 		case <-tick.C:
 			// The status line rides the re-probe tick: no loop of its own.
