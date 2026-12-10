@@ -132,7 +132,10 @@ func (y *eye) look(ctx context.Context, photo []byte) (doubt string, refuse bool
 		// be had the call fails, and a person looks without it.
 		"provider":        obj{"zdr": true, "data_collection": "deny", "require_parameters": true},
 		"response_format": obj{"type": "json_schema", "json_schema": obj{"name": "finding", "strict": true, "schema": eyeSchema}},
-		"max_tokens":      300,
+		// Some models always think first, at full effort unless told, and
+		// thinking counts towards the limit: too low a one leaves no answer.
+		"reasoning":  obj{"effort": "low"},
+		"max_tokens": 4000,
 	})
 	if err != nil {
 		return blind, false, err
