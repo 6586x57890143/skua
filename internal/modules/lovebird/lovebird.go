@@ -97,8 +97,13 @@ type Module struct {
 	eye    atomic.Pointer[eye]
 	eyeURL string
 
-	mu  sync.Mutex
-	set map[snowflake.ID]settings
+	// up ends when down is called, as skua shuts down.
+	up   context.Context
+	down context.CancelFunc
+
+	mu   sync.Mutex
+	set  map[snowflake.ID]settings
+	sent sends
 	// prints are the scenes drawn so far, which have nobody in them.
 	prints map[string]drawing
 }
@@ -120,6 +125,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, cfg Confi
 		log: log, guard: g, book: &book{db: db, vault: v}, filter: filter.Default(), cfg: cfg, now: time.Now, pick: rand.IntN,
 		darkroom: make(chan struct{}, 1), easels: make(chan struct{}, 2), prints: map[string]drawing{}, set: map[snowflake.ID]settings{}, eyeURL: openRouter,
 	}
+	m.up, m.down = context.WithCancel(context.Background())
 	s, err := m.book.eye(ctx)
 	if err != nil {
 		return nil, err

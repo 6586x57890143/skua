@@ -86,7 +86,7 @@ func TestTheAutomaticCheck(t *testing.T) {
 			w.WriteHeader(http.StatusTemporaryRedirect)
 		}, "couldn't be checked"},
 	} {
-		say = c.say
+		say, h.m.sent = c.say, sends{}
 		send()
 		if up() != 0 {
 			t.Fatalf("%s: it went up", name)
@@ -100,6 +100,7 @@ func TestTheAutomaticCheck(t *testing.T) {
 	// Plainly bad: nothing is kept, what was there stays, staff aren't asked.
 	h.submit(wren, "photos", map[string]any{"photos": upload{}})
 	delete(h.rest.sent, staffCh)
+	h.m.sent = sends{}
 	for _, bad := range []string{"explicit", "gross"} {
 		say = finds(bad, true)
 		send()

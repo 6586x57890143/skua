@@ -626,9 +626,31 @@ func TestConsent(t *testing.T) {
 func TestSayingYoureAMinor(t *testing.T) {
 	h := newHouse(t)
 	h.settle(robin, "robin", "man")
-	h.submit(robin, "basics", map[string]any{"name": "robin", "age": "16", "for": radio("love")}).has(t, "erased")
-	if _, err := h.m.book.mine(t.Context(), guildID, robin); !errors.Is(err, errNone) {
-		t.Fatal("the profile is still there")
+	h.settle(wren, "wren", "woman")
+	const other snowflake.ID = 55
+	for _, u := range []snowflake.ID{robin, wren} {
+		if _, err := h.m.book.create(t.Context(), other, u, h.clock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.submit(robin, "basics", map[string]any{"name": "robin", "age": "16", "for": radio("love")}).has(t, "erased in every server")
+	for _, g := range []snowflake.ID{guildID, other} {
+		if _, err := h.m.book.mine(t.Context(), g, robin); !errors.Is(err, errNone) {
+			t.Fatal("the profile is still there")
+		}
+		if _, err := h.m.book.mine(t.Context(), g, wren); err != nil {
+			t.Fatal("somebody else's went too")
+		}
+		if out, err := h.m.book.barred(t.Context(), g, robin, h.clock); err != nil || !out {
+			t.Errorf("not barred in %s, %v", g, err)
+		}
+	}
+	// The bar is no server's, so leaving one or the sweep doesn't lift it.
+	if err := h.m.sweep(t.Context(), h.rest); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := h.m.book.guilds(t.Context()); err != nil || slices.Contains(all, everywhere) {
+		t.Errorf("%v, %v", all, err)
 	}
 	h.run(robin).has(t, "closed to you")
 	h.clock = h.clock.AddDate(1, 11, 0)
@@ -655,6 +677,15 @@ func TestUnbar(t *testing.T) {
 	unbar(robin).has(t, "only this server's admins")
 	unbar(admin).has(t, "can join lovebird again")
 	unbar(admin).has(t, "weren't barred")
+	h.run(robin).has(t, "find your bird")
+	// One from every server is the keeper's to lift.
+	if err := h.m.book.bar(t.Context(), everywhere, robin, h.clock.AddDate(2, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	unbar(admin).has(t, "only skua's keeper")
+	h.run(robin).has(t, "closed to you")
+	h.m.Keeper = func(u snowflake.ID) bool { return u == admin }
+	unbar(admin).has(t, "in any server")
 	h.run(robin).has(t, "find your bird")
 }
 
@@ -802,8 +833,27 @@ func TestDevelop(t *testing.T) {
 	}
 }
 
+// disguised is a progressive jpeg behind a marker with no length, which the
+// decoder steps over and a careless reader takes for a segment ending in a
+// comment that says baseline.
+func disguised() []byte {
+	raw := append([]byte{0xFF, 0xD8, 0xFF, 0xD0, 0xFF, 0xC2, 0, 17, 8, 0x13, 0x88, 0x13, 0x88, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 0xFF, 0xFE, 0xFF, 0xFF}, make([]byte, 0xFFFF-2)...)
+	copy(raw[4+0xFFC2:], []byte{0xFF, 0xC0, 0, 2, 0xFF, 0xDA})
+	return append(raw, 0xFF, 0xDA, 0, 2)
+}
+
+func TestDisguised(t *testing.T) {
+	if _, err := develop(disguised()); !errors.Is(err, errHeavy) {
+		t.Errorf("a progressive jpeg in disguise: %v", err)
+	}
+	if w := weight(snap(64, 64), "jpeg", color.CMYKModel); w != 8 {
+		t.Errorf("a cmyk jpeg weighs %d", w)
+	}
+}
+
 func FuzzScan(f *testing.F) {
 	f.Add(snap(30, 30))
+	f.Add(disguised())
 	f.Add([]byte("\xff\xd8\xff\xe1\x00\x10Exif\x00\x00II*\x00\xff\xff\xff\xff"))
 	f.Fuzz(func(_ *testing.T, raw []byte) { scan(raw) })
 }
@@ -1120,7 +1170,7 @@ func TestReports(t *testing.T) {
 		t.Error("two members' complaints didn't hide her")
 	}
 	posted := h.rest.sent[staffCh]
-	if len(posted) != 3 {
+	if len(posted) != 2 { // not one for saying it again
 		t.Fatalf("%d cards for staff", len(posted))
 	}
 	if raw, _ := json.Marshal(posted); bytes.Contains(raw, []byte("wren")) || bytes.Contains(raw, []byte(wren.String())) || bytes.Contains(raw, []byte("awful")) || bytes.Contains(raw, []byte(robin.String())) {
@@ -1148,7 +1198,7 @@ func TestReports(t *testing.T) {
 		t.Error("looking wasn't logged")
 	}
 	// One that comes in while they read can't be cleared unread.
-	if _, _, err := h.m.book.file(t.Context(), h.profile(wren), admin, "minor", "", true, h.clock); err != nil {
+	if _, _, _, err := h.m.book.file(t.Context(), h.profile(wren), admin, "minor", "", true, h.clock); err != nil {
 		t.Fatal(err)
 	}
 	h.press(admin, seen.id(t, "clear")).has(t, "another report came in")
@@ -1195,7 +1245,7 @@ func TestRemove(t *testing.T) {
 	}
 	h.submit(robin, "safety:"+h.profile(admin).id.String(), map[string]any{"reason": radio("other")})
 	h.press(admin, custom("review", h.profile(admin).id.String())).has(t, "that one's about you")
-	if _, _, err := h.m.book.file(t.Context(), h.profile(robin), admin, "photos", "", true, h.clock); err != nil {
+	if _, _, _, err := h.m.book.file(t.Context(), h.profile(robin), admin, "photos", "", true, h.clock); err != nil {
 		t.Fatal(err)
 	}
 	h.press(admin, custom("remove", h.profile(robin).id.String())).has(t, "✓ erased")
@@ -1235,7 +1285,7 @@ func TestExportAndErase(t *testing.T) {
 	}
 	f, _ := z.File[0].Open()
 	raw, _ := io.ReadAll(f)
-	for _, want := range []string{robin.String(), `"gender": "man"`, "robin has a twin", "hello you", "agreed_on"} {
+	for _, want := range []string{robin.String(), `"gender": "man"`, "robin has a twin", "hello you", "agreed_on", `"last_came_by": "2026-12-`} {
 		if !bytes.Contains(raw, []byte(want)) {
 			t.Errorf("the copy is missing %q: %s", want, raw)
 		}
@@ -1307,6 +1357,7 @@ func TestPhotosDontHoldUpTheGateway(t *testing.T) {
 	t.Cleanup(func() { srv.Close(); cdn = was })
 	h.async = true
 	h.submit(robin, "photos", map[string]any{"photos": upload{srv.URL}, "mine": true})
+	h.submit(robin, "photos", map[string]any{"photos": upload{srv.URL}, "mine": true}).has(t, "still developing")
 	if n, _, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 0 {
 		t.Error("it was kept before it arrived")
 	}
@@ -1315,6 +1366,45 @@ func TestPhotosDontHoldUpTheGateway(t *testing.T) {
 	if n, _, _ := h.m.book.photoCount(t.Context(), h.profile(robin).id); n != 1 {
 		t.Error("it was never kept")
 	}
+}
+
+// TestShuttingDown: an upload that can't finish says so.
+func TestShuttingDown(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	if !h.m.Shut(time.Second) {
+		t.Error("nothing was under way")
+	}
+	let := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-let }))
+	was := cdn
+	cdn = func(*url.URL) bool { return true }
+	t.Cleanup(func() { close(let); srv.Close(); cdn = was })
+	h.async = true
+	h.submit(robin, "photos", map[string]any{"photos": upload{srv.URL}, "mine": true})
+	if !h.m.Shut(2 * time.Second) {
+		t.Error("it's still going")
+	}
+	if len(h.rest.told) != 1 || !strings.Contains(h.rest.told[0], "try again") {
+		t.Errorf("told %q", h.rest.told)
+	}
+}
+
+// TestEnoughPhotos: refused or not, a member gets so many a day.
+func TestEnoughPhotos(t *testing.T) {
+	h := newHouse(t)
+	h.settle(robin, "robin", "man")
+	at := h.camera()
+	send := func() reply {
+		return h.submit(robin, "photos", map[string]any{"photos": upload{at + "/me.jpg"}, "mine": true})
+	}
+	for range maxSends {
+		send().hasnt(t, "enough photos")
+		h.submit(robin, "photos", map[string]any{"photos": upload{}}).hasnt(t, "enough photos")
+	}
+	send().has(t, "enough photos for one day")
+	h.clock = h.clock.AddDate(0, 0, 1)
+	send().hasnt(t, "enough photos")
 }
 
 // TestHowPhotosWent: once they're kept nobody is told they weren't, and
@@ -1367,7 +1457,7 @@ func TestTheLongestCards(t *testing.T) {
 	a, b := full(robin), full(wren)
 	note := strings.Repeat("*", maxNote)
 	for i, why := range []string{"minor", "photos", "explicit", "harassment", "other"} {
-		if _, _, err := h.m.book.file(t.Context(), b, finch+snowflake.ID(10+i), why, note, false, h.clock); err != nil {
+		if _, _, _, err := h.m.book.file(t.Context(), b, finch+snowflake.ID(10+i), why, note, false, h.clock); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1460,7 +1550,7 @@ func TestReportsAtTheSameMoment(t *testing.T) {
 		var both sync.WaitGroup
 		for _, who := range []snowflake.ID{robin, finch} {
 			both.Go(func() {
-				if _, _, err := h.m.book.file(t.Context(), o, who, "harassment", "", false, h.clock); err != nil {
+				if _, _, _, err := h.m.book.file(t.Context(), o, who, "harassment", "", false, h.clock); err != nil {
 					t.Error(err)
 				}
 			})
@@ -1488,7 +1578,7 @@ func TestHeldWhileEditing(t *testing.T) {
 	h := newHouse(t)
 	h.settle(wren, "wren", "woman")
 	was := h.profile(wren)
-	if _, _, err := h.m.book.file(t.Context(), was, robin, "explicit", "", true, h.clock); err != nil {
+	if _, _, _, err := h.m.book.file(t.Context(), was, robin, "explicit", "", true, h.clock); err != nil {
 		t.Fatal(err)
 	}
 	was.Name = "innocent"
@@ -1672,7 +1762,7 @@ func TestNewMasterKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, b := range []*book{h.m.book, next.book} {
-		if n, state, err := b.file(t.Context(), was, wren, "other", "", false, h.clock); err != nil || n != 1 || state != open {
+		if n, state, _, err := b.file(t.Context(), was, wren, "other", "", false, h.clock); err != nil || n != 1 || state != open {
 			t.Errorf("report %d: %d reporters, %s, %v", i, n, state, err)
 		}
 	}

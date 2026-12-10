@@ -193,6 +193,9 @@ func weight(raw []byte, format string, model color.Model) int {
 		if _, baseline := scan(raw); !baseline {
 			return 20
 		}
+		if model == color.CMYKModel || model == color.RGBAModel {
+			return 8 // decoded, then copied into its own colours
+		}
 	case model == color.RGBA64Model, model == color.NRGBA64Model, model == color.Gray16Model:
 		return 8
 	}
@@ -200,18 +203,27 @@ func weight(raw []byte, format string, model color.Model) int {
 }
 
 // scan reads a JPEG's segments up to its picture: its EXIF orientation, 1
-// when it has none, and whether it's plainly a baseline one.
+// when it has none, and whether it's plainly a baseline one. Anything the
+// decoder might step over differently, like a marker with no length, isn't
+// plain: it could hide a progressive picture from this.
 func scan(raw []byte) (turn int, baseline bool) {
 	turn = 1
-	for p := 2; p+4 <= len(raw) && raw[p] == 0xFF && raw[p+1] != 0xDA; {
+	frames, progressive := 0, false
+	for p := 2; p+4 <= len(raw) && raw[p] == 0xFF; {
+		mark := raw[p+1]
+		if mark == 0xDA {
+			return turn, frames == 1 && !progressive
+		}
 		n := int(binary.BigEndian.Uint16(raw[p+2:]))
-		if n < 2 || p+2+n > len(raw) {
-			return turn, false
+		if mark < 0xC0 || mark >= 0xD0 && mark <= 0xD9 || mark == 0xFF || n < 2 || p+2+n > len(raw) {
+			break
 		}
 		seg := raw[p+4 : p+2+n]
-		switch raw[p+1] {
+		switch mark {
 		case 0xC0, 0xC1:
-			baseline = true
+			frames++
+		case 0xC2:
+			progressive = true
 		case 0xE1:
 			if bytes.HasPrefix(seg, []byte("Exif\x00\x00")) {
 				turn = tiff(seg[6:])
@@ -219,7 +231,7 @@ func scan(raw []byte) (turn int, baseline bool) {
 		}
 		p += 2 + n
 	}
-	return turn, baseline
+	return turn, false
 }
 
 func tiff(t []byte) int {

@@ -112,12 +112,15 @@ func (m *Module) report(ctx context.Context, e *events.ModalSubmitInteractionCre
 		if r := []rune(note); len(r) > maxNote {
 			note = string(r[:maxNote])
 		}
-		n, state, err := m.book.file(ctx, o, p.User, reason, note, grave[reason] && !parted, m.now())
+		n, state, news, err := m.book.file(ctx, o, p.User, reason, note, grave[reason] && !parted, m.now())
 		if err != nil {
 			return fmt.Errorf("%w: %w", core.Tell("you're blocked from each other, but the report didn't go through; tell an admin"), err)
 		}
 		lead = "✓ reported and blocked; a moderator will look at it"
-		if err := m.alert(ctx, e.Client().Rest, o, reason, n, state); err != nil {
+		// Saying it again changes the report, not how many cards staff get.
+		if !news {
+			m.log.Info("lovebird: a report was changed", "guild", o.guild)
+		} else if err := m.alert(ctx, e.Client().Rest, o, reason, n, state); err != nil {
 			m.log.Error("lovebird: a report didn't reach the staff channel", "guild", o.guild, "err", err)
 			lead = "✓ reported and blocked, but skua couldn't post in the staff channel; tell an admin there's one waiting on lovebird's /help page"
 		}
@@ -296,6 +299,25 @@ func (m *Module) unbar(ctx context.Context, e *events.ApplicationCommandInteract
 		m.log.Info("lovebird: a bar lifted", "guild", *e.GuildID(), "moderator", e.User().ID)
 		text = "✓ <@" + u.ID.String() + "> can join lovebird again"
 	}
+	// Someone who gave an age under 18 is out of every server, so it's not
+	// for one server's admin to say they're older.
+	if m.Keeper != nil && m.Keeper(e.User().ID) {
+		all, err := m.book.unbar(ctx, everywhere, u.ID)
+		if err != nil {
+			return err
+		}
+		if all {
+			m.log.Info("lovebird: a bar from every server lifted", "keeper", e.User().ID)
+			text = "✓ <@" + u.ID.String() + "> can join lovebird again, in any server"
+		}
+	}
+	still, err := m.book.barred(ctx, *e.GuildID(), u.ID, m.now())
+	if err != nil {
+		return err
+	}
+	if still {
+		text = "they're barred in every server, so only skua's keeper can let them back"
+	}
 	return e.CreateMessage(page("", text).create(), rest.WithCtx(ctx))
 }
 
@@ -314,15 +336,15 @@ func (m *Module) Report(guild snowflake.ID) core.Report {
 		menu("channel", "its channel, which has to be age-restricted", s.channel), menu("mods", "where reports and photos to check go, for staff only", s.mods),
 		discord.NewActionRow(discord.NewSecondaryButton("reports and photos waiting", custom("queue")), discord.NewSecondaryButton("photo check, for skua's keeper", custom("eye"))),
 	}}
-	looks := "staff alone"
-	if y := m.eye.Load(); y != nil {
-		looks = y.models[0] + ", then staff"
+	looks := "staff"
+	if m.eye.Load() != nil {
+		looks = "ai, then staff"
 	}
 	if !s.ready() {
 		r.Notes = append(r.Notes, "-# shut until it has an age-restricted channel and a staff channel: pick them below")
 		return r
 	}
-	r.Rows = [][2]string{{"channel", "<#" + s.channel.String() + ">"}, {"reports", "<#" + s.mods.String() + ">"}, {"photos checked by", looks}}
+	r.Rows = [][2]string{{"channel", "<#" + s.channel.String() + ">"}, {"reports", "<#" + s.mods.String() + ">"}, {"photos", looks}}
 	return r
 }
 

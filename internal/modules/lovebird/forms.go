@@ -14,6 +14,7 @@ import (
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/skua/internal/core"
 )
@@ -184,15 +185,15 @@ func (m *Module) basics(ctx context.Context, v visitor, p *profile, d discord.Mo
 		return core.Tell("your age has to be a number")
 	}
 	if age < adult {
-		// Believed, whatever the box said: nothing of theirs is kept but the
-		// bar, which ends around when they turn 18.
-		if err := m.book.bar(ctx, p.guild, p.User, m.now().AddDate(adult-age, 0, 0)); err != nil {
+		// Believed, whatever the box said and in every server: nothing of
+		// theirs is kept but the bar, which ends around when they turn 18.
+		if err := m.book.bar(ctx, everywhere, p.User, m.now().AddDate(adult-age, 0, 0)); err != nil {
 			return err
 		}
-		if err := m.book.erase(ctx, p.id); err != nil {
+		if err := m.book.eraseAll(ctx, p.User); err != nil {
 			return err
 		}
-		return v.show(page("", "lovebird is only for people 18 and over, so what you told it has been erased. if that was a typo, an admin can let you back in"))
+		return v.show(page("", "lovebird is only for people 18 and over, so what you told it has been erased in every server. if that was a typo, write to "+m.cfg.Contact))
 	}
 	name, err := tidy(m.filter, "your name", d.Text("name"), maxName, false)
 	if err != nil {
@@ -282,12 +283,20 @@ func (m *Module) photos(ctx context.Context, e *events.ModalSubmitInteractionCre
 			return errPhoto
 		}
 	}
+	done, err := m.sending(p.User, len(files) > 0)
+	if err != nil {
+		return err
+	}
 	if err := e.DeferUpdateMessage(rest.WithCtx(ctx)); err != nil {
+		done()
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+	stay := context.AfterFunc(m.up, cancel) // a shutdown ends it, and it says so
 	m.work.Go(func() {
 		defer cancel()
+		defer stay()
+		defer done()
 		err := m.hang(ctx, e, p, files)
 		if err == nil {
 			return
@@ -300,6 +309,66 @@ func (m *Module) photos(ctx context.Context, e *events.ModalSubmitInteractionCre
 		m.followUp(ctx, e, "✗ "+string(tell))
 	})
 	return nil
+}
+
+// maxSends is how many uploads one member gets a day, refused ones too:
+// each can cost staff a look and the keeper's key a few calls.
+const maxSends = 6
+
+// sends is who has sent photos on day, how often, and who still has some
+// on the way.
+//
+// ponytail: in memory, so a restart starts the day over.
+type sends struct {
+	day  time.Time
+	n    map[snowflake.ID]int
+	busy map[snowflake.ID]bool
+}
+
+// sending lets user's upload in, one at a time. done is for when it's over.
+func (m *Module) sending(user snowflake.ID, counts bool) (done func(), err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if today := day(m.now()); m.sent.n == nil || !m.sent.day.Equal(today) {
+		m.sent.day, m.sent.n = today, map[snowflake.ID]int{}
+	}
+	if m.sent.busy[user] {
+		return nil, core.Tell("your last photos are still developing; give them a moment")
+	}
+	if counts {
+		if m.sent.n[user] >= maxSends {
+			return nil, core.Tell("that's enough photos for one day; send others tomorrow")
+		}
+		m.sent.n[user]++
+	}
+	if m.sent.busy == nil {
+		m.sent.busy = map[snowflake.ID]bool{}
+	}
+	m.sent.busy[user] = true
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.sent.busy, user)
+	}, nil
+}
+
+// Shut gives what's under way d to finish, then cuts uploads short and
+// gives them as long again to say so. It's for after the gateway closes.
+func (m *Module) Shut(d time.Duration) bool {
+	over := make(chan struct{})
+	go func() { m.work.Wait(); close(over) }()
+	select {
+	case <-over:
+		return true
+	case <-time.After(d):
+	}
+	m.down()
+	select {
+	case <-over:
+		return true
+	case <-time.After(d):
+		return false
+	}
 }
 
 // followUp tells a member how their photos went when the card can't. It has
@@ -414,7 +483,11 @@ func (m *Module) export(ctx context.Context, e *events.ComponentInteractionCreat
 		Cards   []made `json:"cards"`
 		// Doubts are what the automatic check made of photos still waiting.
 		Doubts []string `json:"photo_check"`
+		Seen   string   `json:"last_came_by"`
 	}{Profile: p.body, State: p.state, Cards: []made{}}
+	if out.Seen, err = m.book.seen(ctx, p.id); err != nil {
+		return err
+	}
 	if out.Doubts, err = m.book.doubts(ctx, p); err != nil {
 		return err
 	}
@@ -444,7 +517,7 @@ func (m *Module) export(ctx context.Context, e *events.ComponentInteractionCreat
 		return err
 	}
 	return e.CreateMessage(discord.MessageCreate{
-		Content: "everything lovebird keeps about you. save it somewhere safe and dismiss this",
+		Content: "what lovebird keeps about you here. reports are never in it, whether or not there are any, to protect whoever makes them. save it somewhere safe and dismiss this",
 		Files:   []*discord.File{discord.NewFile("lovebird.zip", "", &buf)},
 		Flags:   discord.MessageFlagEphemeral, AllowedMentions: core.NoPings(),
 	}, rest.WithCtx(ctx))

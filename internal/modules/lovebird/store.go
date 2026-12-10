@@ -196,6 +196,27 @@ func (b *book) erase(ctx context.Context, id profileID) error {
 	return err
 }
 
+// eraseAll erases user in every server.
+func (b *book) eraseAll(ctx context.Context, user snowflake.ID) error {
+	guilds, err := b.guilds(ctx)
+	if err != nil {
+		return err
+	}
+	var tags [][]byte
+	for _, g := range guilds {
+		tags = append(tags, b.tags(g, user)...)
+	}
+	_, err = b.db.Exec(ctx, `delete from lovebird_profile where tag = any($1)`, tags)
+	return err
+}
+
+// seen is the last day a profile's owner came by.
+func (b *book) seen(ctx context.Context, id profileID) (string, error) {
+	var on time.Time
+	err := b.db.QueryRow(ctx, `select seen_on from lovebird_profile where id = $1`, []byte(id)).Scan(&on)
+	return on.Format(time.DateOnly), err
+}
+
 // pool is every profile in guild that could be dealt today.
 //
 // ponytail: opens every open profile in the server per deal, about 2 us
@@ -516,6 +537,9 @@ func (b *book) blocked(set map[string]bool, guild, a, z snowflake.ID) bool {
 	return false
 }
 
+// everywhere is the server a bar from all of them is kept under.
+const everywhere snowflake.ID = 0
+
 func (b *book) bar(ctx context.Context, guild, user snowflake.ID, until time.Time) error {
 	_, err := b.db.Exec(ctx, `insert into lovebird_bar (tag, guild_id, until) values ($1, $2, $3) on conflict (tag) do update set until = greatest(lovebird_bar.until, excluded.until)`,
 		b.vault.Tag("bar", uint64(guild), uint64(user)), int64(guild), day(until))
@@ -529,7 +553,8 @@ func (b *book) unbar(ctx context.Context, guild, user snowflake.ID) (bool, error
 
 func (b *book) barred(ctx context.Context, guild, user snowflake.ID, now time.Time) (bool, error) {
 	var yes bool
-	err := b.db.QueryRow(ctx, `select exists (select from lovebird_bar where tag = any($1) and until > $2)`, b.vault.Tags("bar", uint64(guild), uint64(user)), day(now)).Scan(&yes)
+	err := b.db.QueryRow(ctx, `select exists (select from lovebird_bar where tag = any($1) and until > $2)`,
+		append(b.vault.Tags("bar", uint64(guild), uint64(user)), b.vault.Tags("bar", uint64(everywhere), uint64(user))...), day(now)).Scan(&yes)
 	return yes, err
 }
 
@@ -688,11 +713,12 @@ func (b *book) saveSettings(ctx context.Context, guild snowflake.ID, s settings)
 // file keeps a report on subject, one per reporter, and holds the profile
 // in the same transaction when stop is set or enough members have complained,
 // so a report is never kept without what it should do. It gives how many
-// have reported and the state the profile is left in.
-func (b *book) file(ctx context.Context, subject *profile, reporter snowflake.ID, reason, note string, stop bool, now time.Time) (n int, state string, err error) {
+// have reported, the state the profile is left in and whether that's news:
+// a member's first report of it, or one that hid it.
+func (b *book) file(ctx context.Context, subject *profile, reporter snowflake.ID, reason, note string, stop bool, now time.Time) (n int, state string, news bool, err error) {
 	sealed, err := seal(subject.key, "report", note)
 	if err != nil {
-		return 0, "", err
+		return 0, "", false, err
 	}
 	// Every key's tag, so someone who reported before a new master key is
 	// still the same one person after it.
@@ -703,10 +729,12 @@ func (b *book) file(ctx context.Context, subject *profile, reporter snowflake.ID
 		filed as (insert into lovebird_report (guild_id, subject, reporter, reason, note, made_on) values ($1, $2, $4, $5, $6, $7)
 			on conflict (subject, reporter) do update set reason = excluded.reason, note = excluded.note, made_on = excluded.made_on),
 		stopped as (update lovebird_profile set state = 'held' where id = $2 and ($8 or (select n from others) >= $9) returning state)
-		select n, coalesce((select state from stopped), (select state from lovebird_profile where id = $2)) from others`,
-			int64(subject.guild), []byte(subject.id), tags, tags[0], reason, sealed, day(now), stop, holdAt).Scan(&n, &state)
+		select n, coalesce((select state from stopped), (select state from lovebird_profile where id = $2)),
+			not exists (select from lovebird_report where subject = $2 and reporter = any($3::bytea[])) or exists (select from stopped, lovebird_profile p where p.id = $2 and p.state <> 'held')
+		from others`,
+			int64(subject.guild), []byte(subject.id), tags, tags[0], reason, sealed, day(now), stop, holdAt).Scan(&n, &state, &news)
 	})
-	return n, state, err
+	return n, state, news, err
 }
 
 var (
@@ -794,7 +822,7 @@ func (b *book) settle(ctx context.Context, subject *profile, seen string) error 
 
 // guilds is every server anything is kept about.
 func (b *book) guilds(ctx context.Context) ([]snowflake.ID, error) {
-	rows, err := b.db.Query(ctx, `select guild_id from lovebird_profile union select guild_id from lovebird_block union select guild_id from lovebird_bar union select guild_id from lovebird_guild`)
+	rows, err := b.db.Query(ctx, `select guild_id from (select guild_id from lovebird_profile union select guild_id from lovebird_block union select guild_id from lovebird_bar union select guild_id from lovebird_guild) g where guild_id <> $1`, int64(everywhere))
 	if err != nil {
 		return nil, err
 	}

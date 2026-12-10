@@ -357,12 +357,14 @@ func run(log *slog.Logger) error {
 	}
 	// lovebird keeps people's profiles sealed in the database, so it runs
 	// only with one, its own keys and somebody named to answer for it.
+	var love *lovebird.Module
 	if cfg := lovebird.FromEnv(); purgeDB != nil && cfg.Configured() {
 		if lb, err := lovebird.New(ctx, log, g, purgeDB, cfg); err != nil {
 			log.Error("lovebird is off: it couldn't start", "err", err)
 		} else {
 			lb.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
 			lb.Keeper = bootstrap.Has
+			love = lb
 			all = append(all, lb, lb.Privacy())
 		}
 	}
@@ -573,6 +575,14 @@ func run(log *slog.Logger) error {
 			// before the REST client closes (docker-compose.prod.yml gives 30s).
 			<-linked
 			client.Gateway.Close(context.Background())
+			// Beside the rest, so it adds nothing to the wait.
+			loved := make(chan struct{})
+			go func() {
+				defer close(loved)
+				if love != nil && !love.Shut(5*time.Second) {
+					log.Warn("shutting down with lovebird work unfinished")
+				}
+			}()
 			if !preener.Drain(drainBy) {
 				log.Warn("shutting down with preen work still owed")
 			}
@@ -587,6 +597,7 @@ func run(log *slog.Logger) error {
 				cancel()
 				pot.Save()
 			}
+			<-loved
 			return nil
 		case <-tick.C:
 			// The status line rides the re-probe tick: no loop of its own.
