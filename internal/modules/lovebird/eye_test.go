@@ -57,7 +57,7 @@ func TestTheAutomaticCheck(t *testing.T) {
 	if kept() != 1 || up() != 0 {
 		t.Fatalf("a photo the check likes: %d kept, %d up; only a person puts one up", kept(), up())
 	}
-	for _, want := range []string{"Bearer sk-test", `"zdr":true`, `"data_collection":"deny"`, `"require_parameters":true`, "data:image/jpeg;base64,"} {
+	for _, want := range []string{"Bearer sk-test", `"zdr":true`, `"data_collection":"deny"`, `"require_parameters":true`, `"reasoning":{"effort":"low"}`, `"max_tokens":4000`, "data:image/jpeg;base64,"} {
 		if !strings.Contains(*asked, want) {
 			t.Errorf("it was asked without %s", want)
 		}
