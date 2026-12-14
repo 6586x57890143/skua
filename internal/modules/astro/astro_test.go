@@ -379,3 +379,16 @@ func TestModuleShape(t *testing.T) {
 		t.Fatalf("commands %+v", cmds)
 	}
 }
+
+func TestJoinLines(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                               "",
+		" , ":                            "",
+		"astro.example:7777":             "`astro.example:7777`",
+		"astro.example:7777, 1.2.3.4:77": "`astro.example:7777`\nor `1.2.3.4:77`",
+	} {
+		if got := joinLines(in); got != want {
+			t.Errorf("joinLines(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

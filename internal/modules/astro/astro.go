@@ -374,15 +374,32 @@ func (m *Module) card() discord.ContainerComponent {
 	color, body := m.body()
 	head := brand.Card(color, Name, "weloveyou", body)
 	parts = append(parts, head.Components...)
-	if m.cfg.Join != "" {
+	if join := joinLines(m.cfg.Join); join != "" {
 		parts = append(parts, discord.NewSmallSeparator(), discord.NewTextDisplay(
 			"**join** in astroneer, open the server list, add a server and type\n"+
-				"`"+m.cfg.Join+"`\nask an admin for the password and to put you on the whitelist"))
+				join+"\nask an admin for the password and to put you on the whitelist"))
 	}
 	if !m.seen.IsZero() {
 		parts = append(parts, discord.NewTextDisplay(fmt.Sprintf("-# read <t:%d:R>", m.seen.Unix())))
 	}
 	return discord.NewContainer(parts...).WithAccentColor(color)
+}
+
+// joinLines is SKUA_ASTRO_JOIN, comma separated, as one copyable address a
+// line; the first is the one to try, any after it the fallbacks.
+func joinLines(join string) string {
+	var lines []string
+	for a := range strings.SplitSeq(join, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			if len(lines) > 0 {
+				a = "or `" + a + "`"
+			} else {
+				a = "`" + a + "`"
+			}
+			lines = append(lines, a)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // body is the status as facts, and the colour of its mood.
