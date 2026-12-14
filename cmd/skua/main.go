@@ -38,6 +38,7 @@ import (
 	"github.com/6586x57890143/skua/internal/guard"
 	"github.com/6586x57890143/skua/internal/intents"
 	"github.com/6586x57890143/skua/internal/modules/armada"
+	"github.com/6586x57890143/skua/internal/modules/astro"
 	"github.com/6586x57890143/skua/internal/modules/bird"
 	"github.com/6586x57890143/skua/internal/modules/check"
 	"github.com/6586x57890143/skua/internal/modules/fix"
@@ -161,6 +162,8 @@ func run(log *slog.Logger) error {
 	// check answers cygnet from purge's index, so purge exists before the
 	// link too, and a server opts in to it.
 	toggles.OptIn(check.Name)
+	// astro is one real game server: off everywhere until its own guild turns it on.
+	toggles.OptIn(astro.Name)
 	g := guard.New()
 	purger := purge.New(g, purgeDB, log, bootstrap)
 	probeRest := rest.New(rest.NewClient(token))
@@ -354,6 +357,11 @@ func run(log *slog.Logger) error {
 	// remind keeps every reminder in the database, so it runs only with one.
 	if purgeDB != nil {
 		all = append(all, remind.New(log, g, purgeDB, func(i discord.Interaction) bool { return router.Admin(i) }))
+	}
+	// astro watches one astroneer server through its console and answers in
+	// the one guild it belongs to; without a console it isn't offered.
+	if cfg := astro.FromEnv(); cfg.Configured() {
+		all = append(all, astro.New(cfg, astro.Console{Addr: cfg.Console, Password: cfg.Password}, g, log))
 	}
 	// lovebird keeps people's profiles sealed in the database, so it runs
 	// only with one, its own keys and somebody named to answer for it.
