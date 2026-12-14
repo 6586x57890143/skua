@@ -86,6 +86,7 @@ func main() {
 		log.Fatal(err)
 	}
 	writeEmoji(b)
+	writeAstro()
 	// Profile art lives outside the embedded assets: the binary never sends
 	// it, only tools/setup uploads it and the README shows it.
 	if err := os.MkdirAll("art", 0o755); err != nil {
