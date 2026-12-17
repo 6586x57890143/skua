@@ -26,12 +26,16 @@ type server struct {
 	category, channel, calls snowflake.ID
 	ladder                   snowflake.ID // the ladder's message
 	opens                    time.Time
-	dealt, greeted           bool
-	teams                    [Stalls]team
+	dealt                    bool
+	// greeted is who was told of the deal: a bit a stall, then the server.
+	greeted int
+	// picked are the roles an admin picked, whether or not one matched.
+	picked []snowflake.ID
+	teams  [Stalls]team
 }
 
 func loadServers(ctx context.Context, db DB) (map[snowflake.ID]server, error) {
-	rows, err := db.Query(ctx, `select guild_id, category_id, channel_id, calls_id, ladder_id, opens_at, dealt, greeted from fair_guild`)
+	rows, err := db.Query(ctx, `select guild_id, category_id, channel_id, calls_id, ladder_id, opens_at, dealt, greeted, picked from fair_guild`)
 	if err != nil {
 		return nil, err
 	}
@@ -39,11 +43,15 @@ func loadServers(ctx context.Context, db DB) (map[snowflake.ID]server, error) {
 	for rows.Next() {
 		var g, cat, ch, calls, ladder int64
 		var s server
-		if err := rows.Scan(&g, &cat, &ch, &calls, &ladder, &s.opens, &s.dealt, &s.greeted); err != nil {
+		var picked []int64
+		if err := rows.Scan(&g, &cat, &ch, &calls, &ladder, &s.opens, &s.dealt, &s.greeted, &picked); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		s.id, s.category, s.channel, s.calls, s.ladder = snowflake.ID(g), snowflake.ID(cat), snowflake.ID(ch), snowflake.ID(calls), snowflake.ID(ladder)
+		for _, r := range picked {
+			s.picked = append(s.picked, snowflake.ID(r))
+		}
 		out[s.id] = s
 	}
 	if err := rows.Err(); err != nil {
@@ -71,9 +79,13 @@ func loadServers(ctx context.Context, db DB) (map[snowflake.ID]server, error) {
 // saveServer writes a server's settings, never whether it was dealt or
 // greeted, which each have their own claim, nor its ladder.
 func saveServer(ctx context.Context, db DB, s server) error {
-	_, err := db.Exec(ctx, `insert into fair_guild (guild_id, category_id, channel_id, calls_id, opens_at) values ($1, $2, $3, $4, $5)
-		on conflict (guild_id) do update set category_id = $2, channel_id = $3, calls_id = $4`,
-		int64(s.id), int64(s.category), int64(s.channel), int64(s.calls), s.opens)
+	picked := make([]int64, 0, len(s.picked))
+	for _, r := range s.picked {
+		picked = append(picked, int64(r))
+	}
+	_, err := db.Exec(ctx, `insert into fair_guild (guild_id, category_id, channel_id, calls_id, opens_at, picked) values ($1, $2, $3, $4, $5, $6)
+		on conflict (guild_id) do update set category_id = $2, channel_id = $3, calls_id = $4, picked = $6`,
+		int64(s.id), int64(s.category), int64(s.channel), int64(s.calls), s.opens, picked)
 	return err
 }
 
@@ -97,10 +109,10 @@ func startDeal(ctx context.Context, db DB, guild snowflake.ID, secret []byte) (b
 	return tag.RowsAffected() == 1, err
 }
 
-// claimGreeting is true for the one caller who is to tell the stalls.
-func claimGreeting(ctx context.Context, db DB, guild snowflake.ID) (bool, error) {
-	tag, err := db.Exec(ctx, `update fair_guild set greeted = true where guild_id = $1 and not greeted`, int64(guild))
-	return tag.RowsAffected() == 1, err
+// greeted marks the stall or the server whose bit is who as told.
+func greeted(ctx context.Context, db DB, guild snowflake.ID, who int) error {
+	_, err := db.Exec(ctx, `update fair_guild set greeted = greeted | $2 where guild_id = $1`, int64(guild), who)
+	return err
 }
 
 func saveLadder(ctx context.Context, db DB, guild, message snowflake.ID) error {
@@ -122,11 +134,12 @@ type placed struct {
 	user              snowflake.ID
 	stall             int
 	byHand, worn, out bool
+	gone              bool
 	at                time.Time
 }
 
 func loadPlaced(ctx context.Context, db DB, guild snowflake.ID) (map[snowflake.ID]placed, error) {
-	rows, err := db.Query(ctx, `select user_id, stall, by_hand, worn, out, placed_at from fair_member where guild_id = $1`, int64(guild))
+	rows, err := db.Query(ctx, `select user_id, stall, by_hand, worn, out, gone, placed_at from fair_member where guild_id = $1`, int64(guild))
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +148,7 @@ func loadPlaced(ctx context.Context, db DB, guild snowflake.ID) (map[snowflake.I
 	for rows.Next() {
 		var u int64
 		var p placed
-		if err := rows.Scan(&u, &p.stall, &p.byHand, &p.worn, &p.out, &p.at); err != nil {
+		if err := rows.Scan(&u, &p.stall, &p.byHand, &p.worn, &p.out, &p.gone, &p.at); err != nil {
 			return nil, err
 		}
 		p.user = snowflake.ID(u)
@@ -161,28 +174,31 @@ func savePlaced(ctx context.Context, db DB, guild snowflake.ID, ps []placed) err
 	}
 	var users []int64
 	var at []int16
-	var hand, worn, out []bool
+	var hand, worn, out, gone []bool
 	var when []time.Time
 	for _, p := range ps {
 		users, at = append(users, int64(p.user)), append(at, int16(p.stall))
-		hand, worn, out, when = append(hand, p.byHand), append(worn, p.worn), append(out, p.out), append(when, p.at)
+		hand, worn, out = append(hand, p.byHand), append(worn, p.worn), append(out, p.out)
+		gone, when = append(gone, p.gone), append(when, p.at)
 	}
-	_, err := db.Exec(ctx, `insert into fair_member (guild_id, user_id, stall, by_hand, worn, out, placed_at)
-		select $1, * from unnest($2::bigint[], $3::smallint[], $4::bool[], $5::bool[], $6::bool[], $7::timestamptz[])
+	_, err := db.Exec(ctx, `insert into fair_member (guild_id, user_id, stall, by_hand, worn, out, gone, placed_at)
+		select $1, * from unnest($2::bigint[], $3::smallint[], $4::bool[], $5::bool[], $6::bool[], $7::bool[], $8::timestamptz[])
 		on conflict (guild_id, user_id) do update set stall = excluded.stall, by_hand = excluded.by_hand,
-			worn = excluded.worn, out = excluded.out, placed_at = excluded.placed_at`,
-		int64(guild), users, at, hand, worn, out, when)
+			worn = excluded.worn, out = excluded.out, gone = excluded.gone, placed_at = excluded.placed_at`,
+		int64(guild), users, at, hand, worn, out, gone, when)
 	return err
 }
 
-func dropPlaced(ctx context.Context, db DB, guild, user snowflake.ID) error {
-	_, err := db.Exec(ctx, `delete from fair_member where guild_id = $1 and user_id = $2`, int64(guild), int64(user))
+// unwear has everyone at a stall given its role again: the one they had was
+// deleted, and another stands for it.
+func unwear(ctx context.Context, db DB, guild snowflake.ID, stall int) error {
+	_, err := db.Exec(ctx, `update fair_member set worn = false where guild_id = $1 and stall = $2 and not out`, int64(guild), stall)
 	return err
 }
 
-// heads is how many stand at each stall.
+// heads is how many stand at each stall, whoever left the server aside.
 func heads(ctx context.Context, db DB, guild snowflake.ID) (out [Stalls]int, err error) {
-	return perStall(ctx, db, `select stall, count(*) from fair_member where guild_id = $1 and not out group by stall`, guild)
+	return perStall(ctx, db, `select stall, count(*) from fair_member where guild_id = $1 and not out and not gone group by stall`, guild)
 }
 
 // totals is every stall's lights.

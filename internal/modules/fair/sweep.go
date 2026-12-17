@@ -72,28 +72,40 @@ func (m *Module) keep(ctx context.Context, s server) {
 	due := !now.Before(m.next[s.id]) && !s.over(now)
 	m.mu.Unlock()
 	if due {
-		owed, trouble, err := m.sweep(ctx, s)
+		owed, trouble, err := m.sweep(ctx, s.id)
+		wait := sweepEvery
+		switch {
+		case status(err, http.StatusForbidden):
+			trouble = "discord won't let her give out the teams' roles. she tries again every ten minutes"
+		case err != nil:
+			trouble, wait = "something went wrong on the way to discord. she tries again in a minute", retryEvery
+		case owed > 0:
+			wait = retryEvery
+		}
 		if err != nil {
 			m.log.Warn("fair: dealing", "guild", s.id, "err", err)
 		}
-		wait := sweepEvery
-		if err != nil || owed > 0 {
-			wait = retryEvery
+		if err == nil && owed == 0 && trouble == "" {
+			trouble = m.greet(ctx, s.id)
 		}
 		m.mu.Lock()
 		m.next[s.id], m.trouble[s.id] = m.now().Add(wait), trouble
 		m.mu.Unlock()
-		if err == nil && owed == 0 && trouble == "" && !s.greeted {
-			m.greet(ctx, s)
-		}
+	}
+	if !m.live(s.id) {
+		return
 	}
 	if err := m.hang(ctx, s.id); err != nil {
 		m.log.Warn("fair: the ladder", "guild", s.id, "err", err)
 	}
 }
 
-// strip is a role to take off someone who has more than one team's.
-type strip struct{ user, role snowflake.ID }
+// strip is the roles to take off someone who has more than one team's,
+// and the place they keep.
+type strip struct {
+	is    placed
+	roles []snowflake.ID
+}
 
 // plan is what a sweep would do.
 type plan struct {
@@ -138,38 +150,47 @@ func (m *Module) plan(ctx context.Context, s server) (plan, error) {
 			}
 		}
 		was, known := rows[user]
+		delete(rows, user)
 		is := was
+		rejoined := mem.JoinedAt != nil && mem.JoinedAt.After(was.at)
 		switch {
-		case len(held) > 1 && known && slices.ContainsFunc(held, func(h int) bool { return h != was.stall }) && was.worn:
+		case known && was.worn && len(held) > 1 && slices.Contains(held, was.stall):
 			// An admin put them on another team and left the old role on.
-			for _, h := range held {
-				if h != was.stall {
-					is.stall, is.byHand, is.out = h, true, false
-					break
-				}
+			// worn is only true once nothing else is, so a role skua still
+			// owes taking off is never read as this.
+			is.stall, is.byHand = held[0], true
+			if held[0] == was.stall {
+				is.stall = held[1]
 			}
 		case known && slices.Contains(held, was.stall):
-			is.worn, is.out = true, false
 		case len(held) > 0:
-			is = placed{user: user, stall: held[rand.IntN(len(held))], byHand: true, worn: true, at: now}
+			is = placed{user: user, stall: held[rand.IntN(len(held))], byHand: true, at: now}
 		case !known:
 			if d := regs[user]; d > 0 {
 				p.regulars++
 				p.fresh = append(p.fresh, newcomer{user, d})
 			}
 			continue
-		case was.worn && mem.JoinedAt != nil && mem.JoinedAt.After(was.at):
-			is.worn, is.at = false, now
-		case was.worn:
-			is.out, is.worn = true, false
+		case was.worn && !rejoined:
+			is.out = true
+		}
+		on := slices.Contains(held, is.stall)
+		is.worn, is.gone = on && len(held) == 1, false
+		if on {
+			is.out = false
+		}
+		if known && rejoined {
+			is.at = now
 		}
 		if len(held) > 1 {
 			p.doubled++
+			x := strip{is: is}
 			for _, h := range held {
 				if h != is.stall {
-					p.strips = append(p.strips, strip{user, s.teams[h].role})
+					x.roles = append(x.roles, s.teams[h].role)
 				}
 			}
+			p.strips = append(p.strips, x)
 		}
 		if is != was {
 			p.write = append(p.write, is)
@@ -177,13 +198,20 @@ func (m *Module) plan(ctx context.Context, s server) (plan, error) {
 		if is.out {
 			continue
 		}
-		if !is.worn {
+		if !on {
 			p.give = append(p.give, is)
 		}
 		if d := regs[user]; d > 0 {
 			p.regulars++
 			p.loads[is.stall].size++
 			p.loads[is.stall].days += d
+		}
+	}
+	// Whoever is left of the rows isn't in the server any more.
+	for _, was := range rows {
+		if !was.gone {
+			was.gone, was.worn = true, false
+			p.write = append(p.write, was)
 		}
 	}
 	return p, nil
@@ -214,10 +242,8 @@ func (m *Module) everyone(ctx context.Context, guild snowflake.ID) ([]discord.Me
 
 // sweep deals whoever has no stall and gives every role owed. owed is how
 // many are still to give, and trouble what an admin has to mend first.
-func (m *Module) sweep(ctx context.Context, s server) (owed int, trouble string, err error) {
-	// Looked at every time: a role deleted or given new powers since must
-	// not be handed out, nor read as everyone having had it taken off.
-	bad, err := m.look(ctx, s)
+func (m *Module) sweep(ctx context.Context, guild snowflake.ID) (owed int, trouble string, err error) {
+	s, bad, err := m.look(ctx, guild)
 	if err != nil {
 		return 0, "", err
 	}
@@ -228,53 +254,81 @@ func (m *Module) sweep(ctx context.Context, s server) (owed int, trouble string,
 	if err != nil {
 		return 0, "", err
 	}
+	// Looked at again after the members: a role deleted while they were
+	// listed must not read as everyone having had it taken off.
+	again, bad, err := m.look(ctx, guild)
+	if err != nil {
+		return 0, "", err
+	}
+	if len(bad) > 0 {
+		return 0, bad[0], nil
+	}
+	if again.teams != s.teams {
+		return 1, "", nil
+	}
 	now := m.now()
 	for user, at := range deal(p.loads, p.fresh, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))) {
 		is := placed{user: user, stall: at, at: now}
 		p.write, p.give = append(p.write, is), append(p.give, is)
 	}
 	// Kept before any role is given: a restart from here on gives the rest.
-	if err := savePlaced(ctx, m.db, s.id, p.write); err != nil {
+	if err := savePlaced(ctx, m.db, guild, p.write); err != nil {
 		return 0, "", err
 	}
 	r, _ := m.client()
-	write := func(do func() error) error {
-		if err := m.guard.Allow(s.id, guard.FairRole); err != nil {
-			return err
+	// write is one role given or taken, and left is whether they've left
+	// the server since the list. A role that's unknown is an error: whoever
+	// waits for it keeps their place.
+	write := func(do func() error) (left bool, err error) {
+		if err := m.guard.Allow(guild, guard.FairRole); err != nil {
+			return false, err
 		}
-		err := do()
-		m.guard.Done(s.id, err)
-		return err
+		err = do()
+		m.guard.Done(guild, err)
+		if re, ok := errors.AsType[*rest.Error](err); ok && re.Code == rest.JSONErrorCodeUnknownMember {
+			return true, nil
+		}
+		return false, err
 	}
 	owed = len(p.give) + len(p.strips)
-	for _, x := range p.strips {
-		err := write(func() error {
-			return r.RemoveMemberRole(s.id, x.user, x.role, rest.WithCtx(ctx), rest.WithReason("fair: one team each"))
-		})
-		if err != nil && !status(err, http.StatusNotFound) {
-			return owed, "", later(err)
-		}
+	settle := func(is placed, left bool) error {
+		is.worn, is.gone = !left, left
 		owed--
+		return savePlaced(ctx, m.db, guild, []placed{is})
+	}
+	for _, x := range p.strips {
+		left := false
+		for _, role := range x.roles {
+			if !m.live(guild) {
+				return owed, "", nil
+			}
+			left, err = write(func() error {
+				return r.RemoveMemberRole(guild, x.is.user, role, rest.WithCtx(ctx), rest.WithReason("fair: one team each"))
+			})
+			if err != nil {
+				return owed, "", later(err)
+			}
+		}
+		if err := settle(x.is, left); err != nil {
+			return owed, "", err
+		}
 	}
 	for _, is := range p.give {
-		err := write(func() error {
-			return r.AddMemberRole(s.id, is.user, s.teams[is.stall].role, rest.WithCtx(ctx), rest.WithReason("fair: dealt a stall"))
-		})
-		switch {
-		case status(err, http.StatusNotFound):
-			// They left between the list and now.
-			err = dropPlaced(ctx, m.db, s.id, is.user)
-		case err == nil:
-			is.worn = true
-			err = savePlaced(ctx, m.db, s.id, []placed{is})
+		if !m.live(guild) {
+			return owed, "", nil
 		}
+		left, err := write(func() error {
+			return r.AddMemberRole(guild, is.user, s.teams[is.stall].role, rest.WithCtx(ctx), rest.WithReason("fair: dealt a stall"))
+		})
 		if err != nil {
 			return owed, "", later(err)
 		}
-		owed--
+		if err := settle(is, left); err != nil {
+			return owed, "", err
+		}
 	}
 	if len(p.give) > 0 {
-		m.log.Info("fair: dealt", "guild", s.id, "gave", len(p.give))
+		m.log.Info("fair: dealt", "guild", guild, "gave", len(p.give))
 	}
 	return owed, "", nil
 }
@@ -293,42 +347,47 @@ func status(err error, code int) bool {
 	return ok && re.Response != nil && re.Response.StatusCode == code
 }
 
-// greet tells each team it's a team and the server that the fair is on,
-// once, after the first deal.
-func (m *Module) greet(ctx context.Context, s server) {
-	first, err := claimGreeting(ctx, m.db, s.id)
-	if err != nil {
-		m.log.Warn("fair: telling the stalls", "guild", s.id, "err", err)
-		return
+// greet tells each team it's a team and the server that the teams are
+// dealt, each once. One that fails is told at the next sweep, and the
+// server once there's a channel for it; trouble is the last that failed.
+func (m *Module) greet(ctx context.Context, guild snowflake.ID) (trouble string) {
+	s := m.server(guild)
+	if s.greeted == 1<<(Stalls+1)-1 {
+		return ""
 	}
-	m.change(s.id, false, func(s *server) { s.greeted = true })
-	if !first {
-		return
-	}
-	n, err := heads(ctx, m.db, s.id)
+	n, err := heads(ctx, m.db, guild)
 	if err != nil {
-		m.log.Warn("fair: counting the stalls", "guild", s.id, "err", err)
+		m.log.Warn("fair: counting the stalls", "guild", guild, "err", err)
+		return ""
 	}
 	open := fmt.Sprintf("the fair opens <t:%d:F>", s.opens.Unix())
 	if !m.now().Before(s.opens) {
 		open = "the fair is open"
 	}
-	for i, t := range s.teams {
-		body := fmt.Sprintf("this is the **%s** stall, and the %d of you run it. %s. every night brings something a team has to work out together, and what you get right puts lights on the stall. nobody can do it alone, so talk to each other here\n-# the ladder is in <#%s>",
-			stalls[i].name, n[i], open, s.channel)
-		if err := m.send(ctx, s.id, t.channel, brand.Card(brand.ColorNotice, Name, stalls[i].name, body)); err != nil {
-			m.log.Warn("fair: telling a stall", "guild", s.id, "stall", stalls[i].key, "err", err)
+	tell := func(who int, ch snowflake.ID, card discord.ContainerComponent) {
+		bit := 1 << who
+		if s.greeted&bit != 0 || ch == 0 || !m.live(guild) {
+			return
+		}
+		if err := m.send(ctx, guild, ch, card); err != nil {
+			m.log.Warn("fair: telling of the deal", "guild", guild, "channel", ch, "err", err)
+			trouble = "she couldn't post in <#" + ch.String() + ">. she tries again every ten minutes"
+			return
+		}
+		m.change(guild, false, func(s *server) { s.greeted |= bit })
+		if err := greeted(ctx, m.db, guild, bit); err != nil {
+			m.log.Warn("fair: noting who was told", "guild", guild, "err", err)
 		}
 	}
-	if s.calls == 0 {
-		return
+	for i, t := range s.teams {
+		tell(i, t.channel, brand.Card(brand.ColorNotice, Name, stalls[i].name,
+			fmt.Sprintf("this is the **%s** stall, and the %d of you run it. %s. every night brings something a team has to work out together, and what you get right puts lights on the stall. nobody can do it alone, so talk to each other here\n-# the ladder is in <#%s>",
+				stalls[i].name, n[i], open, s.channel)))
 	}
-	body := "the midwinter fair comes to the pot square, with nine stalls and a team at each. she's dealt everyone who's been about lately a stall of their own. " + open +
-		"\n-# no stall yet? be about on three days out of fourteen and she finds you one when the third is over"
-	card := brand.Card(brand.ColorNotice, Name, "the teams are dealt", body, mineRow(discord.NewPrimaryButton))
-	if err := m.send(ctx, s.id, s.calls, card); err != nil {
-		m.log.Warn("fair: telling the server", "guild", s.id, "err", err)
-	}
+	tell(Stalls, s.calls, brand.Card(brand.ColorNotice, Name, "the teams are dealt",
+		"the midwinter fair comes to the pot square, with nine stalls and a team at each. she's dealt everyone who's been about lately a stall of their own. "+open+
+			"\n-# no stall yet? be about on three days out of fourteen and she finds you one when the third is over", mineRow(discord.NewPrimaryButton)))
+	return trouble
 }
 
 // mineRow is the button that tells whoever presses it their stall.

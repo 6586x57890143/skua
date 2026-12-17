@@ -230,6 +230,15 @@ func (m *Module) client() (rest.Rest, snowflake.ID) {
 	return m.rest, m.self
 }
 
+// live is whether guild still has the fair on: a deal takes minutes, and an
+// admin who turns it off means now.
+func (m *Module) live(guild snowflake.ID) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.servers[guild]
+	return ok && m.on(guild)
+}
+
 // server is guild's fair, a bare one where none is set up.
 func (m *Module) server(guild snowflake.ID) server {
 	m.mu.Lock()

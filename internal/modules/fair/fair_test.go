@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,8 +88,13 @@ type fake struct {
 	adds     int
 	gone     map[snowflake.ID]bool // who left since the list was read
 	failAdd  error
-	failPost error
-	failEdit error
+	// failStrip refuses taking a role off, failCh posting in one channel,
+	// and onAdd is told of each role given.
+	failStrip error
+	failCh    snowflake.ID
+	onAdd     func(n int)
+	failPost  error
+	failEdit  error
 }
 
 func (f *fake) GetMembers(_ snowflake.ID, limit int, after snowflake.ID, _ ...rest.RequestOpt) ([]discord.Member, error) {
@@ -125,9 +131,15 @@ func (f *fake) AddMemberRole(_, user, role snowflake.ID, _ ...rest.RequestOpt) e
 		return f.failAdd
 	}
 	if f.gone[user] {
+		return unknownMember()
+	}
+	if !slices.ContainsFunc(f.roles, func(r discord.Role) bool { return r.ID == role }) {
 		return answer(http.StatusNotFound)
 	}
 	f.adds++
+	if f.onAdd != nil {
+		f.onAdd(f.adds)
+	}
 	f.members[user].RoleIDs = append(f.members[user].RoleIDs, role)
 	return nil
 }
@@ -135,6 +147,9 @@ func (f *fake) AddMemberRole(_, user, role snowflake.ID, _ ...rest.RequestOpt) e
 func (f *fake) RemoveMemberRole(_, user, role snowflake.ID, _ ...rest.RequestOpt) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failStrip != nil {
+		return f.failStrip
+	}
 	m := f.members[user]
 	m.RoleIDs = slices.DeleteFunc(m.RoleIDs, func(r snowflake.ID) bool { return r == role })
 	return nil
@@ -145,6 +160,9 @@ func (f *fake) CreateMessage(ch snowflake.ID, m discord.MessageCreate, _ ...rest
 	defer f.mu.Unlock()
 	if f.failPost != nil {
 		return nil, f.failPost
+	}
+	if f.failCh == ch {
+		return nil, answer(http.StatusInternalServerError)
 	}
 	f.next++
 	f.posts[ch] = append(f.posts[ch], m)
@@ -166,6 +184,10 @@ func (f *fake) UpdateInteractionResponse(_ snowflake.ID, _ string, u discord.Mes
 	defer f.mu.Unlock()
 	f.answers = append(f.answers, u)
 	return &discord.Message{}, nil
+}
+
+func unknownMember() error {
+	return &rest.Error{Code: rest.JSONErrorCodeUnknownMember, Response: &http.Response{StatusCode: http.StatusNotFound}}
 }
 
 func answer(code int) error {
@@ -296,9 +318,13 @@ func (fx *fixture) pick(t *testing.T, verb string, typ int, ids ...snowflake.ID)
 	})
 }
 
+var interactions atomic.Int64
+
 func (fx *fixture) run(t *testing.T, sub string, edit func(map[string]any), opts ...any) (string, error) {
 	t.Helper()
 	e, sent := coretest.Event(t, "fair", func(p map[string]any) {
+		// Discord's are unique; coretest's are the millisecond.
+		p["id"] = strconv.FormatInt(interactions.Add(1), 10)
 		p["data"].(map[string]any)["options"] = []any{map[string]any{"name": sub, "type": 1, "options": opts}}
 		if edit != nil {
 			edit(p)
@@ -502,8 +528,9 @@ func TestSetUpAndDeal(t *testing.T) {
 	if said, err := fx.press(t, "deal", admin); err != nil || !strings.Contains(said, "already dealt") {
 		t.Fatal(said, err)
 	}
-	if _, err := fx.pick(t, "roles", 6); err == nil {
-		t.Fatal("the roles changed under a dealt fair")
+	teams := fx.m.server(guildID).teams
+	if _, err := fx.pick(t, "roles", 6); err != nil || fx.m.server(guildID).teams != teams {
+		t.Fatal("the teams changed under a dealt fair", err)
 	}
 	if said, err := fx.press(t, "check", admin); err != nil || !strings.Contains(said, "the teams are dealt") {
 		t.Fatal(said, err)
@@ -552,8 +579,8 @@ func TestDealCarriesOn(t *testing.T) {
 			t.Errorf("%d was dealt %d and is at %v", u, p.stall, got)
 		}
 	}
-	if _, ok, _ := place(context.Background(), fx.db, guildID, 1003); ok {
-		t.Error("someone who left kept a place")
+	if n, err := heads(context.Background(), fx.db, guildID); err != nil || n[was[1003].stall] != 2 {
+		t.Error("someone who left is still counted", n, err)
 	}
 	short := was[1003].stall
 	delete(fx.r.members, 1003)
@@ -784,7 +811,7 @@ func TestModule(t *testing.T) {
 	if _, err := fx.press(t, "category", admin); !errors.Is(err, errOld) {
 		t.Error("a button where a select was:", err)
 	}
-	if said, err := fx.press(t, "deal", admin); err != nil || !strings.Contains(said, "something changed") {
+	if said, err := fx.press(t, "deal", admin); err != nil || !strings.Contains(said, "! ") {
 		t.Error("dealt with nothing set up:", said, err)
 	}
 	fx.setUp(t)
@@ -832,11 +859,242 @@ func TestModule(t *testing.T) {
 		}
 	}
 	fx.m.rest = nil
-	if _, err := fx.m.look(context.Background(), server{id: guildID}); !errors.Is(err, errBooting) {
+	if _, _, err := fx.m.look(context.Background(), guildID); !errors.Is(err, errBooting) {
 		t.Error(err)
 	}
 	var tell core.Tell
 	if !errors.As(errShut, &tell) {
 		t.Error("errShut isn't said to the member")
+	}
+}
+
+// A move by hand survives the old role not coming off at once: skua owes
+// taking it off and never reads it as a move back.
+func TestMoveSurvivesAFailedStrip(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(1000, 9, 5)
+	fx.dealt(t)
+	u := snowflake.ID(1004)
+	to := (fx.team(u)[0] + 1) % Stalls
+	fx.r.members[u].RoleIDs = append(fx.r.members[u].RoleIDs, roleOf(to))
+	fx.r.failStrip = answer(http.StatusInternalServerError)
+	fx.later(sweepEvery)
+	fx.later(retryEvery)
+	if rep := fx.m.Report(guildID); len(rep.Notes) != 1 {
+		t.Error("an admin sees nothing wrong")
+	}
+	fx.r.failStrip = nil
+	fx.later(retryEvery)
+	if got := fx.team(u); !slices.Equal(got, []int{to}) {
+		t.Fatalf("moved to %d and is at %v", to, got)
+	}
+	if rep := fx.m.Report(guildID); len(rep.Notes) != 0 {
+		t.Error("still in trouble:", rep.Notes)
+	}
+}
+
+// Once dealt, a deleted channel is found again by name and a deleted role
+// once its replacement is picked, and then the team wears the new one.
+func TestDeletedAndMadeAgain(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(1000, 18, 5)
+	fx.dealt(t)
+	before := map[snowflake.ID]int{}
+	for u := range fx.r.members {
+		before[u] = fx.team(u)[0]
+	}
+	for i, ch := range fx.r.channels {
+		if ch.ID() == channelOf(8) {
+			fx.r.channels[i] = channel(t, 300, category, "wreaths", over(roleOf(8), 0, discord.PermissionViewChannel, 0))
+		}
+	}
+	fx.later(sweepEvery)
+	if got := fx.m.server(guildID).teams[8].channel; got != 300 {
+		t.Fatalf("the wreaths' channel is %d", got)
+	}
+	// The trees' role goes, and everyone loses it with it.
+	for i := range fx.r.roles {
+		if fx.r.roles[i].ID == roleOf(7) {
+			fx.r.roles[i].ID = 400
+		}
+	}
+	for _, m := range fx.r.members {
+		m.RoleIDs = slices.DeleteFunc(m.RoleIDs, func(r snowflake.ID) bool { return r == roleOf(7) })
+	}
+	fx.later(sweepEvery)
+	if rep := fx.m.Report(guildID); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "no role for the trees") {
+		t.Fatal(rep.Notes)
+	}
+	for i, ch := range fx.r.channels {
+		if ch.ID() == channelOf(7) {
+			fx.r.channels[i] = channel(t, channelOf(7), category, "trees", over(400, 0, discord.PermissionViewChannel, 0))
+		}
+	}
+	picked := []snowflake.ID{400}
+	for i := range Stalls {
+		if i != 7 {
+			picked = append(picked, roleOf(i))
+		}
+	}
+	if _, err := fx.pick(t, "roles", 6, picked...); err != nil {
+		t.Fatal(err)
+	}
+	fx.later(tick)
+	for u, at := range before {
+		want := roleOf(at)
+		if at == 7 {
+			want = 400
+		}
+		if got := fx.r.members[u].RoleIDs; !slices.Equal(got, []snowflake.ID{want}) {
+			t.Errorf("%d has %v, want %d", u, got, want)
+		}
+	}
+}
+
+// A role deleted halfway through a deal costs nobody their place.
+func TestRoleDeletedMidDeal(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(1000, 45, 5)
+	fx.setUp(t)
+	if _, err := fx.press(t, "deal", admin); err != nil {
+		t.Fatal(err)
+	}
+	all := slices.Clone(fx.r.roles)
+	fx.r.onAdd = func(int) { fx.r.roles = all[:2] }
+	fx.keep()
+	if got, err := loadPlaced(context.Background(), fx.db, guildID); err != nil || len(got) != 45 {
+		t.Fatal(len(got), err)
+	}
+	if n, err := heads(context.Background(), fx.db, guildID); err != nil || slices.Min(n[:]) != 5 {
+		t.Fatal("places were lost:", n, err)
+	}
+}
+
+// Turning the fair off stops a deal where it is, and nobody is told of it.
+func TestTurnedOffMidDeal(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(1000, 45, 5)
+	var mu sync.Mutex
+	on := true
+	fx.m.Gate(func(snowflake.ID) bool { mu.Lock(); defer mu.Unlock(); return on })
+	fx.r.onAdd = func(n int) {
+		if n == 10 {
+			mu.Lock()
+			on = false
+			mu.Unlock()
+		}
+	}
+	fx.dealt(t)
+	if fx.r.adds != 10 || len(fx.r.posts) != 0 {
+		t.Fatalf("%d roles given, %d channels told", fx.r.adds, len(fx.r.posts))
+	}
+}
+
+// A greeting that failed is sent at the next sweep and the rest aren't
+// sent twice, and the server hears once there's a channel for it.
+func TestGreetingsAreOwed(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(1000, 9, 5)
+	fx.setUp(t)
+	if _, err := fx.pick(t, "calls", 8); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := fx.press(t, "check", admin); err != nil || !strings.Contains(said, "! no channel picked") {
+		t.Fatal(said, err)
+	}
+	fx.r.failCh = channelOf(3)
+	if _, err := fx.press(t, "deal", admin); err != nil {
+		t.Fatal(err)
+	}
+	fx.keep()
+	if rep := fx.m.Report(guildID); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "<#203>") {
+		t.Fatal(rep.Notes)
+	}
+	fx.r.failCh = 0
+	if _, err := fx.pick(t, "calls", 8, callsCh); err != nil {
+		t.Fatal(err)
+	}
+	fx.later(tick)
+	fx.later(sweepEvery)
+	for i := range Stalls {
+		if n := len(fx.r.posts[channelOf(i)]); n != 1 {
+			t.Errorf("stall %d was told %d times", i, n)
+		}
+	}
+	if n := len(fx.r.posts[callsCh]); n != 1 {
+		t.Errorf("the server was told %d times", n)
+	}
+}
+
+// Someone who left isn't counted, comes back to their stall, and a role
+// taken off after that stays off even if it was back on before a sweep.
+func TestLeaveAndComeBack(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(1000, 9, 5)
+	fx.dealt(t)
+	u := snowflake.ID(1002)
+	at := fx.team(u)[0]
+	count := func() int {
+		n, err := heads(context.Background(), fx.db, guildID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n[at]
+	}
+	was := fx.r.members[u]
+	delete(fx.r.members, u)
+	fx.later(sweepEvery)
+	if count() != 0 {
+		t.Error("still counted after leaving")
+	}
+	back := fx.clock.Add(time.Minute)
+	was.RoleIDs, was.JoinedAt = []snowflake.ID{roleOf(at)}, &back // a bot restored it
+	fx.r.members[u] = was
+	fx.later(sweepEvery)
+	if count() != 1 {
+		t.Error("not counted once back")
+	}
+	was.RoleIDs = nil
+	fx.later(sweepEvery)
+	if got := fx.team(u); len(got) != 0 {
+		t.Error("a role taken off by hand was given back")
+	}
+}
+
+// What the check finds wrong goes away once the server is put right, with
+// nothing picked again.
+func TestCheckLooksAgain(t *testing.T) {
+	fx := newFixture(t)
+	good := fx.r.channels
+	fx.r.channels = slices.DeleteFunc(slices.Clone(good), func(ch discord.GuildChannel) bool { return ch.ID() == channelOf(7) })
+	fx.r.roles[2].Name = "peppermint"
+	fx.setUp(t)
+	if said, err := fx.press(t, "check", admin); err != nil || !strings.Contains(said, "no channel for the trees") || !strings.Contains(said, "no role for the candy canes") {
+		t.Fatal(said, err)
+	}
+	fx.r.channels, fx.r.roles[2].Name = good, names[0]
+	if said, err := fx.press(t, "check", admin); err != nil || !strings.Contains(said, "**to deal**") {
+		t.Fatal(said, err)
+	}
+	// Once it's over there's nothing to deal.
+	fx.clock = opening.Add(runs)
+	for _, verb := range []string{"check", "deal"} {
+		if said, err := fx.press(t, verb, admin); err != nil || !strings.Contains(said, "the fair is over") {
+			t.Error(verb, said, err)
+		}
+	}
+	if fx.m.server(guildID).dealt {
+		t.Error("dealt a fair that ended")
+	}
+}
+
+// Discord refusing the roles outright shows on /help.
+func TestRefusalIsShown(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(1000, 9, 5)
+	fx.r.failAdd = answer(http.StatusForbidden)
+	fx.dealt(t)
+	if rep := fx.m.Report(guildID); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "won't let her") {
+		t.Fatal(rep.Notes)
 	}
 }

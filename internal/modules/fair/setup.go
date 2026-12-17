@@ -195,43 +195,119 @@ func faults(s server, all []discord.Role, channels []discord.GuildChannel, who s
 	return out
 }
 
-// look reads the server as it is now and finds its faults.
-func (m *Module) look(ctx context.Context, s server) ([]string, error) {
-	r, who := m.client()
+// survey is guild's roles and channels as they are now.
+func (m *Module) survey(ctx context.Context, guild snowflake.ID) ([]discord.Role, []discord.GuildChannel, error) {
+	r, _ := m.client()
 	if r == nil {
-		return nil, errBooting
+		return nil, nil, errBooting
 	}
-	roles, err := r.GetRoles(s.id, rest.WithCtx(ctx))
+	roles, err := r.GetRoles(guild, rest.WithCtx(ctx))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	channels, err := r.GetGuildChannels(s.id, rest.WithCtx(ctx))
+	channels, err := r.GetGuildChannels(guild, rest.WithCtx(ctx))
+	return roles, channels, err
+}
+
+// match is s with its stalls matched to the server as it is now. Once the
+// teams are dealt a stall keeps the role and the channel it has, renamed or
+// not, and only one that was deleted is looked for again.
+func (s server) match(roles []discord.Role, channels []discord.GuildChannel) server {
+	role := func(id snowflake.ID) bool {
+		return slices.ContainsFunc(roles, func(r discord.Role) bool { return r.ID == id })
+	}
+	channel := func(id snowflake.ID) bool {
+		return slices.ContainsFunc(channels, func(ch discord.GuildChannel) bool { return ch != nil && ch.ID() == id })
+	}
+	var picked []snowflake.ID
+	for _, id := range s.picked {
+		if role(id) {
+			picked = append(picked, id)
+		}
+	}
+	s.picked = picked
+	if !channel(s.calls) {
+		s.calls = 0
+	}
+	now := found(s.category, roles, picked, channels)
+	if !s.dealt {
+		s.teams = now
+		return s
+	}
+	for i, n := range now {
+		if !role(s.teams[i].role) && n.role != 0 && !slices.ContainsFunc(s.teams[:], func(t team) bool { return t.role == n.role }) {
+			s.teams[i].role = n.role
+		}
+		if !channel(s.teams[i].channel) && n.channel != 0 && !slices.ContainsFunc(s.teams[:], func(t team) bool { return t.channel == n.channel }) {
+			s.teams[i].channel = n.channel
+		}
+	}
+	return s
+}
+
+// keepSettings saves what changed from was to s, with m.setup held.
+func (m *Module) keepSettings(ctx context.Context, was, s server) error {
+	if was.teams == s.teams && was.category == s.category && was.channel == s.channel && was.calls == s.calls && slices.Equal(was.picked, s.picked) {
+		return nil
+	}
+	for i := range s.teams {
+		if s.dealt && was.teams[i].role != s.teams[i].role {
+			if err := unwear(ctx, m.db, s.id, i); err != nil {
+				return err
+			}
+		}
+	}
+	if err := saveServer(ctx, m.db, s); err != nil {
+		return err
+	}
+	if err := saveTeams(ctx, m.db, s); err != nil {
+		return err
+	}
+	m.change(s.id, true, func(now *server) {
+		now.category, now.channel, now.calls, now.teams, now.picked = s.category, s.channel, s.calls, s.teams, s.picked
+		delete(m.next, s.id) // seen to at the next turn of the clock
+		if was.channel != s.channel {
+			// Put up afresh in the new one.
+			now.ladder = 0
+			delete(m.hung, s.id)
+		}
+	})
+	return nil
+}
+
+// refresh matches guild's stalls to the server as it is now, keeps what
+// that changed and finds its faults. m.setup is held.
+func (m *Module) refresh(ctx context.Context, guild snowflake.ID) (server, []string, error) {
+	was := m.server(guild)
+	roles, channels, err := m.survey(ctx, guild)
 	if err != nil {
-		return nil, err
+		return was, nil, err
 	}
-	me, err := r.GetMember(s.id, who, rest.WithCtx(ctx))
+	r, who := m.client()
+	me, err := r.GetMember(guild, who, rest.WithCtx(ctx))
 	if err != nil {
-		return nil, err
+		return was, nil, err
 	}
-	return faults(s, roles, channels, who, me.RoleIDs), nil
+	s := was.match(roles, channels)
+	if err := m.keepSettings(ctx, was, s); err != nil {
+		return was, nil, err
+	}
+	return s, faults(s, roles, channels, who, me.RoleIDs), nil
+}
+
+// look is refresh for a caller that doesn't hold m.setup.
+func (m *Module) look(ctx context.Context, guild snowflake.ID) (server, []string, error) {
+	m.setup.Lock()
+	defer m.setup.Unlock()
+	return m.refresh(ctx, guild)
 }
 
 // setting is one of the selects on /help.
 func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCreate, what string) error {
 	m.setup.Lock()
 	defer m.setup.Unlock()
-	guild := *e.GuildID()
-	s := m.server(guild)
-	was := s.channel
-	if s.dealt && (what == "category" || what == "roles") {
-		return core.Tell("the teams are dealt, so their roles and channels stay as they are")
-	}
-	var chosen []snowflake.ID
-	for _, t := range s.teams {
-		if t.role != 0 {
-			chosen = append(chosen, t.role)
-		}
-	}
+	was := m.server(*e.GuildID())
+	s := was
 	switch d := e.Data.(type) {
 	case discord.ChannelSelectMenuInteractionData:
 		var ch snowflake.ID
@@ -255,44 +331,31 @@ func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCrea
 		if what != "roles" {
 			return errOld
 		}
-		chosen = d.Values
+		s.picked = d.Values
 	default:
 		return errOld
 	}
+	roles, channels, err := m.survey(ctx, s.id)
+	if err != nil {
+		return err
+	}
+	s = s.match(roles, channels)
+	if err := m.keepSettings(ctx, was, s); err != nil {
+		return err
+	}
 	said := "✓ saved"
 	if what == "category" || what == "roles" {
-		r, _ := m.client()
-		if r == nil {
-			return errBooting
-		}
-		roles, err := r.GetRoles(guild, rest.WithCtx(ctx))
-		if err != nil {
-			return err
-		}
-		channels, err := r.GetGuildChannels(guild, rest.WithCtx(ctx))
-		if err != nil {
-			return err
-		}
-		s.teams = found(s.category, roles, chosen, channels)
 		nr, nc := s.matched()
 		said = fmt.Sprintf("✓ matched %d of %d roles and %d of %d channels by name", nr, Stalls, nc, Stalls)
-	}
-	if err := saveServer(ctx, m.db, s); err != nil {
-		return err
-	}
-	if err := saveTeams(ctx, m.db, s); err != nil {
-		return err
-	}
-	m.change(guild, true, func(now *server) {
-		now.category, now.channel, now.calls, now.teams = s.category, s.channel, s.calls, s.teams
-		if was != s.channel {
-			// Put up afresh in the new one.
-			now.ladder = 0
-			delete(m.hung, guild)
+		if s.dealt {
+			said = "✓ saved. the teams are dealt, so a stall keeps its role and channel unless one was deleted"
 		}
-	})
+	}
 	return e.CreateMessage(discord.MessageCreate{Content: said, Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }
+
+// closed is said to an admin who comes to deal a fair that has ended.
+const closed = "the fair is over, so there's nothing left to deal"
 
 // slow is how long a deferred answer has.
 const slow = time.Minute
@@ -305,16 +368,19 @@ func (m *Module) check(ctx context.Context, e *events.ComponentInteractionCreate
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slow)
 	defer cancel()
-	card, err := m.checkCard(ctx, m.server(*e.GuildID()))
+	card, err := m.checkCard(ctx, *e.GuildID())
 	if err != nil {
 		return err
 	}
 	return m.answer(ctx, e.ApplicationID(), e.Token(), card)
 }
 
-func (m *Module) checkCard(ctx context.Context, s server) (discord.ContainerComponent, error) {
+func (m *Module) checkCard(ctx context.Context, guild snowflake.ID) (discord.ContainerComponent, error) {
 	const what = "before the deal"
-	bad, err := m.look(ctx, s)
+	if m.server(guild).over(m.now()) {
+		return brand.Card(brand.ColorIdle, Name, "the teams", closed), nil
+	}
+	s, bad, err := m.look(ctx, guild)
 	if err != nil {
 		return discord.ContainerComponent{}, err
 	}
@@ -337,6 +403,9 @@ func (m *Module) checkCard(ctx context.Context, s server) (discord.ContainerComp
 	if p.doubled > 0 {
 		fmt.Fprintf(&b, "-# %d have more than one team's role and keep one\n", p.doubled)
 	}
+	if s.calls == 0 {
+		b.WriteString("! no channel picked where the server hears of it, so only the teams will\n")
+	}
 	if s.dealt {
 		b.WriteString("-# the teams are dealt. she looks again every ten minutes")
 		return brand.Card(brand.ColorOK, Name, "the teams", b.String()), nil
@@ -355,12 +424,15 @@ func (m *Module) startDealing(ctx context.Context, e *events.ComponentInteractio
 	defer cancel()
 	m.setup.Lock()
 	defer m.setup.Unlock()
-	s := m.server(*e.GuildID())
+	guild := *e.GuildID()
 	say := func(color int, body string) error {
 		return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(color, Name, "the teams", body))
 	}
+	if m.server(guild).over(m.now()) {
+		return say(brand.ColorIdle, closed)
+	}
 	// Looked at again: the button may be an hour old.
-	bad, err := m.look(ctx, s)
+	s, bad, err := m.refresh(ctx, guild)
 	if err != nil {
 		return err
 	}
@@ -391,7 +463,7 @@ func (m *Module) Report(guild snowflake.ID) core.Report {
 		{"channels", fmt.Sprintf("%d of %d", nc, Stalls)},
 	}, Controls: controls(s)}
 	if trouble != "" {
-		r.Notes = append(r.Notes, "-# dealing has stopped: "+trouble)
+		r.Notes = append(r.Notes, "-# ! "+trouble)
 	}
 	return r
 }
@@ -405,10 +477,8 @@ func controls(s server) []discord.ContainerSubComponent {
 		return discord.NewActionRow(c)
 	}
 	roles := discord.NewRoleSelectMenu(id+":roles", "the nine teams' roles").WithMinValues(0).WithMaxValues(Stalls)
-	for _, t := range s.teams {
-		if t.role != 0 {
-			roles = roles.AddDefaultValue(t.role)
-		}
+	for _, r := range s.picked {
+		roles = roles.AddDefaultValue(r)
 	}
 	label := "check, then deal the teams"
 	if s.dealt {

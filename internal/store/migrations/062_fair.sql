@@ -8,7 +8,8 @@ create table fair_guild (
 	ladder_id   bigint      not null default 0, -- the ladder's message
 	opens_at    timestamptz not null,
 	dealt       boolean     not null default false, -- an admin dealt the teams
-	greeted     boolean     not null default false, -- the stalls were told
+	greeted     integer     not null default 0, -- who was told: a bit a stall, then the server
+	picked      bigint[]    not null default '{}', -- the roles an admin picked, matched or not
 	secret      bytea       -- what every draw of the fair comes from
 );
 
@@ -27,8 +28,9 @@ create table fair_member (
 	user_id   bigint      not null,
 	stall     smallint    not null,
 	by_hand   boolean     not null default false, -- placed by an admin, not dealt
-	worn      boolean     not null default false, -- the role is known to be on them
+	worn      boolean     not null default false, -- the role is on them, and no other stall's
 	out       boolean     not null default false, -- their role was taken off by hand
+	gone      boolean     not null default false, -- they left the server
 	placed_at timestamptz not null default now(),
 	primary key (guild_id, user_id)
 );
