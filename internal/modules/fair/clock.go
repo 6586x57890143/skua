@@ -1,0 +1,129 @@
+package fair
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/disgoorg/snowflake/v2"
+
+	"github.com/6586x57890143/skua/internal/brand"
+)
+
+// The fair's clock: each night's case goes up in every stall's channel as
+// the night opens, and when it closes the fair channel hears how every
+// stall did and each stall its answer. Every step is claimed once, and one
+// that fails is let go to be tried again at the next turn.
+
+// resultsFor is how long after a night closes its results still go up:
+// skua down a whole day posts the night she missed, not all of them.
+const resultsFor = 24 * time.Hour
+
+// clock takes s's steps that are due.
+func (m *Module) clock(ctx context.Context, s server) {
+	if !s.dealt || len(s.secret) == 0 {
+		return
+	}
+	now := m.now()
+	for n := 1; n <= Nights; n++ {
+		if !hasCase(n) {
+			continue
+		}
+		open, shut := s.opensAt(n), s.closesAt(n)
+		if !now.Before(open) && now.Before(shut) {
+			m.step(ctx, s.id, "seal", func() error { return m.seal(ctx, s) })
+			for i, t := range s.teams {
+				if t.channel == 0 {
+					continue
+				}
+				m.step(ctx, s.id, fmt.Sprintf("open:%d:%d", n, i), func() error {
+					return m.send(ctx, s.id, t.channel, caseCard(s, n, m.caseFor(s, n, i)))
+				})
+			}
+		}
+		if !now.Before(shut) && now.Sub(shut) < resultsFor {
+			m.step(ctx, s.id, fmt.Sprintf("close:%d", n), func() error { return m.results(ctx, s, n) })
+			for i, t := range s.teams {
+				if t.channel == 0 {
+					continue
+				}
+				m.step(ctx, s.id, fmt.Sprintf("answer:%d:%d", n, i), func() error {
+					c := m.caseFor(s, n, i)
+					return m.send(ctx, s.id, t.channel, brand.Card(brand.ColorIdle, Name, fmt.Sprintf("night %d: the answer", n),
+						fmt.Sprintf("the case is closed. it was **%s**", c.cast.answer(c.answer))))
+				})
+			}
+		}
+	}
+}
+
+// step does name once for guild.
+func (m *Module) step(ctx context.Context, guild snowflake.ID, name string, do func() error) {
+	key := guild.String() + ":" + name
+	m.mu.Lock()
+	done := m.done[key]
+	m.mu.Unlock()
+	if done || !m.live(guild) {
+		return
+	}
+	mine, err := claimStep(ctx, m.db, guild, name)
+	if err == nil && mine {
+		if err = do(); err != nil {
+			if lerr := letStep(ctx, m.db, guild, name); lerr != nil {
+				m.log.Warn("fair: letting a step go", "guild", guild, "step", name, "err", lerr)
+				err = nil // claimed for good: better missed than posted twice
+			}
+		}
+	}
+	if err != nil {
+		m.log.Warn("fair: the clock", "guild", guild, "step", name, "err", err)
+		return
+	}
+	m.mu.Lock()
+	m.done[key] = true
+	m.mu.Unlock()
+}
+
+// seal posts the hash of the secret every draw comes from, for anyone to
+// check the cases against once it's out.
+func (m *Module) seal(ctx context.Context, s server) error {
+	sum := sha256.Sum256(s.secret)
+	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, "the seal",
+		"every case at this fair, and every draw, comes from one secret. she shows it on new year's morning, and anyone can check it against this, its sha-256:\n```\n"+hex.EncodeToString(sum[:])+"\n```"))
+}
+
+// results tells the fair channel how every stall did with night's case.
+func (m *Module) results(ctx context.Context, s server, night int) error {
+	var lines []string
+	for i := range Stalls {
+		used, solved, err := triesUsed(ctx, m.db, s.id, night, i)
+		if err != nil {
+			return err
+		}
+		var how string
+		switch {
+		case solved:
+			how = fmt.Sprintf("solved it on the %s try, %s", ordinal(used), lit(boost(caseLights[used-1], night)))
+		case used > 0:
+			how = plural(used, "try", "tries") + ", not solved"
+		default:
+			how = "didn't file"
+		}
+		lines = append(lines, "**"+stalls[i].name+"** "+how)
+	}
+	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: the cases", night),
+		strings.Join(lines, "\n")+"\n-# each stall's answer is in its own channel"))
+}
+
+func claimStep(ctx context.Context, db DB, guild snowflake.ID, name string) (bool, error) {
+	tag, err := db.Exec(ctx, `insert into fair_step (guild_id, step) values ($1, $2) on conflict do nothing`, int64(guild), name)
+	return tag.RowsAffected() == 1, err
+}
+
+func letStep(ctx context.Context, db DB, guild snowflake.ID, name string) error {
+	_, err := db.Exec(ctx, `delete from fair_step where guild_id = $1 and step = $2`, int64(guild), name)
+	return err
+}

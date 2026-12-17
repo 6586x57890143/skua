@@ -1,0 +1,650 @@
+package fair
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/snowflake/v2"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/6586x57890143/skua/internal/brand"
+	"github.com/6586x57890143/skua/internal/core"
+)
+
+// The nightly case: each stall gets its own, drawn from the fair's secret,
+// and each member who takes a clue sees one only they can. The team pools
+// them, one files an answer and another countersigns it.
+
+const (
+	// tries is how many countersigned answers a stall has a night.
+	tries = 3
+	// secondAfter is when everyone may take a second clue, and deckAfter
+	// when the whole deck is open, so a small team still gets there.
+	secondAfter = 6 * time.Hour
+	deckAfter   = 18 * time.Hour
+	// handLights is what each of the first hands members of a stall earn
+	// for taking part in a night: a clue and something more.
+	handLights, hands = 3, 4
+	// christmas is the night without a case.
+	christmas = 5
+	// late is the first night that counts half again.
+	late = 6
+)
+
+// caseLights is a solved case's worth by the try it took.
+var caseLights = [tries]int{40, 25, 10}
+
+const (
+	kindCase = "case"
+	kindHand = "hand"
+	deedClue = "clue"
+	deedFile = "file"
+	deedSign = "sign"
+)
+
+// boost is n lights as night counts them.
+func boost(n, night int) int {
+	if night >= late {
+		return (n*3 + 1) / 2
+	}
+	return n
+}
+
+// hasCase is whether night has a case.
+func hasCase(night int) bool { return night >= 1 && night <= Nights && night != christmas }
+
+func levelOf(night int) level {
+	if night == 1 {
+		return easy
+	}
+	return full
+}
+
+// opensAt and closesAt are night's hours.
+func (s server) opensAt(night int) time.Time {
+	return s.opens.Add(time.Duration(night-1) * 24 * time.Hour)
+}
+func (s server) closesAt(night int) time.Time { return s.opensAt(night).Add(nightLong) }
+
+// tonight is the night whose case is open at now, or 0.
+func (s server) tonight(now time.Time) int {
+	n := s.night(now)
+	if !s.dealt || len(s.secret) == 0 || !hasCase(n) || !now.Before(s.closesAt(n)) {
+		return 0
+	}
+	return n
+}
+
+// theCase is a night's case for a stall, and the words it's told in.
+type theCase struct {
+	puzzle
+	cast cast
+}
+
+type caseKey struct {
+	guild        snowflake.ID
+	night, stall int
+}
+
+// caseFor is the case s has at stall on night, drawn once and kept.
+func (m *Module) caseFor(s server, night, stall int) theCase {
+	k := caseKey{s.id, night, stall}
+	m.mu.Lock()
+	c, ok := m.cases[k]
+	m.mu.Unlock()
+	if ok {
+		return c
+	}
+	l := levelOf(night)
+	c = theCase{
+		puzzle: newPuzzle(l, newSolver(l.size), draw(s.secret, "case", night, stall)),
+		cast:   newCast(l.size, draw(s.secret, "cast", night, stall)),
+	}
+	m.mu.Lock()
+	m.cases[k] = c
+	m.mu.Unlock()
+	return c
+}
+
+// member is who pressed, at their stall, for tonight's case: an error a
+// person reads when there's none.
+func (m *Module) member(ctx context.Context, guild, user snowflake.ID) (s server, night, at int, err error) {
+	s = m.server(guild)
+	if !s.dealt {
+		return s, 0, 0, errShut
+	}
+	night = s.tonight(m.now())
+	if night == 0 {
+		return s, 0, 0, m.noCase(s)
+	}
+	at, ok, err := place(ctx, m.db, guild, user)
+	if err != nil {
+		return s, 0, 0, err
+	}
+	if !ok {
+		return s, 0, 0, core.Tell("you need a stall for that. /fair stall says how to get one")
+	}
+	return s, night, at, nil
+}
+
+// noCase says when the next case opens.
+func (m *Module) noCase(s server) error {
+	now := m.now()
+	for n := 1; n <= Nights; n++ {
+		if hasCase(n) && now.Before(s.opensAt(n)) {
+			return core.Tell(fmt.Sprintf("there's no case open right now. the next one opens <t:%d:R>", s.opensAt(n).Unix()))
+		}
+	}
+	return core.Tell("there are no more cases at this fair")
+}
+
+// takeClue is the take a clue button: a clue more when one is due, and
+// every clue the presser holds.
+func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCreate) error {
+	guild, user := *e.GuildID(), e.User().ID
+	s, night, at, err := m.member(ctx, guild, user)
+	if err != nil {
+		return err
+	}
+	if err := e.DeferCreateMessage(true); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slow)
+	defer cancel()
+	c := m.caseFor(s, night, at)
+	since := m.now().Sub(s.opensAt(night))
+	due := 1
+	switch {
+	case since >= deckAfter:
+		due = len(c.clues)
+	case since >= secondAfter:
+		due = 2
+	}
+	mine, fresh, err := m.deal(ctx, guild, night, at, user, len(c.clues), due)
+	if err != nil {
+		return err
+	}
+	if len(fresh) > 0 {
+		m.hand(ctx, guild, night, at, user)
+	}
+	show := mine[len(mine)-1]
+	if len(fresh) > 0 {
+		show = fresh[0]
+	}
+	var lines []string
+	for _, n := range mine {
+		lines = append(lines, fmt.Sprintf("**clue %d** %s", n+1, c.cast.tell(c.clues[n])))
+	}
+	body := strings.Join(lines, "\n") + "\n-# only you can see this. tell your team in <#" + s.teams[at].channel.String() + ">"
+	switch {
+	case since < secondAfter:
+		body += fmt.Sprintf(". a second clue opens <t:%d:R>", s.opensAt(night).Add(secondAfter).Unix())
+	case since < deckAfter:
+		body += fmt.Sprintf(". every clue opens <t:%d:R>", s.opensAt(night).Add(deckAfter).Unix())
+	}
+	pic, err := c.cast.ClueScreen(c.clues[show], show+1, len(c.clues), night, m.Portraits)
+	if err != nil {
+		return err
+	}
+	const name = "clue.webp"
+	alt := c.cast.tell(c.clues[show])
+	gallery := discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
+	card := brand.Card(brand.ColorNotice, Name, fmt.Sprintf("your clues, night %d", night), body, gallery)
+	return m.answer(ctx, e.ApplicationID(), e.Token(), card, discord.NewFile(name, alt, bytes.NewReader(pic)))
+}
+
+// deal gives user the clues due to them of a deck of size: mine is every
+// one they hold, fresh those just given.
+func (m *Module) deal(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID, size, due int) (mine, fresh []int, err error) {
+	m.signing.Lock()
+	defer m.signing.Unlock()
+	mine, err = held(ctx, m.db, guild, night, user)
+	if err != nil || len(mine) >= due {
+		return mine, nil, err
+	}
+	count, err := holders(ctx, m.db, guild, night, at)
+	if err != nil {
+		return mine, nil, err
+	}
+	fresh = next(size, mine, count, due-len(mine))
+	for _, n := range fresh {
+		if err := addDeed(ctx, m.db, guild, night, at, user, deedClue, n); err != nil {
+			return mine, nil, err
+		}
+	}
+	return append(mine, fresh...), fresh, nil
+}
+
+// next is up to want clues of a deck of size for someone holding mine:
+// those the fewest of their team hold, the first of the deck among equals.
+func next(size int, mine []int, count map[int]int, want int) []int {
+	var out []int
+	for range want {
+		best := -1
+		for n := range size {
+			if slices.Contains(mine, n) || slices.Contains(out, n) {
+				continue
+			}
+			if best < 0 || count[n] < count[best] {
+				best = n
+			}
+		}
+		if best < 0 {
+			break
+		}
+		out = append(out, best)
+	}
+	return out
+}
+
+// The filing form: four choices and a button, what's chosen so far carried
+// in the custom IDs, so nothing waits on skua to remember it.
+
+// picks is a filing in progress, -1 for a part not chosen.
+type picks [4]int
+
+func (p picks) String() string {
+	return fmt.Sprintf("%d.%d.%d.%d", p[0], p[1], p[2], p[3])
+}
+
+func parsePicks(s string) (picks, bool) {
+	parts := strings.Split(s, ".")
+	var p picks
+	if len(parts) != 4 {
+		return p, false
+	}
+	for i, v := range parts {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < -1 || n >= 8 {
+			return p, false
+		}
+		p[i] = n
+	}
+	return p, true
+}
+
+func (p picks) whole() bool { return !slices.Contains(p[:], -1) }
+
+var partNames = [4]string{"who did it", "where", "with what", "when"}
+
+// form is the filing form for c on night with p chosen.
+func form(c theCase, night int, p picks, left int) discord.ContainerComponent {
+	var rows []discord.ContainerSubComponent
+	for kind := who; kind <= when; kind++ {
+		var opts []discord.StringSelectMenuOption
+		for n, w := range c.cast[kind] {
+			label := w.name
+			if kind == when {
+				label = "at " + label
+			}
+			o := discord.NewStringSelectMenuOption(label, strconv.Itoa(n))
+			if p[kind] == n {
+				o = o.WithDefault(true)
+			}
+			opts = append(opts, o)
+		}
+		rows = append(rows, discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:pick:%d:%d:%s", id, night, kind, p), partNames[kind], opts...)))
+	}
+	file := discord.NewPrimaryButton("file it", fmt.Sprintf("%s:file:%d:%s", id, night, p)).WithDisabled(!p.whole())
+	rows = append(rows, discord.NewActionRow(file))
+	body := fmt.Sprintf("pick all four, then file it. another of your team has to countersign it before it counts\n-# %s left tonight", plural(left, "try", "tries"))
+	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("file an answer, night %d", night), body, rows...)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
+}
+
+// openForm is the file an answer button.
+func (m *Module) openForm(ctx context.Context, e *events.ComponentInteractionCreate) error {
+	s, night, at, err := m.member(ctx, *e.GuildID(), e.User().ID)
+	if err != nil {
+		return err
+	}
+	used, solved, err := triesUsed(ctx, m.db, s.id, night, at)
+	if err != nil {
+		return err
+	}
+	if err := spent(used, solved); err != nil {
+		return err
+	}
+	return e.CreateMessage(discord.MessageCreate{
+		Components: []discord.LayoutComponent{form(m.caseFor(s, night, at), night, picks{-1, -1, -1, -1}, tries-used)},
+		Flags:      discord.MessageFlagIsComponentsV2 | discord.MessageFlagEphemeral, AllowedMentions: core.NoPings(),
+	})
+}
+
+// spent is why a stall can't file again tonight, or nil.
+func spent(used int, solved bool) error {
+	switch {
+	case solved:
+		return core.Tell("your stall already solved tonight's case")
+	case used >= tries:
+		return core.Tell("your stall has used its three tries tonight")
+	}
+	return nil
+}
+
+// pick is one of the form's choices: the form again with it chosen.
+func (m *Module) pick(ctx context.Context, e *events.ComponentInteractionCreate, args []string) error {
+	if len(args) != 3 {
+		return errOld
+	}
+	night, err1 := strconv.Atoi(args[0])
+	kind, err2 := strconv.Atoi(args[1])
+	p, ok := parsePicks(args[2])
+	vals := e.StringSelectMenuInteractionData().Values
+	if err1 != nil || err2 != nil || !ok || kind < who || kind > when || len(vals) != 1 {
+		return errOld
+	}
+	s, now, at, err := m.member(ctx, *e.GuildID(), e.User().ID)
+	if err != nil {
+		return err
+	}
+	if now != night {
+		return core.Tell("that night's case is closed")
+	}
+	c := m.caseFor(s, night, at)
+	n, err := strconv.Atoi(vals[0])
+	if err != nil || n < 0 || n >= c.size {
+		return errOld
+	}
+	p[kind] = n
+	used, _, err := triesUsed(ctx, m.db, s.id, night, at)
+	if err != nil {
+		return err
+	}
+	return e.UpdateMessage(discord.NewMessageUpdateV2(form(c, night, p, max(tries-used, 0))))
+}
+
+// file is the form's button: the answer goes up in the team's channel for
+// someone else to countersign.
+func (m *Module) file(ctx context.Context, e *events.ComponentInteractionCreate, args []string) error {
+	if len(args) != 2 {
+		return errOld
+	}
+	night, err := strconv.Atoi(args[0])
+	p, ok := parsePicks(args[1])
+	if err != nil || !ok || !p.whole() {
+		return errOld
+	}
+	guild, user := *e.GuildID(), e.User().ID
+	s, now, at, err := m.member(ctx, guild, user)
+	if err != nil {
+		return err
+	}
+	if now != night {
+		return core.Tell("that night's case is closed")
+	}
+	c := m.caseFor(s, night, at)
+	if slices.ContainsFunc(p[:], func(n int) bool { return n >= c.size }) {
+		return errOld
+	}
+	used, solved, err := triesUsed(ctx, m.db, guild, night, at)
+	if err != nil {
+		return err
+	}
+	if err := spent(used, solved); err != nil {
+		return err
+	}
+	ch := s.teams[at].channel
+	if ch == 0 {
+		return core.Tell("your stall has no channel to file in. tell an admin")
+	}
+	fid, err := fileAnswer(ctx, m.db, guild, night, at, user, p)
+	if err != nil {
+		return err
+	}
+	if err := addDeed(ctx, m.db, guild, night, at, user, deedFile, 0); err != nil {
+		return err
+	}
+	if err := e.DeferUpdateMessage(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slow)
+	defer cancel()
+	m.hand(ctx, guild, night, at, user)
+	body := fmt.Sprintf("<@%s> files **%s**\n-# someone else at the stall has to countersign it before it counts", user, c.cast.answer(p))
+	row := discord.NewActionRow(discord.NewPrimaryButton("countersign", fmt.Sprintf("%s:sign:%d", id, fid)))
+	said := brand.Card(brand.ColorOK, Name, "filed", "✓ it's up in <#"+ch.String()+"> for someone to countersign")
+	if err := m.send(ctx, guild, ch, brand.Card(brand.ColorNotice, Name, "an answer", body, row)); err != nil {
+		m.log.Warn("fair: posting a filing", "guild", guild, "err", err)
+		said = brand.Card(brand.ColorWarn, Name, "not filed", "! she couldn't post it in <#"+ch.String()+">. try again in a moment")
+	}
+	return m.answer(ctx, e.ApplicationID(), e.Token(), said)
+}
+
+// sign is the countersign button: the try counts, and how it went is
+// written over the filing.
+func (m *Module) sign(ctx context.Context, e *events.ComponentInteractionCreate, args []string) error {
+	if len(args) != 1 {
+		return errOld
+	}
+	fid, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil {
+		return errOld
+	}
+	guild, user := *e.GuildID(), e.User().ID
+	s, night, at, err := m.member(ctx, guild, user)
+	if err != nil {
+		return err
+	}
+	f, err := loadFiling(ctx, m.db, guild, fid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errOld
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case f.night != night:
+		return core.Tell("that night's case is closed")
+	case f.stall != at:
+		return core.Tell("only the " + stalls[f.stall].name + " can countersign their answers")
+	case f.user == user:
+		return core.Tell("someone else at your stall has to countersign it")
+	}
+	c := m.caseFor(s, night, at)
+	m.signing.Lock()
+	f, err = loadFiling(ctx, m.db, guild, fid)
+	if err != nil {
+		m.signing.Unlock()
+		return err
+	}
+	used, solved, err := triesUsed(ctx, m.db, guild, night, at)
+	if err == nil && f.signer == 0 {
+		err = spent(used, solved)
+	}
+	var right int
+	if err == nil && f.signer == 0 {
+		f.try, f.signer = used+1, user
+		right = c.right(f.answer)
+		err = signFiling(ctx, m.db, fid, user, f.try, right)
+		if err == nil && right == len(f.answer) {
+			_, err = award(ctx, m.db, guild, light{night: night, stall: at, user: f.user, kind: kindCase, lights: boost(caseLights[f.try-1], night), key: fmt.Sprintf("case:%d:%d", night, at)}, math.MaxInt32)
+		}
+	} else if err == nil {
+		right = f.right
+	}
+	m.signing.Unlock()
+	if err != nil {
+		return err
+	}
+	if f.signer != user {
+		return core.Tell("<@" + f.signer.String() + "> already countersigned it")
+	}
+	if err := addDeed(ctx, m.db, guild, night, at, user, deedSign, 0); err != nil {
+		return err
+	}
+	m.hand(ctx, guild, night, at, user)
+	m.redraw(guild)
+	return e.UpdateMessage(discord.NewMessageUpdateV2(signedCard(c, f, right)))
+}
+
+// signedCard is a filing once it's countersigned.
+func signedCard(c theCase, f filing, right int) discord.ContainerComponent {
+	body := fmt.Sprintf("<@%s> filed **%s**, <@%s> countersigned\n", f.user, c.cast.answer(f.answer), f.signer)
+	if right == len(f.answer) {
+		return brand.Card(brand.ColorOK, Name, "solved", body+fmt.Sprintf("✓ all four right on the %s try: **%s**", ordinal(f.try), lit(boost(caseLights[f.try-1], f.night))))
+	}
+	body += fmt.Sprintf("**right** %d of 4\n-# ", right)
+	if left := tries - f.try; left > 0 {
+		body += plural(left, "try", "tries") + " left tonight"
+	} else {
+		body += "that was the last try tonight"
+	}
+	return brand.Card(brand.ColorWarn, Name, "not yet", body)
+}
+
+// hand pays user for taking part on night, once they've taken a clue and
+// done something more, while the stall has hands left to pay.
+func (m *Module) hand(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID) {
+	ok, err := tookPart(ctx, m.db, guild, night, user)
+	if err == nil && ok {
+		m.awards.Lock()
+		var given bool
+		n := boost(handLights, night)
+		given, err = award(ctx, m.db, guild, light{night: night, stall: at, user: user, kind: kindHand, lights: n, key: fmt.Sprintf("hand:%d:%d", night, user)}, hands*n)
+		m.awards.Unlock()
+		if given {
+			m.redraw(guild)
+		}
+	}
+	if err != nil {
+		m.log.Warn("fair: a hand", "guild", guild, "err", err)
+	}
+}
+
+// caseRow is tonight's buttons.
+func caseRow() discord.ActionRowComponent {
+	return discord.NewActionRow(
+		discord.NewPrimaryButton("take a clue", id+":clue"),
+		discord.NewSecondaryButton("file an answer", id+":form"),
+	)
+}
+
+// caseCard is what a stall's channel is told when a night's case opens.
+func caseCard(s server, night int, c theCase) discord.ContainerComponent {
+	names := func(kind int) string {
+		var out []string
+		for _, w := range c.cast[kind] {
+			out = append(out, w.name)
+		}
+		return strings.Join(out, ", ")
+	}
+	open := s.opensAt(night)
+	worth := make([]string, tries)
+	for i, n := range caseLights {
+		worth[i] = strconv.Itoa(boost(n, night))
+	}
+	body := fmt.Sprintf("something went missing from the fair tonight. one of these birds took it, and your team has to work out who, where they were, what they had with them and when\n"+
+		"**suspects** %s\n**places** %s\n**things** %s\n**hours** %s\n"+
+		"each of you can take a clue, and only you see yours, so share it here. there are %d, and nobody holds them all. a second clue each opens <t:%d:t>, every clue <t:%d:t>. "+
+		"one of you files an answer and another countersigns it: three tries, worth %s lights by the try\n-# the case closes <t:%d:R>",
+		names(who), names(where), names(what), names(when), len(c.clues),
+		open.Add(secondAfter).Unix(), open.Add(deckAfter).Unix(), strings.Join(worth, ", "), s.closesAt(night).Unix())
+	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: the case", night), body, caseRow())
+}
+
+// Storage.
+
+func addDeed(ctx context.Context, db DB, guild snowflake.ID, night, stall int, user snowflake.ID, kind string, n int) error {
+	_, err := db.Exec(ctx, `insert into fair_deed (guild_id, night, user_id, kind, n, stall) values ($1, $2, $3, $4, $5, $6) on conflict do nothing`,
+		int64(guild), night, int64(user), kind, n, stall)
+	return err
+}
+
+// held is the clues user took on night, in the order they took them.
+func held(ctx context.Context, db DB, guild snowflake.ID, night int, user snowflake.ID) ([]int, error) {
+	rows, err := db.Query(ctx, `select n from fair_deed where guild_id = $1 and night = $2 and user_id = $3 and kind = 'clue' order by at, n`, int64(guild), night, int64(user))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int])
+}
+
+// holders is how many at stall hold each clue on night.
+func holders(ctx context.Context, db DB, guild snowflake.ID, night, stall int) (map[int]int, error) {
+	rows, err := db.Query(ctx, `select n, count(*) from fair_deed where guild_id = $1 and night = $2 and stall = $3 and kind = 'clue' group by n`, int64(guild), night, stall)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int]int{}
+	for rows.Next() {
+		var n, c int
+		if err := rows.Scan(&n, &c); err != nil {
+			return nil, err
+		}
+		out[n] = c
+	}
+	return out, rows.Err()
+}
+
+// tookPart is whether user took a clue on night and did something more.
+func tookPart(ctx context.Context, db DB, guild snowflake.ID, night int, user snowflake.ID) (bool, error) {
+	var ok bool
+	err := db.QueryRow(ctx, `select coalesce(bool_or(kind = 'clue') and bool_or(kind <> 'clue'), false) from fair_deed where guild_id = $1 and night = $2 and user_id = $3`,
+		int64(guild), night, int64(user)).Scan(&ok)
+	return ok, err
+}
+
+// filing is an answer filed for a stall's case.
+type filing struct {
+	id           int64
+	night, stall int
+	user, signer snowflake.ID
+	answer       picks
+	try, right   int
+}
+
+func fileAnswer(ctx context.Context, db DB, guild snowflake.ID, night, stall int, user snowflake.ID, p picks) (int64, error) {
+	var fid int64
+	err := db.QueryRow(ctx, `insert into fair_filing (guild_id, night, stall, user_id, answer) values ($1, $2, $3, $4, $5) returning id`,
+		int64(guild), night, stall, int64(user), []int16{int16(p[0]), int16(p[1]), int16(p[2]), int16(p[3])}).Scan(&fid)
+	return fid, err
+}
+
+func loadFiling(ctx context.Context, db DB, guild snowflake.ID, fid int64) (filing, error) {
+	f := filing{id: fid}
+	var user, signer int64
+	var answer []int16
+	err := db.QueryRow(ctx, `select night, stall, user_id, signer, answer, try, right_n from fair_filing where id = $1 and guild_id = $2`, fid, int64(guild)).
+		Scan(&f.night, &f.stall, &user, &signer, &answer, &f.try, &f.right)
+	if err != nil {
+		return f, err
+	}
+	f.user, f.signer = snowflake.ID(user), snowflake.ID(signer)
+	if len(answer) != 4 {
+		return f, errors.New("fair: a filing without four parts")
+	}
+	for i, n := range answer {
+		f.answer[i] = int(n)
+	}
+	return f, nil
+}
+
+func signFiling(ctx context.Context, db DB, fid int64, signer snowflake.ID, try, right int) error {
+	_, err := db.Exec(ctx, `update fair_filing set signer = $2, try = $3, right_n = $4 where id = $1 and signer = 0`, fid, int64(signer), try, right)
+	return err
+}
+
+// triesUsed is how many tries a stall used on night, and whether one was
+// right.
+func triesUsed(ctx context.Context, db DB, guild snowflake.ID, night, stall int) (used int, solved bool, err error) {
+	err = db.QueryRow(ctx, `select count(*), coalesce(bool_or(right_n = 4), false) from fair_filing where guild_id = $1 and night = $2 and stall = $3 and signer <> 0`,
+		int64(guild), night, stall).Scan(&used, &solved)
+	return used, solved, err
+}

@@ -781,7 +781,7 @@ func TestLadderIsKept(t *testing.T) {
 	fx.r.failEdit = answer(http.StatusNotFound)
 	fx.clock = opening // the night turned
 	fx.keep()
-	if n := len(fx.r.posts[fairCh]); n != 2 {
+	if n := strings.Count(text(fx.r.posts[fairCh]), "every stall by its lights"); n != 2 {
 		t.Fatalf("%d ladders after the first was deleted", n)
 	}
 	if _, err := fx.pick(t, "channel", 8, callsCh); err != nil {
