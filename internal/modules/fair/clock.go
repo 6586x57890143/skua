@@ -51,6 +51,9 @@ func (m *Module) clock(ctx context.Context, s server) {
 		}
 		if !now.Before(shut) && now.Sub(shut) < resultsFor {
 			m.step(ctx, s.id, fmt.Sprintf("close:%d", n), func() error { return m.results(ctx, s, n) })
+			if m.Pay != nil {
+				m.step(ctx, s.id, fmt.Sprintf("pay:%d", n), func() error { return m.payNight(ctx, s, n) })
+			}
 			for i, t := range s.teams {
 				if t.channel == 0 {
 					continue

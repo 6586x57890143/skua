@@ -360,5 +360,71 @@ func TestMovedMidNight(t *testing.T) {
 	said, err := fx.act(t, 10, "fair:clue")
 	if want := len(fx.m.caseFor(fx.m.server(guildID), 1, 1).clues); err != nil || strings.Count(said, "**clue ") != want {
 		t.Fatal(said, err)
+func (f *fake) GetGuild(snowflake.ID, bool, ...rest.RequestOpt) (*discord.RestGuild, error) {
+	return &discord.RestGuild{Guild: discord.Guild{OwnerID: 13}}, nil
+}
+
+// A closed night pays everyone who took part by their stall's lights,
+// admins and the owner aside, once, and posts the receipts.
+func TestNightPays(t *testing.T) {
+	fx := newFixture(t)
+	boss := snowflake.ID(60)
+	fx.r.roles = append(fx.r.roles, discord.Role{ID: boss, Name: "admins", Permissions: discord.PermissionAdministrator})
+	fx.people(10, 2, 5, roleOf(0))
+	fx.people(12, 1, 5, roleOf(0), boss)
+	fx.people(13, 1, 5, roleOf(0))
+	fx.people(20, 2, 5, roleOf(1))
+	var calls int
+	var got []Share
+	var left int
+	fx.m.Pay = func(_ context.Context, _ snowflake.ID, night, l int, shares []Share) ([]Paid, bool, error) {
+		calls++
+		if calls > 1 {
+			return nil, true, nil
+		}
+		got, left = shares, l
+		var out []Paid
+		for _, s := range shares {
+			out = append(out, Paid{s.User, s.Weight * 10})
+		}
+		return out, false, nil
+	}
+	fx.dealt(t)
+	fx.clock = opening.Add(time.Minute)
+	fx.keep()
+	cs := fx.m.caseFor(fx.m.server(guildID), 1, 0)
+	for _, u := range []snowflake.ID{10, 11, 12, 13, 20} {
+		if _, err := fx.act(t, u, "fair:clue"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wrong := cs.answer
+	wrong[who] = (wrong[who] + 1) % cs.size
+	if _, err := fx.act(t, 13, fmt.Sprintf("fair:file:1:%s", picks(wrong))); err != nil {
+		t.Fatal(err)
+	}
+	fx.fileAs(t, 10, 12, 1, cs.answer) // the admin countersigns
+	// 20 files for the gingerbread and nobody countersigns: a hand is all
+	// that stall wins.
+	if _, err := fx.act(t, 20, fmt.Sprintf("fair:file:1:%s", picks(cs.answer))); err != nil {
+		t.Fatal(err)
+	}
+	fx.clock = opening.Add(nightLong + time.Minute)
+	fx.keep()
+	fx.later(tick)
+	if calls != 1 || left != Nights {
+		t.Fatalf("paid %d times, %d nights left", calls, left)
+	}
+	// 10 filed; 11 only took a clue; 12 is an admin, 13 the owner.
+	// The stall's lights: the case and three hands, the admin's and the
+	// owner's among them.
+	if len(got) != 2 || got[0].User != 10 || got[0].Weight != int64(caseLights[0]+3*handLights) || got[1].User != 20 || got[1].Weight != handLights {
+		t.Fatalf("%+v", got)
+	}
+	if s := text(fx.r.posts[channelOf(0)]); !strings.Contains(s, "night 1: the pay") || !strings.Contains(s, "<@10> 490 pp") {
+		t.Fatal(s)
+	}
+	if s := text(fx.r.posts[fairCh]); !strings.Contains(s, "**520 pp** from the contest fund to 2 members") {
+		t.Fatal(s)
 	}
 }

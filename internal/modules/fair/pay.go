@@ -1,0 +1,182 @@
+package fair
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
+
+	"github.com/6586x57890143/skua/internal/brand"
+	"github.com/6586x57890143/skua/internal/core"
+)
+
+// The fair's pay: when a night closes, everyone who took part that night
+// is paid out of the contest fund, each weighted by the lights their stall
+// won that night. pp does the paying, under its charter; the fair says who
+// and how much each weighs. Admins play but aren't paid, so what they'd
+// have had goes to everyone else.
+
+// Share is a member's weight in a night's pay.
+type Share struct {
+	User   snowflake.ID
+	Weight int64
+}
+
+// Paid is what a member was paid, in whole pp.
+type Paid struct {
+	User snowflake.ID
+	PP   int64
+}
+
+// Pay pays night out of the contest fund among shares, with left the nights
+// still to pay, this one among them: pp's, wired in main. done is true when
+// the night was paid already.
+type Pay func(ctx context.Context, guild snowflake.ID, night, left int, shares []Share) (paid []Paid, done bool, err error)
+
+// payNight pays night and posts the receipts.
+func (m *Module) payNight(ctx context.Context, s server, night int) error {
+	shares, at, err := m.shares(ctx, s, night)
+	if err != nil {
+		return err
+	}
+	paid, done, err := m.Pay(ctx, s.id, night, Nights-night+1, shares)
+	if err != nil || done {
+		return err
+	}
+	byStall := map[int][]Paid{}
+	var sum int64
+	for _, p := range paid {
+		byStall[at[p.User]] = append(byStall[at[p.User]], p)
+		sum += p.PP
+	}
+	// Paid is paid; a receipt that fails is logged, and pp's ledger holds it.
+	for i, t := range s.teams {
+		ps := byStall[i]
+		if len(ps) == 0 || t.channel == 0 {
+			continue
+		}
+		slices.SortFunc(ps, func(a, b Paid) int { return int(b.PP - a.PP) })
+		var lines []string
+		for _, p := range ps {
+			lines = append(lines, fmt.Sprintf("<@%s> %s pp", p.User, core.Grouped(p.PP)))
+		}
+		if err := m.send(ctx, s.id, t.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d: the pay", night),
+			strings.Join(lines, "\n")+"\n-# out of the contest fund, by the lights the stall won that night")); err != nil {
+			m.log.Warn("fair: a receipt", "guild", s.id, "err", err)
+		}
+	}
+	if err := m.send(ctx, s.id, s.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d: the pay", night),
+		fmt.Sprintf("**%s pp** from the contest fund to %s who took part\n-# each stall's receipts are in its channel", core.Grouped(sum), plural(len(paid), "member", "members")))); err != nil {
+		m.log.Warn("fair: the pay", "guild", s.id, "err", err)
+	}
+	return nil
+}
+
+// shares is who took part on night and what each weighs, their stall's
+// lights that night, and each one's stall. Admins, whoever left and
+// whoever was taken out aren't paid.
+func (m *Module) shares(ctx context.Context, s server, night int) ([]Share, map[snowflake.ID]int, error) {
+	players, err := tookPartAll(ctx, m.db, s.id, night)
+	if err != nil || len(players) == 0 {
+		return nil, nil, err
+	}
+	lights, err := nightLights(ctx, m.db, s.id, night)
+	if err != nil {
+		return nil, nil, err
+	}
+	places, err := loadPlaced(ctx, m.db, s.id)
+	if err != nil {
+		return nil, nil, err
+	}
+	admins, err := m.admins(ctx, s.id)
+	if err != nil {
+		return nil, nil, err
+	}
+	var out []Share
+	at := map[snowflake.ID]int{}
+	for _, user := range players {
+		p, ok := places[user]
+		if !ok || p.out || p.gone || admins[user] || lights[p.stall] <= 0 {
+			continue
+		}
+		out = append(out, Share{User: user, Weight: int64(lights[p.stall])})
+		at[user] = p.stall
+	}
+	return out, at, nil
+}
+
+// nightLights is every stall's lights won on night.
+func nightLights(ctx context.Context, db DB, guild snowflake.ID, night int) (out [Stalls]int, err error) {
+	rows, err := db.Query(ctx, `select stall, sum(lights) from fair_light where guild_id = $1 and night = $2 group by stall`, int64(guild), night)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var at, n int
+		if err := rows.Scan(&at, &n); err != nil {
+			return out, err
+		}
+		if at >= 0 && at < Stalls {
+			out[at] = n
+		}
+	}
+	return out, rows.Err()
+}
+
+// admins is who in guild is an admin as skua's router has it: its owner,
+// and anyone with a role that grants administrator.
+func (m *Module) admins(ctx context.Context, guild snowflake.ID) (map[snowflake.ID]bool, error) {
+	r, _ := m.client()
+	if r == nil {
+		return nil, errBooting
+	}
+	g, err := r.GetGuild(guild, false, rest.WithCtx(ctx))
+	if err != nil {
+		return nil, err
+	}
+	roles, err := r.GetRoles(guild, rest.WithCtx(ctx))
+	if err != nil {
+		return nil, err
+	}
+	top := map[snowflake.ID]bool{}
+	for _, role := range roles {
+		if role.Permissions.Has(discord.PermissionAdministrator) {
+			top[role.ID] = true
+		}
+	}
+	members, err := m.everyone(ctx, guild)
+	if err != nil {
+		return nil, err
+	}
+	out := map[snowflake.ID]bool{g.OwnerID: true}
+	for _, mem := range members {
+		if top[guild] || slices.ContainsFunc(mem.RoleIDs, func(r snowflake.ID) bool { return top[r] }) {
+			out[mem.User.ID] = true
+		}
+	}
+	return out, nil
+}
+
+// tookPartAll is everyone who took a clue on night and did something more.
+func tookPartAll(ctx context.Context, db DB, guild snowflake.ID, night int) ([]snowflake.ID, error) {
+	rows, err := db.Query(ctx, `select user_id from fair_deed where guild_id = $1 and night = $2 group by user_id
+		having bool_or(kind = 'clue') and bool_or(kind <> 'clue') order by user_id`, int64(guild), night)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []snowflake.ID
+	for rows.Next() {
+		var u int64
+		if err := rows.Scan(&u); err != nil {
+			return nil, err
+		}
+		out = append(out, snowflake.ID(u))
+	}
+	return out, rows.Err()
+}

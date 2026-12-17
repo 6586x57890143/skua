@@ -392,7 +392,8 @@ func run(log *slog.Logger) error {
 		}
 	}
 	// fair deals its teams from who /pp's ledger has been about, so it
-	// needs the database too.
+	// needs the database too, and pays out of /pp's contest fund.
+	var pot *pp.Module
 	if purgeDB != nil {
 		if fr, err := fair.New(ctx, log, g, purgeDB, func(ctx context.Context, guild snowflake.ID) (map[snowflake.ID]int, error) {
 			return pp.Regulars(ctx, purgeDB, guild, time.Now())
@@ -408,13 +409,27 @@ func run(log *slog.Logger) error {
 				}
 				return nil
 			}
+			fr.Pay = func(ctx context.Context, guild snowflake.ID, night, left int, shares []fair.Share) ([]fair.Paid, bool, error) {
+				if pot == nil {
+					return nil, false, errors.New("fair: pp is off")
+				}
+				in := make([]pp.FairShare, len(shares))
+				for i, sh := range shares {
+					in[i] = pp.FairShare{User: sh.User, Weight: sh.Weight}
+				}
+				got, done, err := pot.PayFair(ctx, guild, night, left, in)
+				out := make([]fair.Paid, len(got))
+				for i, p := range got {
+					out[i] = fair.Paid{User: p.User, PP: p.PP}
+				}
+				return out, done, err
+			}
 			all = append(all, fr)
 		}
 	}
 	// /pp keeps every member's standing in the database, so it runs only
 	// with one. Its daily pools are seeded from the token, a secret skua
 	// already holds, so a member can't work out their cap from the source.
-	var pot *pp.Module
 	if purgeDB != nil {
 		sum := sha256.Sum256([]byte("pp:" + token))
 		pot, err = pp.New(ctx, log, purgeDB, binary.BigEndian.Uint64(sum[:8]), func(g snowflake.ID) (snowflake.ID, string) {

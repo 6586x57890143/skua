@@ -51,6 +51,8 @@ type Module struct {
 	Admin func(discord.Interaction) bool
 	// Portraits draws the suspects in a case's clues.
 	Portraits Portraits
+	// Pay pays each night out of the contest fund; nil pays nothing.
+	Pay Pay
 
 	mu      sync.Mutex
 	on      func(snowflake.ID) bool
@@ -118,6 +120,7 @@ func (*Module) Help() core.Help {
 		About: "from the longest night to new year's morning the pot square holds a fair, and each of its nine stalls is a team with a role and a channel of its own. she deals everyone who's been about on three of the last fourteen days a stall, at random and evenly, and keeps dealing as more people turn up. whoever an admin put on a team by hand stays there, and nobody she dealt is moved.\n\n" +
 			"a stall's score is its lights, and the ladder is the square itself: the more lights a team has, the brighter its stall. talking and sitting in voice never earn any. they come from what a team does together.\n\n" +
 			"every night but christmas each stall gets a case of its own: something went missing, and one of a few birds took it. each member takes a clue only they can see, so the team has to pool them. one files an answer and another countersigns it, with three tries a night, and the first right one is worth the most. a second clue each opens after six hours and the whole deck after eighteen, so a small team gets there too. from the sixth night everything counts half again.\n\n" +
+			"when a night closes, everyone who took part is paid pp out of the contest fund, more for a stall that won more lights that night, until the fund runs out on the last night. it's at most a pot day a night, it counts toward the season's grants, and admins play for the lights alone.\n\n" +
 			"**/fair stall** is your team, **/fair ladder** is how the stalls stand. an admin running a game of their own gives a team lights with **/fair award**, up to 20 a stall a night, posted with the reason and never to their own team",
 	}
 }
