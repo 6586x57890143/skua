@@ -41,6 +41,7 @@ import (
 	"github.com/6586x57890143/skua/internal/modules/astro"
 	"github.com/6586x57890143/skua/internal/modules/bird"
 	"github.com/6586x57890143/skua/internal/modules/check"
+	"github.com/6586x57890143/skua/internal/modules/fair"
 	"github.com/6586x57890143/skua/internal/modules/fix"
 	"github.com/6586x57890143/skua/internal/modules/forever"
 	"github.com/6586x57890143/skua/internal/modules/games"
@@ -158,6 +159,7 @@ func run(log *slog.Logger) error {
 	toggles.OptIn(fix.Name)
 	toggles.OptIn(forever.Name)
 	toggles.OptIn(lovebird.Name)
+	toggles.OptIn(fair.Name)
 	pacer := pace.New(func(guild snowflake.ID) bool { return toggles.On(guild, pace.Name) })
 	// check answers cygnet from purge's index, so purge exists before the
 	// link too, and a server opts in to it.
@@ -386,6 +388,18 @@ func run(log *slog.Logger) error {
 		} else {
 			mq.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
 			all = append(all, mq)
+		}
+	}
+	// fair deals its teams from who /pp's ledger has been about, so it
+	// needs the database too.
+	if purgeDB != nil {
+		if fr, err := fair.New(ctx, log, g, purgeDB, func(ctx context.Context, guild snowflake.ID) (map[snowflake.ID]int, error) {
+			return pp.Regulars(ctx, purgeDB, guild, time.Now())
+		}); err != nil {
+			log.Error("fair is off: it couldn't load", "err", err)
+		} else {
+			fr.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
+			all = append(all, fr)
 		}
 	}
 	// /pp keeps every member's standing in the database, so it runs only
