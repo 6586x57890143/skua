@@ -34,6 +34,11 @@ func (m *Module) clock(ctx context.Context, s server) {
 		}
 		open, shut := s.opensAt(n), s.closesAt(n)
 		if !now.Before(open) && now.Before(shut) {
+			// Drawn here, off any interaction's clock: after a restart the
+			// first press would otherwise wait on it.
+			for i := range Stalls {
+				m.caseFor(s, n, i)
+			}
 			m.step(ctx, s.id, "seal", func() error { return m.seal(ctx, s) })
 			for i, t := range s.teams {
 				if t.channel == 0 {
@@ -106,7 +111,7 @@ func (m *Module) results(ctx context.Context, s server, night int) error {
 		var how string
 		switch {
 		case solved:
-			how = fmt.Sprintf("solved it on the %s try, %s", ordinal(used), lit(boost(caseLights[used-1], night)))
+			how = fmt.Sprintf("solved it on the %s try, %s", ordinal(used), lit(boost(caseWorth(used), night)))
 		case used > 0:
 			how = plural(used, "try", "tries") + ", not solved"
 		default:

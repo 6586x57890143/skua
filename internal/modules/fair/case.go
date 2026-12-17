@@ -15,6 +15,7 @@ import (
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/6586x57890143/skua/internal/brand"
 	"github.com/6586x57890143/skua/internal/core"
@@ -42,6 +43,14 @@ const (
 
 // caseLights is a solved case's worth by the try it took.
 var caseLights = [tries]int{40, 25, 10}
+
+// caseWorth is a case solved on try, nothing past the last.
+func caseWorth(try int) int {
+	if try < 1 || try > tries {
+		return 0
+	}
+	return caseLights[try-1]
+}
 
 const (
 	kindCase = "case"
@@ -195,7 +204,10 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	if err != nil {
 		return err
 	}
-	const name = "clue.webp"
+	name := "clue.jpg"
+	if bytes.HasPrefix(pic, []byte("RIFF")) {
+		name = "clue.webp"
+	}
 	alt := c.cast.tell(c.clues[show])
 	gallery := discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
 	card := brand.Card(brand.ColorNotice, Name, fmt.Sprintf("your clues, night %d", night), body, gallery)
@@ -207,7 +219,7 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 func (m *Module) deal(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID, size, due int) (mine, fresh []int, err error) {
 	m.signing.Lock()
 	defer m.signing.Unlock()
-	mine, err = held(ctx, m.db, guild, night, user)
+	mine, err = held(ctx, m.db, guild, night, at, user)
 	if err != nil || len(mine) >= due {
 		return mine, nil, err
 	}
@@ -469,14 +481,18 @@ func (m *Module) sign(ctx context.Context, e *events.ComponentInteractionCreate,
 	}
 	var right int
 	if err == nil && f.signer == 0 {
-		f.try, f.signer = used+1, user
-		right = c.right(f.answer)
-		err = signFiling(ctx, m.db, fid, user, f.try, right)
-		if err == nil && right == len(f.answer) {
-			_, err = award(ctx, m.db, guild, light{night: night, stall: at, user: f.user, kind: kindCase, lights: boost(caseLights[f.try-1], night), key: fmt.Sprintf("case:%d:%d", night, at)}, math.MaxInt32)
+		var mine bool
+		f.try, f.signer, right = used+1, user, c.right(f.answer)
+		if mine, err = signFiling(ctx, m.db, fid, user, f.try, right); err == nil && !mine {
+			err = core.Tell("another answer was countersigned at the same moment. press it again")
 		}
 	} else if err == nil {
 		right = f.right
+	}
+	// Given again whenever a right one is pressed: its key makes it once,
+	// and a try whose lights failed to land gets them on the next press.
+	if err == nil && right == len(f.answer) {
+		_, err = award(ctx, m.db, guild, light{night: night, stall: at, user: f.user, kind: kindCase, lights: boost(caseWorth(f.try), night), key: fmt.Sprintf("case:%d:%d", night, at)}, math.MaxInt32)
 	}
 	m.signing.Unlock()
 	if err != nil {
@@ -497,7 +513,7 @@ func (m *Module) sign(ctx context.Context, e *events.ComponentInteractionCreate,
 func signedCard(c theCase, f filing, right int) discord.ContainerComponent {
 	body := fmt.Sprintf("<@%s> filed **%s**, <@%s> countersigned\n", f.user, c.cast.answer(f.answer), f.signer)
 	if right == len(f.answer) {
-		return brand.Card(brand.ColorOK, Name, "solved", body+fmt.Sprintf("✓ all four right on the %s try: **%s**", ordinal(f.try), lit(boost(caseLights[f.try-1], f.night))))
+		return brand.Card(brand.ColorOK, Name, "solved", body+fmt.Sprintf("✓ all four right on the %s try: **%s**", ordinal(f.try), lit(boost(caseWorth(f.try), f.night))))
 	}
 	body += fmt.Sprintf("**right** %d of 4\n-# ", right)
 	if left := tries - f.try; left > 0 {
@@ -511,7 +527,7 @@ func signedCard(c theCase, f filing, right int) discord.ContainerComponent {
 // hand pays user for taking part on night, once they've taken a clue and
 // done something more, while the stall has hands left to pay.
 func (m *Module) hand(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID) {
-	ok, err := tookPart(ctx, m.db, guild, night, user)
+	ok, err := tookPart(ctx, m.db, guild, night, at, user)
 	if err == nil && ok {
 		m.awards.Lock()
 		var given bool
@@ -566,9 +582,10 @@ func addDeed(ctx context.Context, db DB, guild snowflake.ID, night, stall int, u
 	return err
 }
 
-// held is the clues user took on night, in the order they took them.
-func held(ctx context.Context, db DB, guild snowflake.ID, night int, user snowflake.ID) ([]int, error) {
-	rows, err := db.Query(ctx, `select n from fair_deed where guild_id = $1 and night = $2 and user_id = $3 and kind = 'clue' order by at, n`, int64(guild), night, int64(user))
+// held is the clues user took at stall on night, in the order they took
+// them: someone moved mid-night starts the new stall's deck afresh.
+func held(ctx context.Context, db DB, guild snowflake.ID, night, stall int, user snowflake.ID) ([]int, error) {
+	rows, err := db.Query(ctx, `select n from fair_deed where guild_id = $1 and night = $2 and user_id = $3 and stall = $4 and kind = 'clue' order by at, n`, int64(guild), night, int64(user), stall)
 	if err != nil {
 		return nil, err
 	}
@@ -593,11 +610,12 @@ func holders(ctx context.Context, db DB, guild snowflake.ID, night, stall int) (
 	return out, rows.Err()
 }
 
-// tookPart is whether user took a clue on night and did something more.
-func tookPart(ctx context.Context, db DB, guild snowflake.ID, night int, user snowflake.ID) (bool, error) {
+// tookPart is whether user took a clue at stall on night and did
+// something more there.
+func tookPart(ctx context.Context, db DB, guild snowflake.ID, night, stall int, user snowflake.ID) (bool, error) {
 	var ok bool
-	err := db.QueryRow(ctx, `select coalesce(bool_or(kind = 'clue') and bool_or(kind <> 'clue'), false) from fair_deed where guild_id = $1 and night = $2 and user_id = $3`,
-		int64(guild), night, int64(user)).Scan(&ok)
+	err := db.QueryRow(ctx, `select coalesce(bool_or(kind = 'clue') and bool_or(kind <> 'clue'), false) from fair_deed where guild_id = $1 and night = $2 and user_id = $3 and stall = $4`,
+		int64(guild), night, int64(user), stall).Scan(&ok)
 	return ok, err
 }
 
@@ -636,9 +654,15 @@ func loadFiling(ctx context.Context, db DB, guild snowflake.ID, fid int64) (fili
 	return f, nil
 }
 
-func signFiling(ctx context.Context, db DB, fid int64, signer snowflake.ID, try, right int) error {
-	_, err := db.Exec(ctx, `update fair_filing set signer = $2, try = $3, right_n = $4 where id = $1 and signer = 0`, fid, int64(signer), try, right)
-	return err
+// signFiling countersigns a filing as try: false when it was already, or
+// another of the stall's took that try first, which the database refuses
+// whichever skua asks.
+func signFiling(ctx context.Context, db DB, fid int64, signer snowflake.ID, try, right int) (bool, error) {
+	tag, err := db.Exec(ctx, `update fair_filing set signer = $2, try = $3, right_n = $4 where id = $1 and signer = 0`, fid, int64(signer), try, right)
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "23505" {
+		return false, nil
+	}
+	return tag.RowsAffected() == 1, err
 }
 
 // triesUsed is how many tries a stall used on night, and whether one was

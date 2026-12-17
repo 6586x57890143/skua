@@ -305,3 +305,60 @@ func TestCaseIsDrawnAgain(t *testing.T) {
 		t.Fatal("two stalls, one case")
 	}
 }
+
+// The database holds a stall to one countersignature a try, whichever skua
+// asks, and a right answer whose lights were lost gets them on the next
+// press.
+func TestTriesHold(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(10, 3, 5, roleOf(0))
+	fx.dealt(t)
+	fx.clock = opening.Add(time.Minute)
+	fx.keep()
+	ctx := context.Background()
+	cs := fx.m.caseFor(fx.m.server(guildID), 1, 0)
+	one, _ := fileAnswer(ctx, fx.db, guildID, 1, 0, 10, picks(cs.answer))
+	two, _ := fileAnswer(ctx, fx.db, guildID, 1, 0, 11, picks(cs.answer))
+	if ok, err := signFiling(ctx, fx.db, one, 12, 1, 4); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if ok, err := signFiling(ctx, fx.db, two, 12, 1, 4); ok || err != nil {
+		t.Fatal("two first tries", ok, err)
+	}
+	if ok, _ := signFiling(ctx, fx.db, one, 11, 2, 4); ok {
+		t.Fatal("countersigned twice")
+	}
+	if caseWorth(0) != 0 || caseWorth(tries+1) != 0 || caseWorth(1) != caseLights[0] {
+		t.Fatal("worth")
+	}
+	// The first was right but its lights never landed: pressing it again
+	// gives them, once.
+	if said, err := fx.act(t, 12, fmt.Sprintf("fair:sign:%d", one)); err != nil || !strings.Contains(said, "solved") {
+		t.Fatal(said, err)
+	}
+	if _, err := fx.act(t, 12, fmt.Sprintf("fair:sign:%d", one)); err != nil {
+		t.Fatal(err)
+	}
+	if sum, _ := totals(ctx, fx.db, guildID); sum[0] != caseLights[0] {
+		t.Fatal(sum)
+	}
+}
+
+// Someone moved to another stall mid-night takes clues from its deck.
+func TestMovedMidNight(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(10, 1, 5, roleOf(0))
+	fx.people(11, 1, 5, roleOf(1))
+	fx.dealt(t)
+	fx.clock = opening.Add(deckAfter + time.Minute)
+	fx.keep()
+	if said, _ := fx.act(t, 10, "fair:clue"); strings.Count(said, "**clue ") != len(fx.m.caseFor(fx.m.server(guildID), 1, 0).clues) {
+		t.Fatal(said)
+	}
+	fx.r.members[10].RoleIDs = []snowflake.ID{roleOf(1)}
+	fx.later(sweepEvery)
+	said, err := fx.act(t, 10, "fair:clue")
+	if want := len(fx.m.caseFor(fx.m.server(guildID), 1, 1).clues); err != nil || strings.Count(said, "**clue ") != want {
+		t.Fatal(said, err)
+	}
+}

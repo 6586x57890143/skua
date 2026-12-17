@@ -242,6 +242,11 @@ func (m *Module) OnEvent(ev bot.Event) {
 				delete(m.done, k)
 			}
 		}
+		for k := range m.cases {
+			if k.guild == e.GuildID {
+				delete(m.cases, k)
+			}
+		}
 		m.mu.Unlock()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

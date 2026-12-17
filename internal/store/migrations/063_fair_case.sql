@@ -29,6 +29,8 @@ create table fair_filing (
 	at        timestamptz not null default now()
 );
 create index fair_filing_night on fair_filing (guild_id, night, stall);
+-- A stall's tries are one each, whichever skua countersigns.
+create unique index fair_filing_try on fair_filing (guild_id, night, stall, try) where signer <> 0;
 
 -- The clock's steps, each claimed once: a night opened, a night closed.
 create table fair_step (
