@@ -360,6 +360,9 @@ func TestMovedMidNight(t *testing.T) {
 	said, err := fx.act(t, 10, "fair:clue")
 	if want := len(fx.m.caseFor(fx.m.server(guildID), 1, 1).clues); err != nil || strings.Count(said, "**clue ") != want {
 		t.Fatal(said, err)
+	}
+}
+
 func (f *fake) GetGuild(snowflake.ID, bool, ...rest.RequestOpt) (*discord.RestGuild, error) {
 	return &discord.RestGuild{Guild: discord.Guild{OwnerID: 13}}, nil
 }

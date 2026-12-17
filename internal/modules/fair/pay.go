@@ -98,13 +98,17 @@ func (m *Module) shares(ctx context.Context, s server, night int) ([]Share, map[
 	}
 	var out []Share
 	at := map[snowflake.ID]int{}
-	for _, user := range players {
-		p, ok := places[user]
-		if !ok || p.out || p.gone || admins[user] || lights[p.stall] <= 0 {
+	for _, pl := range players {
+		p, ok := places[pl.user]
+		if !ok || p.out || p.gone || admins[pl.user] || lights[pl.stall] <= 0 {
 			continue
 		}
-		out = append(out, Share{User: user, Weight: int64(lights[p.stall])})
-		at[user] = p.stall
+		// Moved mid-night and played at both: the first stall's is enough.
+		if _, twice := at[pl.user]; twice {
+			continue
+		}
+		out = append(out, Share{User: pl.user, Weight: int64(lights[pl.stall])})
+		at[pl.user] = pl.stall
 	}
 	return out, at, nil
 }
@@ -162,21 +166,29 @@ func (m *Module) admins(ctx context.Context, guild snowflake.ID) (map[snowflake.
 	return out, nil
 }
 
-// tookPartAll is everyone who took a clue on night and did something more.
-func tookPartAll(ctx context.Context, db DB, guild snowflake.ID, night int) ([]snowflake.ID, error) {
-	rows, err := db.Query(ctx, `select user_id from fair_deed where guild_id = $1 and night = $2 group by user_id
-		having bool_or(kind = 'clue') and bool_or(kind <> 'clue') order by user_id`, int64(guild), night)
+// player is someone who took part on a night, and at which stall.
+type player struct {
+	user  snowflake.ID
+	stall int
+}
+
+// tookPartAll is everyone who took a clue at a stall on night and did
+// something more there.
+func tookPartAll(ctx context.Context, db DB, guild snowflake.ID, night int) ([]player, error) {
+	rows, err := db.Query(ctx, `select user_id, stall from fair_deed where guild_id = $1 and night = $2 group by user_id, stall
+		having bool_or(kind = 'clue') and bool_or(kind <> 'clue') order by user_id, min(at)`, int64(guild), night)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []snowflake.ID
+	var out []player
 	for rows.Next() {
 		var u int64
-		if err := rows.Scan(&u); err != nil {
+		var at int
+		if err := rows.Scan(&u, &at); err != nil {
 			return nil, err
 		}
-		out = append(out, snowflake.ID(u))
+		out = append(out, player{snowflake.ID(u), at})
 	}
 	return out, rows.Err()
 }
