@@ -188,7 +188,7 @@ func (m *Module) prankAt(e *events.ComponentInteractionCreate, args []string) er
 		CustomID: fmt.Sprintf("%s:prank:%d", id, to),
 		Title:    "a prank on the " + stalls[to].name,
 		Components: []discord.LayoutComponent{
-			discord.NewLabel("the prank", discord.NewStringSelectMenu("kind", "what to do", opts...)),
+			discord.NewLabel("the prank", discord.NewStringSelectMenu("kind", "what to do", opts...).WithRequired(true)),
 			discord.NewLabel("a note, if you like", discord.TextInputComponent{
 				CustomID: "note", Style: discord.TextInputStyleShort, MaxLength: prankNoteAt, Placeholder: "they'll see it with your team's name",
 			}),
@@ -203,8 +203,11 @@ func (m *Module) prank(ctx context.Context, e *events.ModalSubmitInteractionCrea
 	}
 	to, err := strconv.Atoi(args[0])
 	kinds := e.Data.StringValues("kind")
-	if err != nil || to < 0 || to >= Stalls || len(kinds) != 1 {
+	if err != nil || to < 0 || to >= Stalls {
 		return errOld
+	}
+	if len(kinds) != 1 {
+		return core.Tell("pick a prank first")
 	}
 	kind, err := strconv.Atoi(kinds[0])
 	if err != nil || kind < 0 || kind >= len(pranks) {
