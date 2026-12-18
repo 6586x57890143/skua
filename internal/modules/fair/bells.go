@@ -231,7 +231,7 @@ func (m *Module) ring(ctx context.Context, s server, night, round int) error {
 		worth[i] = strconv.Itoa(n)
 	}
 	card := brand.Card(brand.ColorNotice, Name, title, fmt.Sprintf("%s everyone at a stall answers, and the stall's answer is the middle of theirs. the three nearest win %s lights\n-# it closes <t:%d:R>", question(night), strings.Join(worth, ", "), end.Unix()),
-		gallery, discord.NewActionRow(discord.NewPrimaryButton("answer", fmt.Sprintf("%s:bell:%d:%d", id, night, round))))
+		gallery, discord.NewActionRow(withEmoji(discord.NewPrimaryButton("answer", fmt.Sprintf("%s:bell:%d:%d", id, night, round)), "pp_bell")))
 	return m.sendFile(ctx, s.id, s.channel, card, discord.NewFile(name, alt, bytes.NewReader(pic)))
 }
 

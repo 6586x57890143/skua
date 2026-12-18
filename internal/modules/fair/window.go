@@ -114,9 +114,9 @@ func (m *Module) christmasMember(ctx context.Context, guild, user snowflake.ID) 
 
 // christmasRow is christmas night's buttons.
 func christmasRow(s server, now time.Time) discord.ActionRowComponent {
-	row := discord.NewActionRow(discord.NewPrimaryButton("open your present", id+":present"))
+	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("open your present", id+":present"), "fair_present"))
 	if now.Before(s.dressBy()) {
-		row = row.AddComponents(discord.NewSecondaryButton("dress the window", id+":dress"))
+		row = row.AddComponents(withEmoji(discord.NewSecondaryButton("dress the window", id+":dress"), "fair_window"))
 	}
 	return row
 }

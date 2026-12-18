@@ -362,7 +362,7 @@ func (m *Module) ladderCard(ctx context.Context, s server, tab string) (discord.
 	if top := standings(sum)[0]; top.lights > 0 && !s.over(m.now()) {
 		news += fmt.Sprintf("\n**leading** the %s, %d lights", stalls[top.stall].name, top.lights)
 	}
-	row := discord.NewActionRow(discord.NewPrimaryButton("my stall", id+":mine"), discord.NewSecondaryButton("how it works", id+":rules"))
+	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("my stall", id+":mine"), "fair_light"), withEmoji(discord.NewSecondaryButton("how it works", id+":rules"), "mod_help"))
 	return brand.Card(brand.ColorNotice, Name, "the midwinter fair", news, pics, row),
 		discord.NewFile(name, alt, bytes.NewReader(pic)), nil
 }
@@ -402,6 +402,7 @@ func (s server) news(now time.Time) (string, time.Time) {
 	if n == finale {
 		head = fmt.Sprintf("**%s**\n**ends** <t:%d:R>", nightSays[n], s.ends().Unix())
 	}
+	head += s.carolLine(now)
 	at, long, _ := rounds(n)
 	for _, d := range at {
 		start := s.opensAt(n).Add(d)
@@ -440,7 +441,8 @@ func (m *Module) hang(ctx context.Context, guild snowflake.ID) error {
 	tab := s.when(now)
 	// The card says when the bells ring next, so a ring's turn is a change.
 	_, ring := s.news(now)
-	face := fmt.Sprint(tab, ring.Unix())
+	carol, _ := s.nextCarol(now)
+	face := fmt.Sprint(tab, ring.Unix(), now.Before(ring), carol.Unix(), now.Before(carol))
 	m.mu.Lock()
 	was, up := m.hung[guild]
 	if m.rest == nil || s.channel == 0 || up && (now.Sub(was.at) < ladderEvery || !m.stale[guild] && was.tab == face) {

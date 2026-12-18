@@ -85,6 +85,10 @@ const (
 	// FairRole is one stall role given or taken by the midwinter fair. Its own
 	// budget, so the first deal can't spend the one liveries are worn on.
 	FairRole
+	// FairGame is one post or edit of the fair's small games: a carol, a
+	// cracker, a parcel. Its own budget, so a stall pulling crackers can't
+	// starve a night's case or the server's alerts.
+	FairGame
 	opCount
 )
 
@@ -139,6 +143,9 @@ var caps = [opCount]int64{
 	VoteEdit: 360,
 	// The first deal is a few hundred at once; after it, a handful a day.
 	FairRole: 900,
+	// Nine stalls' crackers, tags and parcels, and the carols: about two
+	// hundred a night, most in its busy evening hours.
+	FairGame: 300,
 }
 
 const (
