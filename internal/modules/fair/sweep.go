@@ -29,7 +29,8 @@ const (
 	memberPage = 1000
 )
 
-// run keeps every dealt fair until ctx ends: its teams and its ladder.
+// run keeps every fair until ctx ends: a dealt one's teams, and the
+// ladder, which counts down to the opening before the deal.
 func (m *Module) run(ctx context.Context) {
 	t := time.NewTicker(tick)
 	defer t.Stop()
@@ -43,12 +44,13 @@ func (m *Module) run(ctx context.Context) {
 	}
 }
 
-// turn starts a turn in every dealt server not still busy with its last.
+// turn starts a turn in every server with a ladder or teams, not still
+// busy with its last.
 func (m *Module) turn(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for g, s := range m.servers {
-		if !s.dealt || !m.on(g) || m.keeping[g] {
+		if !s.dealt && s.channel == 0 || !m.on(g) || m.keeping[g] {
 			continue
 		}
 		m.keeping[g] = true
@@ -69,7 +71,7 @@ func (m *Module) keep(ctx context.Context, s server) {
 	defer cancel()
 	now := m.now()
 	m.mu.Lock()
-	due := !now.Before(m.next[s.id]) && !s.over(now)
+	due := s.dealt && !now.Before(m.next[s.id]) && !s.over(now)
 	m.mu.Unlock()
 	if due {
 		owed, trouble, err := m.sweep(ctx, s.id)
