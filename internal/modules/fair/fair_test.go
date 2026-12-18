@@ -98,12 +98,23 @@ type fake struct {
 	failEdit  error
 	// history is each channel's last messages, newest first.
 	history map[snowflake.ID][]discord.Message
+	deleted map[snowflake.ID]bool
 }
 
 func (f *fake) GetMessages(ch, _, _, _ snowflake.ID, _ int, _ ...rest.RequestOpt) ([]discord.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.history[ch], nil
+}
+
+func (f *fake) DeleteMessage(_, msg snowflake.ID, _ ...rest.RequestOpt) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deleted == nil {
+		f.deleted = map[snowflake.ID]bool{}
+	}
+	f.deleted[msg] = true
+	return nil
 }
 
 func (f *fake) GetMembers(_ snowflake.ID, limit int, after snowflake.ID, _ ...rest.RequestOpt) ([]discord.Member, error) {
@@ -607,7 +618,7 @@ func TestOldGreetingsAreFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	fx.wire(m)
-	edits, again, told := fx.r.edits, len(fx.r.posts[channelOf(1)]), len(fx.r.posts[callsCh])
+	edits, again, told := fx.r.edits, len(noPranks(fx.r.posts[channelOf(1)])), len(fx.r.posts[callsCh])
 	fx.keep()
 	u := fx.r.edited[2]
 	if fx.r.edits != edits+2 || u.Components == nil || !strings.Contains(coretest.Text("", *u.Components), "welcome to team **candy canes**") {
@@ -618,8 +629,8 @@ func TestOldGreetingsAreFound(t *testing.T) {
 	}
 	// A team whose greeting can't be found gets it again; the server's
 	// channel doesn't.
-	if len(fx.r.posts[channelOf(1)]) != again+1 || len(fx.r.posts[callsCh]) != told {
-		t.Fatal("greeted again:", len(fx.r.posts[channelOf(1)])-again, len(fx.r.posts[callsCh])-told)
+	if len(noPranks(fx.r.posts[channelOf(1)])) != again+1 || len(fx.r.posts[callsCh]) != told {
+		t.Fatal("greeted again:", len(noPranks(fx.r.posts[channelOf(1)]))-again, len(fx.r.posts[callsCh])-told)
 	}
 	if _, msg, err := loadPost(context.Background(), fx.db, guildID, greetKey(1)); err != nil || msg == 0 {
 		t.Fatal("a greeting sent again isn't kept", msg, err)

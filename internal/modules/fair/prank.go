@@ -10,11 +10,13 @@ import (
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/6586x57890143/skua/internal/brand"
 	"github.com/6586x57890143/skua/internal/core"
+	"github.com/6586x57890143/skua/internal/guard"
 )
 
 // Mischief: from the teams being picked until the fair opens, teams prank
@@ -118,6 +120,48 @@ func mischiefCard(s server, stall int) discord.ContainerComponent {
 func mischiefCall(s server) discord.ContainerComponent {
 	return brand.Card(brand.ColorNotice, Name, "prank the other teams",
 		fmt.Sprintf("until the fair opens <t:%d:R>, the teams can prank each other. press **pull a prank** in your team channel to start one. nothing scores, but skua keeps count and names the most mischievous team when the fair opens", s.opens.Unix()))
+}
+
+// bumpEvery is how often a team's prank card is moved back to the bottom
+// of its channel, when someone has written under it.
+const bumpEvery = 7 * time.Minute
+
+// bumpMischief posts a team's prank card again at the bottom of its channel
+// and takes the old one down, once it has been talked over.
+func (m *Module) bumpMischief(ctx context.Context, s server, i int, now time.Time) {
+	ch := s.teams[i].channel
+	m.mu.Lock()
+	due := now.Sub(m.bumped[ch]) >= bumpEvery
+	if due {
+		m.bumped[ch] = now
+	}
+	m.mu.Unlock()
+	if !due {
+		return
+	}
+	_, old, err := loadPost(ctx, m.db, s.id, mischiefKey(i))
+	r, _ := m.client()
+	if err != nil || old == 0 || r == nil {
+		return
+	}
+	last, err := r.GetMessages(ch, 0, 0, 0, 1, rest.WithCtx(ctx))
+	if err != nil || len(last) == 0 || last[0].ID == old {
+		return
+	}
+	msg, err := m.sendID(ctx, s.id, ch, mischiefCard(s, i))
+	if err != nil {
+		m.log.Warn("fair: moving a mischief card down", "guild", s.id, "err", err)
+		return
+	}
+	if err := savePost(ctx, m.db, s.id, mischiefKey(i), ch, msg); err != nil {
+		m.log.Warn("fair: keeping a mischief card", "guild", s.id, "err", err)
+		return
+	}
+	if err := m.guard.Allow(s.id, guard.FairGame); err != nil {
+		return
+	}
+	err = r.DeleteMessage(ch, old, rest.WithCtx(ctx))
+	m.guard.Done(s.id, err)
 }
 
 // prankWho is whoever pressed, on their team, while the mischief is on.
@@ -497,6 +541,7 @@ func (m *Module) mischiefClock(ctx context.Context, s server, now time.Time) {
 				}
 				return nil
 			})
+			m.bumpMischief(ctx, s, i, now)
 		}
 		if s.calls != 0 && s.greeted&(1<<Stalls) != 0 {
 			m.step(ctx, s.id, "mischiefcall", func() error { return m.send(ctx, s.id, s.calls, mischiefCall(s)) })

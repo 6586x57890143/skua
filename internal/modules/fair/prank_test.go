@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/disgoorg/disgo/bot"
 	"github.com/disgoorg/disgo/discord"
@@ -166,4 +167,36 @@ func noPranks(posts []discord.MessageCreate) (out []discord.MessageCreate) {
 		}
 	}
 	return out
+}
+
+// A prank card talked over is posted again at the bottom, the old one taken
+// down, and one nobody wrote under stays where it is.
+func TestPrankCardStaysDown(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(10, 18, 5)
+	fx.dealt(t)
+	fx.keep()
+	ch := channelOf(1)
+	_, first, err := loadPost(context.Background(), fx.db, guildID, mischiefKey(1))
+	if err != nil || first == 0 {
+		t.Fatal("no card", err)
+	}
+	cards := func() int { return strings.Count(text(fx.r.posts[ch]), "prank the other teams") }
+	fx.r.history = map[snowflake.ID][]discord.Message{ch: {{ID: first}}}
+	fx.later(bumpEvery)
+	if n := cards(); n != 1 {
+		t.Fatalf("%d cards with nothing under the first", n)
+	}
+	fx.r.mu.Lock()
+	fx.r.history[ch] = []discord.Message{{ID: first + 500}}
+	fx.r.mu.Unlock()
+	fx.later(time.Minute)
+	if n := cards(); n != 1 {
+		t.Fatalf("moved down %d times within %s", n-1, bumpEvery)
+	}
+	fx.later(bumpEvery)
+	_, now, _ := loadPost(context.Background(), fx.db, guildID, mischiefKey(1))
+	if n := cards(); n != 2 || now == first || !fx.r.deleted[first] {
+		t.Fatalf("%d cards, kept %d, old one deleted: %v", n, now, fx.r.deleted[first])
+	}
 }
