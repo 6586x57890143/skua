@@ -785,7 +785,7 @@ func holders(ctx context.Context, db DB, guild snowflake.ID, night, stall int) (
 // something more there.
 func tookPart(ctx context.Context, db DB, guild snowflake.ID, night, stall int, user snowflake.ID) (bool, error) {
 	var ok bool
-	err := db.QueryRow(ctx, `select coalesce(bool_or(kind = 'clue') and bool_or(kind <> 'clue'), false) from fair_deed where guild_id = $1 and night = $2 and user_id = $3 and stall = $4`,
+	err := db.QueryRow(ctx, `select coalesce(bool_or(kind in ('clue', 'present')) and bool_or(kind not in ('clue', 'present')), false) from fair_deed where guild_id = $1 and night = $2 and user_id = $3 and stall = $4`,
 		int64(guild), night, int64(user), stall).Scan(&ok)
 	return ok, err
 }

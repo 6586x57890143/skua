@@ -39,6 +39,13 @@ func (m *Module) clock(ctx context.Context, s server) {
 				m.step(ctx, s.id, fmt.Sprintf("bellend:%d:%d", n, k), func() error { return m.bellEnd(ctx, s, n, k) })
 			}
 		}
+		if n == christmas {
+			m.christmasClock(ctx, s, now) // first: the windows weigh in the pay
+		}
+		ready := hasCase(n) || n == christmas && m.stepDone(s.id, "windowsend")
+		if pay := s.paysAt(n); m.Pay != nil && ready && !now.Before(pay) && now.Sub(pay) < resultsFor {
+			m.step(ctx, s.id, fmt.Sprintf("pay:%d", n), func() error { return m.payNight(ctx, s, n) })
+		}
 		if !hasCase(n) {
 			continue
 		}
@@ -84,9 +91,6 @@ func (m *Module) clock(ctx context.Context, s server) {
 				})
 			}
 		}
-		if pay := s.paysAt(n); m.Pay != nil && !now.Before(pay) && now.Sub(pay) < resultsFor {
-			m.step(ctx, s.id, fmt.Sprintf("pay:%d", n), func() error { return m.payNight(ctx, s, n) })
-		}
 	}
 	m.newYear(ctx, s, now)
 }
@@ -129,6 +133,13 @@ func (m *Module) newYear(ctx context.Context, s server, now time.Time) {
 	}
 	m.step(ctx, s.id, "livery", func() error { return m.livery(ctx, s) })
 	m.step(ctx, s.id, "codes", func() error { return m.drawCodes(ctx, s) })
+}
+
+// stepDone is whether name is done for guild, here or by another skua.
+func (m *Module) stepDone(guild snowflake.ID, name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.done[guild.String()+":"+name]
 }
 
 // step does name once for guild.

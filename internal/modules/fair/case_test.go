@@ -436,7 +436,7 @@ func TestNightPays(t *testing.T) {
 	}
 	fx.later(retryEvery)
 	fx.later(tick)
-	if calls != 2 || left != Nights-1 {
+	if calls != 2 || left != Nights {
 		t.Fatalf("paid %d times, %d nights left", calls, left)
 	}
 	// 10 filed; 11 only took a clue; 12 is an admin, 13 the owner.

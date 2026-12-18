@@ -136,9 +136,21 @@ func (fx *fixture) asAdmin(t *testing.T, user snowflake.ID, custom string) (stri
 		admin(p)
 		p["member"].(map[string]any)["user"].(map[string]any)["id"] = user.String()
 	})
+	var edits []string
+	e.Respond = func(_ discord.InteractionResponseType, d discord.InteractionResponseData, _ ...rest.RequestOpt) error {
+		switch m := d.(type) {
+		case discord.MessageCreate:
+			*sent = append(*sent, m)
+		case discord.MessageUpdate:
+			if m.Components != nil {
+				edits = append(edits, coretest.Text("", *m.Components))
+			}
+		}
+		return nil
+	}
 	e.GenericEvent = events.NewGenericEvent(&bot.Client{Rest: fx.r}, 0, 0)
 	err := fx.m.press(context.Background(), e)
-	return text(*sent), err
+	return strings.TrimSpace(text(*sent) + "\n" + strings.Join(edits, "\n")), err
 }
 
 // blocks is a screen that won't carry one word.
