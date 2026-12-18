@@ -102,6 +102,13 @@ func TestNews(t *testing.T) {
 			t.Errorf("at %v: %q, ring %v", c.at, got, ring)
 		}
 	}
+	if got, _ := s.news(opening.Add(-time.Hour)); !strings.Contains(got, "dealt before it opens") {
+		t.Error("before the deal:", got)
+	}
+	s.dealt = true
+	if got, _ := s.news(opening.Add(-time.Hour)); !strings.Contains(got, "press my stall") {
+		t.Error("after the deal:", got)
+	}
 	for n := 1; n <= finale; n++ {
 		if nightSays[n] == "" {
 			t.Error("night", n, "says nothing")

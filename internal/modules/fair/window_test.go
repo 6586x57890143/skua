@@ -181,7 +181,8 @@ func TestChristmas(t *testing.T) {
 	}
 }
 
-// The window and the presents are stills a message carries; SKUA_SHOW=dir
+// The window, the presents, the parcel and the carols are what a message
+// carries a message carries; SKUA_SHOW=dir
 // writes them out to look at.
 func TestPaintedScreens(t *testing.T) {
 	pixel.Draft.Store(false)
@@ -193,6 +194,9 @@ func TestPaintedScreens(t *testing.T) {
 		},
 		"window_wide": func() ([]byte, error) { return WindowScreen(strings.Repeat("WWMM ", windowLong/5)) },
 		"lock":        func() ([]byte, error) { return LockScreen(map[int]int{0: 3, 4: 1}) },
+		"lineup":      LineupScreen,
+		"carol":       func() ([]byte, error) { return CarolScreen(carolBank[37].q, "night 10") },
+		"carol_short": func() ([]byte, error) { return CarolScreen(carolBank[0].q, "night 1") },
 	}
 	for n := range presents {
 		shots[fmt.Sprint("present_", n)] = func() ([]byte, error) { return PresentScreen(n) }

@@ -244,7 +244,7 @@ func (m *Module) drawCodes(ctx context.Context, s server) error {
 	if n += len(held); n == 0 {
 		return nil
 	}
-	row := discord.NewActionRow(discord.NewPrimaryButton("is one mine?", id+":prize"))
+	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("is one mine?", id+":prize"), "pp_key"))
 	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorOK, Name, "the prizes",
 		fmt.Sprintf("%s drawn among %s who played %d nights or more. the button says whether one is yours, and only you see it", plural(n, "prize code was", "prize codes were"), stallNames(s.won), codesFrom), row))
 }

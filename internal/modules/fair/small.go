@@ -1,0 +1,162 @@
+package fair
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/6586x57890143/skua/internal/brand"
+	"github.com/6586x57890143/skua/internal/guard"
+)
+
+// The small games run beside each night's case, every night of the ten:
+// the carols, drop-in questions the whole stall answers in the fair
+// channel; the crackers, a puzzle two members of a stall can only solve
+// together; and the parcel, which takes three. None of them is a race:
+// each stays open for its whole time, and what counts is getting it right
+// together. They're worth less than the case, so the stall that thinks
+// best still wins the night.
+
+const (
+	kindCarol   = "carol"
+	kindCracker = "cracker"
+	kindParcel  = "parcel"
+	deedCarol   = "carol"
+	deedCracker = "cracker"
+	deedTag     = "tag"
+	deedParcel  = "parcel"
+)
+
+// hasSmall is whether night has the small games.
+func hasSmall(night int) bool { return night >= 1 && night <= Nights }
+
+// smallTonight is the night whose small games are open at now, or 0:
+// christmas night's too, which has no case.
+func (s server) smallTonight(now time.Time) int {
+	n := s.night(now)
+	if !s.dealt || len(s.secret) == 0 || !hasSmall(n) || !now.Before(s.closesAt(n)) {
+		return 0
+	}
+	return n
+}
+
+// smallClock is night's small games' steps: each carol rung and settled,
+// and each stall's parcel set on its counter. All of them are settled
+// before the night is paid: a carol closes before its night does.
+func (m *Module) smallClock(ctx context.Context, s server, night int, now time.Time) {
+	for k := range carolsANight {
+		at := s.carolAt(night, k)
+		if !now.Before(at) && now.Before(at.Add(carolLong)) {
+			m.step(ctx, s.id, carolKey(night, k), func() error { return m.ringCarol(ctx, s, night, k) })
+		}
+		// Settled for as long as the night's pay waits on it.
+		if end := at.Add(carolLong); !now.Before(end) && now.Sub(s.paysAt(night)) < resultsFor {
+			m.step(ctx, s.id, fmt.Sprintf("carolend:%d:%d", night, k), func() error { return m.carolEnd(ctx, s, night, k) })
+		}
+	}
+	if now.Before(s.opensAt(night)) || !now.Before(s.closesAt(night)) {
+		return
+	}
+	for i, t := range s.teams {
+		if t.channel == 0 {
+			continue
+		}
+		m.step(ctx, s.id, fmt.Sprintf("parcel:%d:%d", night, i), func() error {
+			card, pic, err := parcelCard(night)
+			if err != nil {
+				return err
+			}
+			_, err = m.sendID(ctx, s.id, t.channel, card, pic)
+			return err
+		})
+	}
+}
+
+// carolsSettled is whether night's carols have all been settled, so its
+// pay counts their lights.
+func (m *Module) carolsSettled(guild snowflake.ID, night int) bool {
+	if !hasSmall(night) {
+		return true
+	}
+	for k := range carolsANight {
+		if !m.stepDone(guild, fmt.Sprintf("carolend:%d:%d", night, k)) {
+			return false
+		}
+	}
+	return true
+}
+
+// smallRow is the small games' buttons on a member's stall card.
+func smallRow() discord.ActionRowComponent {
+	return discord.NewActionRow(
+		withEmoji(discord.NewSecondaryButton("pull a cracker", id+":cracker"), "fair_cracker"),
+		withEmoji(discord.NewSecondaryButton("read a parcel tag", id+":tag"), "fair_parcel"),
+	)
+}
+
+// withEmoji is b with skua's emoji called icon, once they're up.
+func withEmoji(b discord.ButtonComponent, icon string) discord.ButtonComponent {
+	if e := brand.ComponentEmoji(icon); e != nil {
+		b.Emoji = e
+	}
+	return b
+}
+
+// sendID posts one of the small games' cards with its files, on their own
+// budget, and says the message.
+func (m *Module) sendID(ctx context.Context, guild, channel snowflake.ID, card discord.ContainerComponent, files ...*discord.File) (snowflake.ID, error) {
+	r, _ := m.client()
+	if r == nil {
+		return 0, errors.New("fair: not up yet")
+	}
+	if err := m.guard.Allow(guild, guard.FairGame); err != nil {
+		return 0, err
+	}
+	msg, err := r.CreateMessage(channel, public(card, files...), rest.WithCtx(ctx))
+	m.guard.Done(guild, err)
+	if err != nil {
+		return 0, err
+	}
+	return msg.ID, nil
+}
+
+// editMessage edits a small game's message, on their budget. One that was
+// deleted is let be.
+func (m *Module) editMessage(ctx context.Context, guild, channel, msg snowflake.ID, card discord.ContainerComponent) error {
+	r, _ := m.client()
+	if r == nil || channel == 0 || msg == 0 {
+		return nil
+	}
+	if err := m.guard.Allow(guild, guard.FairGame); err != nil {
+		return err
+	}
+	_, err := r.UpdateMessage(channel, msg, edited(card), rest.WithCtx(ctx))
+	m.guard.Done(guild, err)
+	if status(err, http.StatusNotFound) {
+		return nil
+	}
+	return err
+}
+
+func savePost(ctx context.Context, db DB, guild snowflake.ID, key string, channel, msg snowflake.ID) error {
+	_, err := db.Exec(ctx, `insert into fair_post (guild_id, key, channel_id, message_id) values ($1, $2, $3, $4)
+		on conflict (guild_id, key) do update set channel_id = excluded.channel_id, message_id = excluded.message_id`,
+		int64(guild), key, int64(channel), int64(msg))
+	return err
+}
+
+func loadPost(ctx context.Context, db DB, guild snowflake.ID, key string) (channel, msg snowflake.ID, err error) {
+	var c, g int64
+	err = db.QueryRow(ctx, `select channel_id, message_id from fair_post where guild_id = $1 and key = $2`, int64(guild), key).Scan(&c, &g)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, nil
+	}
+	return snowflake.ID(c), snowflake.ID(g), err
+}

@@ -91,8 +91,8 @@ func (m *Module) lockMember(ctx context.Context, guild, user snowflake.ID) (serv
 // lockRow is the tenth stall's buttons.
 func lockRow() discord.ActionRowComponent {
 	return discord.NewActionRow(
-		discord.NewPrimaryButton("try the lock", id+":lock"),
-		discord.NewSecondaryButton("send a note", id+":notes"),
+		withEmoji(discord.NewPrimaryButton("try the lock", id+":lock"), "fair_lock"),
+		withEmoji(discord.NewSecondaryButton("send a note", id+":notes"), "pp_envelope"),
 	)
 }
 
@@ -189,7 +189,7 @@ func lockForm(p lockPicks) discord.ContainerComponent {
 		}
 		rows = append(rows, discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:lockpick:%d:%s", id, at, p), ordinal(at+1)+" place", opts...)))
 	}
-	rows = append(rows, discord.NewActionRow(discord.NewPrimaryButton("try it", fmt.Sprintf("%s:lockgo:%s", id, p)).WithDisabled(!p.whole())))
+	rows = append(rows, discord.NewActionRow(withEmoji(discord.NewPrimaryButton("try it", fmt.Sprintf("%s:lockgo:%s", id, p)), "pp_key").WithDisabled(!p.whole())))
 	return brand.Card(brand.ColorNotice, Name, "the lock", fmt.Sprintf("pick the emblem at each place, then try it. a wrong try costs your stall %d lights and says nothing more", lockCost), rows...)
 }
 

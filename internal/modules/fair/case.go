@@ -441,7 +441,7 @@ func form(c theCase, night int, p picks, left int) discord.ContainerComponent {
 		}
 		rows = append(rows, discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:pick:%d:%d:%s", id, night, kind, p), partNames[kind], opts...)))
 	}
-	file := discord.NewPrimaryButton("file it", fmt.Sprintf("%s:file:%d:%s", id, night, p)).WithDisabled(!p.whole())
+	file := withEmoji(discord.NewPrimaryButton("file it", fmt.Sprintf("%s:file:%d:%s", id, night, p)), "pp_quill").WithDisabled(!p.whole())
 	rows = append(rows, discord.NewActionRow(file))
 	body := fmt.Sprintf("pick all four, then file it. another of your team has to countersign it before it counts\n-# %s left tonight", plural(left, "try", "tries"))
 	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("file an answer, night %d", night), body, rows...)
@@ -564,7 +564,7 @@ func (m *Module) file(ctx context.Context, e *events.ComponentInteractionCreate,
 	defer cancel()
 	m.hand(ctx, guild, night, at, user)
 	body := fmt.Sprintf("<@%s> files **%s**\n-# someone else at the stall has to countersign it before it counts", user, c.cast.answer(p))
-	row := discord.NewActionRow(discord.NewPrimaryButton("countersign", fmt.Sprintf("%s:sign:%d", id, fid)))
+	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("countersign", fmt.Sprintf("%s:sign:%d", id, fid)), "pp_quill"))
 	said := brand.Card(brand.ColorOK, Name, "filed", "✓ it's up in <#"+ch.String()+"> for someone to countersign")
 	if err := m.send(ctx, guild, ch, brand.Card(brand.ColorNotice, Name, "an answer", body, row)); err != nil {
 		m.log.Warn("fair: posting a filing", "guild", guild, "err", err)
@@ -681,16 +681,16 @@ func (m *Module) hand(ctx context.Context, guild snowflake.ID, night, at int, us
 // caseRows is tonight's buttons.
 func caseRows(night int) []discord.ContainerSubComponent {
 	row := discord.NewActionRow(
-		discord.NewPrimaryButton("take a clue", id+":clue"),
-		discord.NewSecondaryButton("file an answer", id+":form"),
+		withEmoji(discord.NewPrimaryButton("take a clue", id+":clue"), "fair_clue"),
+		withEmoji(discord.NewSecondaryButton("file an answer", id+":form"), "pp_quill"),
 	)
 	if hasSnow(night) {
-		row = row.AddComponents(discord.NewSecondaryButton("snow orders", id+":orders"))
+		row = row.AddComponents(withEmoji(discord.NewSecondaryButton("snow orders", id+":orders"), "fair_snowball"))
 	}
 	rows := []discord.ContainerSubComponent{row}
 	var more []discord.InteractiveComponent
 	if hasEnvoys(night) {
-		more = append(more, discord.NewSecondaryButton("send a note", id+":notes"))
+		more = append(more, withEmoji(discord.NewSecondaryButton("send a note", id+":notes"), "pp_envelope"))
 	}
 	if hasForgeries(night) {
 		more = append(more, discord.NewSecondaryButton("forge a clue", id+":forge"), discord.NewSecondaryButton("name a forgery", id+":name"))

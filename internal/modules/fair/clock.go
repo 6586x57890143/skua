@@ -39,10 +39,13 @@ func (m *Module) clock(ctx context.Context, s server) {
 				m.step(ctx, s.id, fmt.Sprintf("bellend:%d:%d", n, k), func() error { return m.bellEnd(ctx, s, n, k) })
 			}
 		}
+		if hasSmall(n) {
+			m.smallClock(ctx, s, n, now)
+		}
 		if n == christmas {
 			m.christmasClock(ctx, s, now) // first: the windows weigh in the pay
 		}
-		ready := hasCase(n) || n == christmas && m.stepDone(s.id, "windowsend")
+		ready := (hasCase(n) || n == christmas && m.stepDone(s.id, "windowsend")) && m.carolsSettled(s.id, n)
 		if pay := s.paysAt(n); m.Pay != nil && ready && !now.Before(pay) && now.Sub(pay) < resultsFor {
 			m.step(ctx, s.id, fmt.Sprintf("pay:%d", n), func() error { return m.payNight(ctx, s, n) })
 		}

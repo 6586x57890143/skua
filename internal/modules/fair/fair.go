@@ -132,6 +132,7 @@ func (*Module) Help() core.Help {
 		Line:  "the midwinter fair: nine teams, ten nights and a new year",
 		About: "from the longest night to new year's morning the pot square holds a fair. each of its nine stalls is a team with a role and a channel, and she deals everyone who's been about on three of the last fourteen days a stall, at random and evenly. whoever an admin placed by hand stays put. a stall's score is its lights, and the ladder is the square: the more lights, the brighter the stall. talking and voice never earn any.\n\n" +
 			"**nights.** each opens at 17:00 utc. a stall gets a case: every member takes a clue only they can see, one files the answer and another countersigns it, three tries a night. from the third night there are six secret snow orders a stall (throw, wall or gift) that all land at the close. the bells ring at 21:00 and 01:00 utc in the fair channel, and a stall's answer is the middle of its members'. from the sixth night everything counts half again.\n\n" +
+			"**small games.** every night has three more, none of them a race. three carols ring in the fair channel, each open for hours: a stall's answer is the one most of its members give. a cracker holds a riddle for whoever pulls it and the answers for the stall-mate who pulls the other end. a parcel has three tags, one for each of three members, and together they say what's inside.\n\n" +
 			"**twists.** christmas eve is a truce. christmas night has no case: everyone opens a present, each stall writes its window to a theme, a moderator reads it, and the stalls vote on them without names. from the sixth night stalls have powers in the snow and skua carries notes between them. on the seventh one witness lies, from the eighth a stall can forge a rival's clue, and on the ninth the stalls share cases in threes.\n\n" +
 			"**new year.** once the last night closes the tenth stall's lock opens. each solved case told a stall one place of it, so stalls trade what they know. seven midnight rounds ring from 23:00 to 05:00 utc. then the fair ends: the film, the secret every draw came from, a livery for the winners, prize codes and pp's match of what the fair paid.\n\n" +
 			"**pay.** each night everyone who took part is paid pp from the contest fund, more for a stall that won more lights, at most a pot day a night and inside the season's grants. admins play for the lights alone.\n\n" +
@@ -220,6 +221,18 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return e.CreateMessage(msg)
 	case "rules":
 		return e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "how it works", m.Help().About)))
+	case "carol":
+		return m.sing(ctx, e, args)
+	case "cracker":
+		return m.pull(ctx, e)
+	case "end":
+		return m.otherEnd(ctx, e, args)
+	case "crack":
+		return m.crack(ctx, e, args)
+	case "tag":
+		return m.readTag(ctx, e)
+	case "open":
+		return m.openParcel(ctx, e, args)
 	case "clue":
 		return m.takeClue(ctx, e)
 	case "form":
@@ -378,6 +391,9 @@ func (m *Module) redraw(guild snowflake.ID) {
 // mine is the card of whoever asked: their stall, or how to get one.
 func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.MessageCreate, error) {
 	s := m.server(guild)
+	if !s.dealt && s.channel != 0 {
+		return discord.MessageCreate{}, core.Tell("the stalls haven't been dealt yet. they will be before the fair opens")
+	}
 	if !s.dealt {
 		return discord.MessageCreate{}, errShut
 	}
@@ -419,6 +435,9 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 		more = append(more, christmasRow(s, m.now()))
 	} else if s.lockOpen(m.now()) {
 		more = append(more, lockRow())
+	}
+	if s.smallTonight(m.now()) > 0 {
+		more = append(more, smallRow())
 	}
 	if s.over(m.now()) && len(s.won) > 0 {
 		body += "\n" + stallNames(s.won) + " won the fair"
