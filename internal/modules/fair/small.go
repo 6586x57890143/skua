@@ -61,12 +61,30 @@ func (m *Module) smallClock(ctx context.Context, s server, night int, now time.T
 			m.step(ctx, s.id, fmt.Sprintf("carolend:%d:%d", night, k), func() error { return m.carolEnd(ctx, s, night, k) })
 		}
 	}
+	for k := range popupsANight {
+		at := s.popupAt(night, k)
+		if s.channel != 0 && !now.Before(at) && now.Before(at.Add(popupLong)) {
+			m.step(ctx, s.id, popupKey(night, k), func() error { return m.ringPopup(ctx, s, night, k) })
+		}
+		if end := at.Add(popupLong); !now.Before(end) && now.Sub(s.paysAt(night)) < resultsFor {
+			m.step(ctx, s.id, fmt.Sprintf("popupend:%d:%d", night, k), func() error { return m.popupEnd(ctx, s, night, k) })
+		}
+	}
+	// Settled for as long as the night's pay waits on it, after the
+	// christmas windows, which count in the night's lights.
+	if at := s.closesAt(night).Add(predictSettle); !now.Before(at) && now.Sub(s.paysAt(night)) < resultsFor && (night != christmas || m.stepDone(s.id, "windowsend")) {
+		m.step(ctx, s.id, fmt.Sprintf("predictend:%d", night), func() error { return m.settlePredictions(ctx, s, night) })
+	}
 	if now.Before(s.opensAt(night)) || !now.Before(s.closesAt(night)) {
 		return
 	}
 	for i, t := range s.teams {
 		if t.channel == 0 {
 			continue
+		}
+		m.step(ctx, s.id, wordKey(night, i), func() error { return m.postWord(ctx, s, night, i) })
+		if now.Before(s.opensAt(night).Add(predictOpen)) {
+			m.step(ctx, s.id, predictKey(night, i), func() error { return m.postPredict(ctx, s, night, i) })
 		}
 		m.step(ctx, s.id, fmt.Sprintf("parcel:%d:%d", night, i), func() error {
 			card, pic, err := parcelCard(night)
@@ -91,6 +109,20 @@ func (m *Module) carolsSettled(guild snowflake.ID, night int) bool {
 		}
 	}
 	return true
+}
+
+// smallSettled is whether everything of night's small games that pays has
+// been settled: the carols, the pop-ups and the predictions.
+func (m *Module) smallSettled(guild snowflake.ID, night int) bool {
+	if !hasSmall(night) {
+		return true
+	}
+	for k := range popupsANight {
+		if !m.stepDone(guild, fmt.Sprintf("popupend:%d:%d", night, k)) {
+			return false
+		}
+	}
+	return m.carolsSettled(guild, night) && m.stepDone(guild, fmt.Sprintf("predictend:%d", night))
 }
 
 // smallRow is the small games' buttons on a member's stall card.
