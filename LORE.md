@@ -151,6 +151,35 @@ the first roll's ribbons down from beside it to lend them out again, each
 stamped with its new place. The ten wear them through the first fortnight
 of the next season, and then the ribbons go back on their nails.
 
+### The midwinter fair
+
+In the first winter there was tallow for perches or for lamps and not for
+both, and the flock burned its lamps low. On the longest night nine
+households who had lost the most put what they had left on one row of
+trestles beside the pot, so that one place in the city was properly lit.
+People came to stand in it. Some of them bought something.
+
+The city has held the **midwinter fair** on that spot ever since, from the
+longest night until the morning of the new year. There are nine stalls, let
+by the counting house for the season, and each is run by a company drawn by
+lot from whoever has been about the city that fortnight. Nobody chooses
+their stall, and the counting house has heard every argument for why they
+should. What a stall sells has been fixed for a century: candy canes,
+gingerbread, milk and cookies, carved reindeer, snowglobes from the kilns,
+cut paper snowflakes, stockings, fir trees from the near side of the last
+wood and wreaths of hedge thorn.
+
+A stall isn't judged by its takings. The **lamp warden** walks the row each
+afternoon and hangs **lights** on the stalls whose companies did something
+together worth hanging one for, and takes a few down from those who were
+caught at something. Standing about and talking has never earned a light.
+By new year's eve the row can be read from the gilt, and the brightest
+stall's company is stood its drinks until spring.
+
+There is a tenth stall in the middle of the row, with its shutters nailed
+up. Its rent is paid every year, in full and in advance, and the counting
+house won't say by whom.
+
 ### The hearth
 
 Beside the pot stands **the hearth**, a public fire tended by the herons of
@@ -963,6 +992,8 @@ the day, and the wardens write that down too.
 | the levy and treasury | the pot's share, kept for the city |
 | the shop and the stair | buying a perch higher up the spire; what's spent goes back into the pot |
 | the hearth | the herons' public fire, lit on a day the city earns it |
+| the christmas teams | companies drawn by lot to run the midwinter fair's nine stalls |
+| a team's points | lights the lamp warden hangs on its stall |
 | the first /pp of the day | the morning sheet: the news, a rumour, and a margin with your notices and notes |
 | inviting someone to the server | standing surety for a newcomer in the gate book |
 | the surety buff | the pot paying a surety for each guest still about the city |

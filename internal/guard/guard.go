@@ -82,6 +82,9 @@ const (
 	// VoteEdit is a vote's card redrawn as votes come in, apart from
 	// MessageSend so a busy vote never silences a night's pings.
 	VoteEdit
+	// FairRole is one stall role given or taken by the midwinter fair. Its own
+	// budget, so the first deal can't spend the one liveries are worn on.
+	FairRole
 	opCount
 )
 
@@ -134,6 +137,8 @@ var caps = [opCount]int64{
 	EventWrite: 60,
 	// One redraw every ten seconds at most, for an hour of steady voting.
 	VoteEdit: 360,
+	// The first deal is a few hundred at once; after it, a handful a day.
+	FairRole: 900,
 }
 
 const (
