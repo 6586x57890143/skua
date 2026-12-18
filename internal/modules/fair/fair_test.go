@@ -558,8 +558,8 @@ func TestSetUpAndDeal(t *testing.T) {
 			t.Errorf("stall %d heard %q", i, got)
 		}
 	}
-	if len(fx.r.posts[callsCh]) != 1 || len(fx.r.posts[fairCh]) != 1 || len(fx.r.posts[fairCh][0].Files) != 1 {
-		t.Fatalf("%d calls, %d ladders", len(fx.r.posts[callsCh]), len(fx.r.posts[fairCh]))
+	if len(noPranks(fx.r.posts[callsCh])) != 1 || len(fx.r.posts[fairCh]) != 1 || len(fx.r.posts[fairCh][0].Files) != 1 {
+		t.Fatalf("%d calls, %d ladders", len(noPranks(fx.r.posts[callsCh])), len(fx.r.posts[fairCh]))
 	}
 	if said, err := fx.press(t, "deal", admin); err != nil || !strings.Contains(said, "already picked") {
 		t.Fatal(said, err)
@@ -581,8 +581,8 @@ func TestSetUpAndDeal(t *testing.T) {
 	fx.keep()
 	// The ladder is drawn again, and the nine greetings and the server's are
 	// brought up to date.
-	if len(fx.r.posts[callsCh]) != 1 || len(fx.r.posts[fairCh]) != 1 || fx.r.edits != 1+Stalls+1 || fx.r.adds != adds {
-		t.Fatalf("after a restart: %d calls, %d ladders, %d edits, %d roles", len(fx.r.posts[callsCh]), len(fx.r.posts[fairCh]), fx.r.edits, fx.r.adds-adds)
+	if len(noPranks(fx.r.posts[callsCh])) != 1 || len(fx.r.posts[fairCh]) != 1 || fx.r.edits != 1+Stalls+1 || fx.r.adds != adds {
+		t.Fatalf("after a restart: %d calls, %d ladders, %d edits, %d roles", len(noPranks(fx.r.posts[callsCh])), len(fx.r.posts[fairCh]), fx.r.edits, fx.r.adds-adds)
 	}
 }
 
@@ -881,7 +881,7 @@ func TestLadderIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	fx.later(tick)
-	if n := len(fx.r.posts[callsCh]); n != 2 { // the greeting, then the ladder
+	if n := len(noPranks(fx.r.posts[callsCh])); n != 2 { // the greeting, then the ladder
 		t.Fatalf("%d posts in the new channel", n)
 	}
 	if _, err := fx.pick(t, "channel", 8); err == nil {
@@ -1129,12 +1129,13 @@ func TestGreetingsAreOwed(t *testing.T) {
 	}
 	fx.later(tick)
 	fx.later(sweepEvery)
+	greetings := func(ch snowflake.ID) int { return len(noPranks(fx.r.posts[ch])) }
 	for i := range Stalls {
-		if n := len(fx.r.posts[channelOf(i)]); n != 1 {
+		if n := greetings(channelOf(i)); n != 1 {
 			t.Errorf("stall %d was told %d times", i, n)
 		}
 	}
-	if n := len(fx.r.posts[callsCh]); n != 1 {
+	if n := greetings(callsCh); n != 1 {
 		t.Errorf("the server was told %d times", n)
 	}
 }

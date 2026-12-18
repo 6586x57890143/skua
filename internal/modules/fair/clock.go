@@ -28,6 +28,7 @@ func (m *Module) clock(ctx context.Context, s server) {
 		return
 	}
 	now := m.now()
+	m.mischiefClock(ctx, s, now)
 	for n := 1; n <= finale; n++ {
 		at, long, _ := rounds(n)
 		for k, after := range at {
