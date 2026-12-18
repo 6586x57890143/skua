@@ -375,7 +375,7 @@ func nightly(ctx context.Context, db DB, guild snowflake.ID) ([][Stalls]int, err
 func nightsPlayed(ctx context.Context, db DB, guild snowflake.ID) (map[snowflake.ID]int, error) {
 	rows, err := db.Query(ctx, `select user_id, count(distinct night) from (
 		select user_id, night from fair_deed where guild_id = $1 group by user_id, night, stall
-		having bool_or(kind = 'clue') and bool_or(kind <> 'clue')) t group by user_id`, int64(guild))
+		having bool_or(kind in ('clue', 'present')) and bool_or(kind not in ('clue', 'present'))) t group by user_id`, int64(guild))
 	if err != nil {
 		return nil, err
 	}

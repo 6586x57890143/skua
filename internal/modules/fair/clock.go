@@ -39,6 +39,12 @@ func (m *Module) clock(ctx context.Context, s server) {
 				m.step(ctx, s.id, fmt.Sprintf("bellend:%d:%d", n, k), func() error { return m.bellEnd(ctx, s, n, k) })
 			}
 		}
+		if pay := s.paysAt(n); m.Pay != nil && (hasCase(n) || n == christmas) && !now.Before(pay) && now.Sub(pay) < resultsFor {
+			m.step(ctx, s.id, fmt.Sprintf("pay:%d", n), func() error { return m.payNight(ctx, s, n) })
+		}
+		if n == christmas {
+			m.christmasClock(ctx, s, now)
+		}
 		if !hasCase(n) {
 			continue
 		}
@@ -83,9 +89,6 @@ func (m *Module) clock(ctx context.Context, s server) {
 					return m.send(ctx, s.id, t.channel, brand.Card(brand.ColorIdle, Name, fmt.Sprintf("night %d: the answer", n), body))
 				})
 			}
-		}
-		if pay := s.paysAt(n); m.Pay != nil && !now.Before(pay) && now.Sub(pay) < resultsFor {
-			m.step(ctx, s.id, fmt.Sprintf("pay:%d", n), func() error { return m.payNight(ctx, s, n) })
 		}
 	}
 	m.newYear(ctx, s, now)

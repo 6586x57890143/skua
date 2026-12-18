@@ -133,6 +133,7 @@ func (*Module) Help() core.Help {
 		About: "from the longest night to new year's morning the pot square holds a fair, and each of its nine stalls is a team with a role and a channel of its own. she deals everyone who's been about on three of the last fourteen days a stall, at random and evenly, and keeps dealing as more people turn up. whoever an admin put on a team by hand stays there, and nobody she dealt is moved.\n\n" +
 			"a stall's score is its lights, and the ladder is the square itself: the more lights a team has, the brighter its stall. talking and sitting in voice never earn any. they come from what a team does together.\n\n" +
 			"every night but christmas each stall gets a case of its own: something went missing, and one of a few birds took it. each member takes a clue only they can see, so the team has to pool them. one files an answer and another countersigns it, with three tries a night, and the first right one is worth the most. a second clue each opens after six hours and the whole deck after eighteen, so a small team gets there too. from the sixth night everything counts half again.\n\n" +
+			"christmas night has no case and no snow. everyone opens one present, and every stall dresses its window: a few lines to the night's theme, which a moderator reads first. in the small hours the windows go up in the fair channel without names, and everyone votes for one not their own. a stall's vote is the window most of its members chose, and the three windows with the most stalls' votes win 30, 20 and 10.\n\n" +
 			"from the third night each stall also has six snow orders, two a member until the last four hours: throw a snowball at another stall, build a wall or send a gift. they're secret until the night closes and all land at once. a throw that hits takes lights off its target and puts some on the thrower, a gift answered with a gift is worth twice, and a stall that sends gifts is hit harder. on christmas eve there's a truce: gifts count double, and whoever throws gains a lot and is named. twice a night, at 21:00 and 01:00 utc, the bells ring in the fair channel: count the geese, and a stall's answer is the middle of its members'.\n\n" +
 			"from the sixth night each stall has a power of its own in the snow, and skua's envoy carries three notes a night from a stall to others, signed or not. on the seventh one witness in every case lies. from the eighth a stall can pay 5 lights to slip a forged clue into a rival's case, and the stall that names it gains 10 and learns who sent it. on the ninth the stalls are drawn in threes, and each three shares a case with a third of the clues apiece.\n\n" +
 			"when the last night closes the tenth stall opens: its lock is nine emblems in an order nobody has whole, and each case a stall solved told it one place, so stalls have to trade what they know, and they may lie. a wrong try costs 5 lights; the first three stalls in win 50, 30 and 20. on new year's eve a round rings at every midnight from berlin's to new york's, 23:00 to 05:00 utc, worth 20, 12 and 8. then the fair ends: the film of it, the secret every draw came from, a livery for the winners and pp's match of everything the fair paid, by final place and nights played. prize codes an admin loads are drawn among the winners who played five nights or more.\n\n" +
@@ -258,6 +259,18 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.tryLock(ctx, e, args)
 	case "prize":
 		return m.prize(ctx, e)
+	case "present":
+		return m.openPresent(ctx, e)
+	case "dress":
+		return m.dress(ctx, e)
+	case "vote":
+		return m.vote(ctx, e)
+	case "winq":
+		return m.windowQueue(ctx, e)
+	case "winok":
+		return m.judgeWindow(ctx, e, args, true)
+	case "winno":
+		return m.judgeWindow(ctx, e, args, false)
 	}
 	if m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only this server's admins set up the fair")
@@ -403,6 +416,8 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 	var more []discord.ContainerSubComponent
 	if night := s.tonight(m.now()); night > 0 {
 		more = append(more, caseRows(night)...)
+	} else if s.isChristmas(m.now()) {
+		more = append(more, christmasRow(s, m.now()))
 	} else if s.lockOpen(m.now()) {
 		more = append(more, lockRow())
 	}

@@ -54,7 +54,7 @@ func (s server) edition() int64 { return s.opens.Unix() / 86400 }
 func paying(night int) int {
 	n := 0
 	for k := night; k <= Nights; k++ {
-		if hasCase(k) {
+		if hasCase(k) || k == christmas {
 			n++
 		}
 	}
@@ -207,7 +207,7 @@ type player struct {
 // something more there.
 func tookPartAll(ctx context.Context, db DB, guild snowflake.ID, night int) ([]player, error) {
 	rows, err := db.Query(ctx, `select user_id, stall from fair_deed where guild_id = $1 and night = $2 group by user_id, stall
-		having bool_or(kind = 'clue') and bool_or(kind <> 'clue') order by user_id, min(at)`, int64(guild), night)
+		having bool_or(kind in ('clue', 'present')) and bool_or(kind not in ('clue', 'present')) order by user_id, min(at)`, int64(guild), night)
 	if err != nil {
 		return nil, err
 	}

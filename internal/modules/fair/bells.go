@@ -250,6 +250,9 @@ func (m *Module) modal(ctx context.Context, e *events.ModalSubmitInteractionCrea
 	if len(parts) == 2 && parts[1] == "codes" {
 		return m.loadCodes(ctx, e)
 	}
+	if len(parts) == 2 && parts[1] == "dress" {
+		return m.dressed(ctx, e)
+	}
 	if len(parts) != 4 || parts[1] != "bell" {
 		return errOld
 	}
