@@ -124,6 +124,7 @@ func (*Module) Help() core.Help {
 		About: "from the longest night to new year's morning the pot square holds a fair, and each of its nine stalls is a team with a role and a channel of its own. she deals everyone who's been about on three of the last fourteen days a stall, at random and evenly, and keeps dealing as more people turn up. whoever an admin put on a team by hand stays there, and nobody she dealt is moved.\n\n" +
 			"a stall's score is its lights, and the ladder is the square itself: the more lights a team has, the brighter its stall. talking and sitting in voice never earn any. they come from what a team does together.\n\n" +
 			"every night but christmas each stall gets a case of its own: something went missing, and one of a few birds took it. each member takes a clue only they can see, so the team has to pool them. one files an answer and another countersigns it, with three tries a night, and the first right one is worth the most. a second clue each opens after six hours and the whole deck after eighteen, so a small team gets there too. from the sixth night everything counts half again.\n\n" +
+			"from the third night each stall also has six snow orders, two a member until the last four hours: throw a snowball at another stall, build a wall or send a gift. they're secret until the night closes and all land at once. a throw that hits takes lights off its target and puts some on the thrower, a gift answered with a gift is worth twice, and a stall that sends gifts is hit harder. on christmas eve there's a truce: gifts count double, and whoever throws gains a lot and is named. twice a night, at 21:00 and 01:00 utc, the bells ring in the fair channel: count the geese, and a stall's answer is the middle of its members'.\n\n" +
 			"when a night closes, everyone who took part is paid pp out of the contest fund, more for a stall that won more lights that night, until the fund runs out on the last night. it's at most a pot day a night, it counts toward the season's grants, and admins play for the lights alone.\n\n" +
 			"**/fair stall** is your team, **/fair ladder** is how the stalls stand. an admin running a game of their own gives a team lights with **/fair award**, up to 20 a stall a night, posted with the reason and never to their own team",
 	}
@@ -156,6 +157,8 @@ func (m *Module) Commands() []core.Command {
 }
 
 func (m *Module) Components() []core.Component { return []core.Component{{ID: id, Run: m.press}} }
+
+func (m *Module) Modals() []core.Modal { return []core.Modal{{ID: id, Run: m.modal}} }
 
 // id is every component's custom ID prefix: "fair:<verb>".
 const id = "fair"
@@ -216,6 +219,12 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.file(ctx, e, args)
 	case "sign":
 		return m.sign(ctx, e, args)
+	case "orders":
+		return m.openOrders(ctx, e)
+	case "order":
+		return m.giveOrder(ctx, e, args)
+	case "bell":
+		return m.askBell(ctx, e, args)
 	}
 	if m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only this server's admins set up the fair")
@@ -353,7 +362,7 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 		head, s.teams[at].channel, n[at], sum[at], ordinal(rank), s.when(m.now()))
 	var more []discord.ContainerSubComponent
 	if night := s.tonight(m.now()); night > 0 {
-		more = append(more, caseRow())
+		more = append(more, caseRow(night))
 	}
 	return private(brand.Card(brand.ColorNotice, Name, "your stall", body, more...)), nil
 }
@@ -426,6 +435,20 @@ func (m *Module) send(ctx context.Context, guild, channel snowflake.ID, card dis
 		return err
 	}
 	_, err := r.CreateMessage(channel, public(card), rest.WithCtx(ctx))
+	m.guard.Done(guild, err)
+	return err
+}
+
+// sendFile posts one card with its picture through the guard.
+func (m *Module) sendFile(ctx context.Context, guild, channel snowflake.ID, card discord.ContainerComponent, f *discord.File) error {
+	r, _ := m.client()
+	if r == nil {
+		return errors.New("fair: not up yet")
+	}
+	if err := m.guard.Allow(guild, guard.MessageSend); err != nil {
+		return err
+	}
+	_, err := r.CreateMessage(channel, public(card, f), rest.WithCtx(ctx))
 	m.guard.Done(guild, err)
 	return err
 }
