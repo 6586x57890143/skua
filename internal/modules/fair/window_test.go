@@ -3,6 +3,8 @@ package fair
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +12,8 @@ import (
 	"time"
 
 	"github.com/disgoorg/snowflake/v2"
+
+	"github.com/6586x57890143/skua/internal/pixel"
 )
 
 // A stall's vote is the window most of its members chose, the one shown
@@ -173,6 +177,35 @@ func TestChristmas(t *testing.T) {
 	for _, sh := range paid {
 		if sh.User == 31 && sh.Weight == 0 || sh.User == 12 {
 			t.Fatal("paid", sh)
+		}
+	}
+}
+
+// The window and the presents are stills a message carries; SKUA_SHOW=dir
+// writes them out to look at.
+func TestPaintedScreens(t *testing.T) {
+	pixel.Draft.Store(false)
+	defer pixel.Draft.Store(true)
+	shots := map[string]func() ([]byte, error){
+		"window_short": func() ([]byte, error) { return WindowScreen("a lantern in the snow") },
+		"window_long": func() ([]byte, error) {
+			return WindowScreen(strings.Repeat("the gate, and who waits there in the cold ", 8)[:windowLong])
+		},
+		"window_wide": func() ([]byte, error) { return WindowScreen(strings.Repeat("WWMM ", windowLong/5)) },
+		"lock":        func() ([]byte, error) { return LockScreen(map[int]int{0: 3, 4: 1}) },
+	}
+	for n := range presents {
+		shots[fmt.Sprint("present_", n)] = func() ([]byte, error) { return PresentScreen(n) }
+	}
+	for name, shot := range shots {
+		pic, err := shot()
+		if err != nil || len(pic) == 0 || len(pic) > 4<<20 {
+			t.Fatal(name, len(pic), err)
+		}
+		if dir := os.Getenv("SKUA_SHOW"); dir != "" {
+			if err := os.WriteFile(filepath.Join(dir, name+".jpg"), pic, 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

@@ -29,8 +29,8 @@ import (
 // lights and says nothing more; the first three stalls in share the prize.
 
 const (
-	lockCost = 5
-	kindLock = "lock"
+	lockCost     = 5
+	kindLock     = "lock"
 	kindLockMiss = "lockmiss"
 	// lockTries is the most wrong tries a stall has at the lock.
 	lockTries = 6
@@ -132,20 +132,21 @@ func (m *Module) lockCard(ctx context.Context, s server, stall int) (discord.Con
 // a question.
 func LockScreen(known map[int]int) ([]byte, error) {
 	c := pixel.New(screenW, screenH)
-	c.Picture(square(), image.Point{}, 1)
-	c.Window(image.Rect(4, 58, screenW-4, 168))
-	c.Print(pixel.Bold, 14, 66, "the tenth stall's lock", pixel.Ink)
+	// The painting's lock hangs in the middle, so the places sit over the
+	// awning above it.
+	c.Picture(lockArt(), image.Point{}, 1)
+	c.Window(image.Rect(4, 4, screenW-4, 86))
+	c.Print(pixel.Bold, 14, 10, "the tenth stall's lock", pixel.Ink)
 	for p := range Stalls {
 		x := 14 + p*40
-		c.Outline(image.Rect(x-2, 92, x+34, 128), pixel.Line)
+		c.Outline(image.Rect(x-2, 28, x+34, 64), pixel.Line)
 		if e, ok := known[p]; ok {
-			c.BigGrid(pixel.Fair[stalls[e].key], image.Pt(x, 94), 2)
+			c.BigGrid(pixel.Fair[stalls[e].key], image.Pt(x, 30), 2)
 		} else {
-			c.BigGrid(unknown, image.Pt(x, 94), 2)
+			c.BigGrid(unknown, image.Pt(x, 30), 2)
 		}
-		c.Print(pixel.Regular, x+10, 134, ordinal(p+1), pixel.Dim)
+		c.Print(pixel.Regular, x+10, 68, ordinal(p+1), pixel.Dim)
 	}
-	c.Tab(image.Rect(4, 2, 140, 40), "midwinter fair")
 	return c.Screen(screenScale)
 }
 

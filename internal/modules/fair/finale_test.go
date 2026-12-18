@@ -290,6 +290,9 @@ func TestNewYear(t *testing.T) {
 	if len(fx.r.posts[fairCh]) != posts {
 		t.Fatal("the end went up twice")
 	}
+	if said, err := fx.act(t, 10, "fair:rules"); err != nil || !strings.Contains(said, "how it works") {
+		t.Fatal(said, err)
+	}
 	if said, err := fx.act(t, 10, "fair:mine"); err != nil || !strings.Contains(said, "the **candy canes** won the fair") {
 		t.Fatal(said, err)
 	}
