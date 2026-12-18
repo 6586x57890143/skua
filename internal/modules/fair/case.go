@@ -60,8 +60,11 @@ const (
 	deedSign = "sign"
 )
 
-// boost is n lights as night counts them.
+// boost is n lights as night counts them, a loss as much as a gain.
 func boost(n, night int) int {
+	if n < 0 {
+		return -boost(-n, night)
+	}
 	if night >= late {
 		return (n*3 + 1) / 2
 	}
@@ -544,11 +547,15 @@ func (m *Module) hand(ctx context.Context, guild snowflake.ID, night, at int, us
 }
 
 // caseRow is tonight's buttons.
-func caseRow() discord.ActionRowComponent {
-	return discord.NewActionRow(
+func caseRow(night int) discord.ActionRowComponent {
+	row := discord.NewActionRow(
 		discord.NewPrimaryButton("take a clue", id+":clue"),
 		discord.NewSecondaryButton("file an answer", id+":form"),
 	)
+	if hasSnow(night) {
+		row = row.AddComponents(discord.NewSecondaryButton("snow orders", id+":orders"))
+	}
+	return row
 }
 
 // caseCard is what a stall's channel is told when a night's case opens.
@@ -571,7 +578,7 @@ func caseCard(s server, night int, c theCase) discord.ContainerComponent {
 		"one of you files an answer and another countersigns it: three tries, worth %s lights by the try\n-# the case closes <t:%d:R>",
 		names(who), names(where), names(what), names(when), len(c.clues),
 		open.Add(secondAfter).Unix(), open.Add(deckAfter).Unix(), strings.Join(worth, ", "), s.closesAt(night).Unix())
-	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: the case", night), body, caseRow())
+	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: the case", night), body, caseRow(night))
 }
 
 // Storage.

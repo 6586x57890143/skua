@@ -29,6 +29,15 @@ func (m *Module) clock(ctx context.Context, s server) {
 	}
 	now := m.now()
 	for n := 1; n <= Nights; n++ {
+		for k, after := range bellAt {
+			start := s.opensAt(n).Add(after)
+			if !now.Before(start) && now.Before(start.Add(bellLong)) {
+				m.step(ctx, s.id, fmt.Sprintf("bell:%d:%d", n, k), func() error { return m.ring(ctx, s, n, k) })
+			}
+			if end := start.Add(bellLong); !now.Before(end) && now.Sub(end) < resultsFor {
+				m.step(ctx, s.id, fmt.Sprintf("bellend:%d:%d", n, k), func() error { return m.bellEnd(ctx, s, n, k) })
+			}
+		}
 		if !hasCase(n) {
 			continue
 		}
@@ -50,6 +59,9 @@ func (m *Module) clock(ctx context.Context, s server) {
 			}
 		}
 		if !now.Before(shut) && now.Sub(shut) < resultsFor {
+			if hasSnow(n) {
+				m.step(ctx, s.id, fmt.Sprintf("snow:%d", n), func() error { return m.snowResults(ctx, s, n) })
+			}
 			m.step(ctx, s.id, fmt.Sprintf("close:%d", n), func() error { return m.results(ctx, s, n) })
 			for i, t := range s.teams {
 				if t.channel == 0 {

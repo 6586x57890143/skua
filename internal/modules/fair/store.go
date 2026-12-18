@@ -123,7 +123,7 @@ func saveLadder(ctx context.Context, db DB, guild, message snowflake.ID) error {
 }
 
 func dropServer(ctx context.Context, db DB, guild snowflake.ID) error {
-	for _, t := range []string{"fair_deed", "fair_filing", "fair_step", "fair_light", "fair_member", "fair_team", "fair_guild"} {
+	for _, t := range []string{"fair_order", "fair_bell", "fair_deed", "fair_filing", "fair_step", "fair_light", "fair_member", "fair_team", "fair_guild"} {
 		if _, err := db.Exec(ctx, "delete from "+t+" where guild_id = $1", int64(guild)); err != nil {
 			return err
 		}

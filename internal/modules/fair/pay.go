@@ -63,6 +63,11 @@ func paying(night int) int {
 
 // payNight pays night and posts the receipts.
 func (m *Module) payNight(ctx context.Context, s server, night int) error {
+	// The snow's lights first: they weigh in the pay, and settling is
+	// once however many times it's asked.
+	if _, err := m.settleSnow(ctx, s, night); err != nil {
+		return err
+	}
 	shares, at, err := m.shares(ctx, s, night)
 	if err != nil {
 		return err
