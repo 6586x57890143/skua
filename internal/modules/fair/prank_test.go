@@ -53,6 +53,13 @@ func TestPranks(t *testing.T) {
 	if said, err := fx.act(t, 10, "fair:prank"); err != nil || !strings.Contains(said, "which team gets it") || strings.Contains(said, "candy canes") {
 		t.Fatal(said, err)
 	}
+	// Picking a team opens the prank form at once, reading nothing.
+	if _, err := fx.act(t, 10, "fair:prankat:0", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.act(t, 10, "fair:prankat:0", "0"); err == nil {
+		t.Fatal("a form to prank your own team")
+	}
 	if _, err := fx.pull(t, 10, 0, 0, ""); err == nil || !strings.Contains(err.Error(), "own team") {
 		t.Fatal("pranked its own team", err)
 	}
