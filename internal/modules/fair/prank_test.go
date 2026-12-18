@@ -60,6 +60,9 @@ func TestPranks(t *testing.T) {
 	if _, err := fx.act(t, 10, "fair:prankat:0", "0"); err == nil {
 		t.Fatal("a form to prank your own team")
 	}
+	if _, err := fx.act(t, 10, "fair:prankat", "1"); err != nil {
+		t.Fatal("a menu from before the fix", err)
+	}
 	if _, err := fx.pull(t, 10, 0, 0, ""); err == nil || !strings.Contains(err.Error(), "own team") {
 		t.Fatal("pranked its own team", err)
 	}
