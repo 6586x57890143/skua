@@ -78,6 +78,8 @@ type Module struct {
 	// fresh are the servers whose greetings were brought up to date since
 	// boot.
 	fresh map[snowflake.ID]bool
+	// bumped is when each team channel's prank card was last looked at.
+	bumped map[snowflake.ID]time.Time
 	// cases are the nights' cases as they're drawn, done the clock's
 	// steps taken.
 	cases  map[caseKey]theCase
@@ -99,7 +101,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, regulars 
 		log: log, guard: g, db: db, regulars: regulars, now: time.Now, Screen: filter.Default(),
 		on:      func(snowflake.ID) bool { return true },
 		trouble: map[snowflake.ID]string{}, next: map[snowflake.ID]time.Time{}, keeping: map[snowflake.ID]bool{},
-		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{}, fresh: map[snowflake.ID]bool{},
+		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{}, fresh: map[snowflake.ID]bool{}, bumped: map[snowflake.ID]time.Time{},
 		cases: map[caseKey]theCase{}, done: map[string]bool{}, wait: map[string]time.Time{},
 	}
 	var err error
