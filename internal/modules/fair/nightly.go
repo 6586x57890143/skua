@@ -60,10 +60,20 @@ func pickWinners(r *rand.Rand, who []snowflake.ID, won map[snowflake.ID]int, n i
 	return out
 }
 
-// nightPrizes draws night's codes among its top team.
+// nightPrizes draws night's codes among its top team, and says so even on
+// a try after one that drew them and failed to.
 func (m *Module) nightPrizes(ctx context.Context, s server, night int) error {
 	free, err := nightCodes(ctx, m.db, s.id, night)
-	if err != nil || len(free) == 0 {
+	if err != nil {
+		return err
+	}
+	given, err := nightGiven(ctx, m.db, s.id, night)
+	if err != nil || len(free)+given == 0 {
+		return err
+	}
+	// The snow weighs in who tops the night, and settling it is once
+	// however many times it's asked.
+	if _, err := m.settleSnow(ctx, s, night); err != nil {
 		return err
 	}
 	lights, err := nightLights(ctx, m.db, s.id, night)
@@ -92,26 +102,36 @@ func (m *Module) nightPrizes(ctx context.Context, s server, night int) error {
 	if err != nil {
 		return err
 	}
+	placed, err := loadPlaced(ctx, m.db, s.id)
+	if err != nil {
+		return err
+	}
+	// Nobody wins two in a night, a try after one that failed included.
+	tonight, err := codeHolders(ctx, m.db, s.id, night)
+	if err != nil {
+		return err
+	}
 	var who []snowflake.ID
 	for _, p := range played {
-		if slices.Contains(tops, p.stall) && !top[p.user] && !slices.Contains(who, p.user) {
+		is, ok := placed[p.user]
+		if ok && !is.out && !is.gone && !tonight[p.user] && slices.Contains(tops, p.stall) && !top[p.user] && !slices.Contains(who, p.user) {
 			who = append(who, p.user)
 		}
 	}
 	slices.Sort(who)
 	winners := pickWinners(draw(s.secret, "codes", night, 0), who, won, len(free))
 	for i, u := range winners {
-		if err := giveCode(ctx, m.db, free[i], u); err != nil {
+		if err := giveCode(ctx, m.db, free[i], u, night); err != nil {
 			return err
 		}
 	}
-	if len(winners) == 0 || s.channel == 0 {
+	if given += len(winners); given == 0 || s.channel == 0 {
 		return nil
 	}
 	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("is one mine?", id+":prize"), "pp_key"))
 	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d's prizes", night),
 		fmt.Sprintf("%s drawn among %s who played on night %d, the team with the most lights. anyone who already won one is much less likely to win again. press the button to see if it's you. only you will see the answer",
-			plural(len(winners), "prize code was", "prize codes were"), stallNames(tops), night), row))
+			plural(given, "prize code was", "prize codes were"), stallNames(tops), night), row))
 }
 
 // nightCodes is night's codes not yet drawn, in the order they were loaded.
@@ -121,6 +141,13 @@ func nightCodes(ctx context.Context, db DB, guild snowflake.ID, night int) ([]in
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// nightGiven is how many of night's codes have been drawn.
+func nightGiven(ctx context.Context, db DB, guild snowflake.ID, night int) (int, error) {
+	var n int
+	err := db.QueryRow(ctx, `select count(*) from fair_code where guild_id = $1 and night = $2 and user_id <> 0`, int64(guild), night).Scan(&n)
+	return n, err
 }
 
 // codeWins is how many codes each winner has.

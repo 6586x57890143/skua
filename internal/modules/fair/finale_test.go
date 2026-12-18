@@ -221,7 +221,7 @@ func TestNewYear(t *testing.T) {
 		t.Fatal(err)
 	}
 	free, _ := freeCodes(ctx, fx.db, guildID)
-	if err := giveCode(ctx, fx.db, free[0], 10); err != nil {
+	if err := giveCode(ctx, fx.db, free[0], 10, morning); err != nil {
 		t.Fatal(err)
 	}
 	// The morning's post fails: nothing after it goes ahead.
