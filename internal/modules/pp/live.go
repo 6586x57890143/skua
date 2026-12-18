@@ -171,6 +171,8 @@ type server struct {
 	// and seeded whether it has had its one seed.
 	fund   int64
 	seeded bool
+	// fairNights are the fair's nights paid, as far as this skua knows.
+	fairNights map[fairNight]bool
 	// checkpoints are the weekly checkpoints paid and not yet posted, and
 	// joinders the pacts finished and not yet told.
 	checkpoints []checkpointNews

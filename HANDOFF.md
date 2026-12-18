@@ -15,6 +15,7 @@ Written 2026-10-02. Read this with `CLAUDE.md` and `SPEC.md`.
 | `feat/lovebird` | Milestone 16, `/lovebird`: dating in one server, sealed at rest. Not run against Discord yet. `docs/lovebird.md` lists what its keeper does before it is switched on. |
 | `feat/fair` | Milestone 18, PR 1: the midwinter fair's teams, dealing, lights, `/fair` and the ladder. Off until a server turns it on. Not run against Discord yet. Next: the nightly case, then pay, then the games between stalls and the finale. |
 | `feat/fair-case` | Milestone 18, PR 2: the nightly case (generator and solver, clue pictures, filing and countersigning, results, hands), migration 063. Builds on PR 1. Clue art is stand-ins from pp's portraits and icons. Not run against Discord yet. |
+| `feat/fair-pay` | Milestone 18, PR 3: charter v8 (`FairNight`, `FairMatch`), `pp.PayFair` with ledger reason `fair`, the fair's nightly pay and receipts. Builds on PR 2. The match itself is PR 5. |
 | `feat/notify` | Milestone 8, `/notify`: creator alerts for youtube, x, tiktok, twitch and kick. Not yet run against Discord. |
 
 ## What M0 did

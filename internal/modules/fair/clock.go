@@ -62,6 +62,9 @@ func (m *Module) clock(ctx context.Context, s server) {
 				})
 			}
 		}
+		if pay := s.paysAt(n); m.Pay != nil && !now.Before(pay) && now.Sub(pay) < resultsFor {
+			m.step(ctx, s.id, fmt.Sprintf("pay:%d", n), func() error { return m.payNight(ctx, s, n) })
+		}
 	}
 }
 
@@ -69,9 +72,9 @@ func (m *Module) clock(ctx context.Context, s server) {
 func (m *Module) step(ctx context.Context, guild snowflake.ID, name string, do func() error) {
 	key := guild.String() + ":" + name
 	m.mu.Lock()
-	done := m.done[key]
+	done, wait := m.done[key], m.wait[key]
 	m.mu.Unlock()
-	if done || !m.live(guild) {
+	if done || m.now().Before(wait) || !m.live(guild) {
 		return
 	}
 	mine, err := claimStep(ctx, m.db, guild, name)
@@ -85,10 +88,14 @@ func (m *Module) step(ctx context.Context, guild snowflake.ID, name string, do f
 	}
 	if err != nil {
 		m.log.Warn("fair: the clock", "guild", guild, "step", name, "err", err)
+		m.mu.Lock()
+		m.wait[key] = m.now().Add(retryEvery)
+		m.mu.Unlock()
 		return
 	}
 	m.mu.Lock()
 	m.done[key] = true
+	delete(m.wait, key)
 	m.mu.Unlock()
 }
 

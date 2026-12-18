@@ -392,7 +392,8 @@ func run(log *slog.Logger) error {
 		}
 	}
 	// fair deals its teams from who /pp's ledger has been about, so it
-	// needs the database too.
+	// needs the database too, and pays out of /pp's contest fund.
+	var fairs *fair.Module
 	if purgeDB != nil {
 		if fr, err := fair.New(ctx, log, g, purgeDB, func(ctx context.Context, guild snowflake.ID) (map[snowflake.ID]int, error) {
 			return pp.Regulars(ctx, purgeDB, guild, time.Now())
@@ -408,6 +409,8 @@ func run(log *slog.Logger) error {
 				}
 				return nil
 			}
+			fr.Operators = bootstrap.Has
+			fairs = fr
 			all = append(all, fr)
 		}
 	}
@@ -437,6 +440,21 @@ func run(log *slog.Logger) error {
 		} else {
 			pot.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
 			pot.Guard = g
+			// The fair pays out of the contest fund only while pp runs.
+			if fairs != nil {
+				fairs.Pay = func(ctx context.Context, guild snowflake.ID, edition int64, night, left int, shares []fair.Share) ([]fair.Paid, bool, error) {
+					in := make([]pp.FairShare, len(shares))
+					for i, sh := range shares {
+						in[i] = pp.FairShare{User: sh.User, Weight: sh.Weight}
+					}
+					got, done, err := pot.PayFair(ctx, guild, edition, night, left, in)
+					out := make([]fair.Paid, len(got))
+					for i, p := range got {
+						out[i] = fair.Paid{User: p.User, PP: p.PP}
+					}
+					return out, done, err
+				}
+			}
 			// A redeemed beta key asks merlin for the beta role over the link;
 			// merlin decides whether skua may ask for it.
 			if fleetLink != nil {

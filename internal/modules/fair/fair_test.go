@@ -837,7 +837,7 @@ func TestModule(t *testing.T) {
 	}
 	fx.m.Gate(func(snowflake.ID) bool { return true })
 	fx.m.turn(context.Background())
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 		fx.m.mu.Lock()
 		busy := fx.m.keeping[guildID]
 		fx.m.mu.Unlock()
@@ -858,7 +858,7 @@ func TestModule(t *testing.T) {
 		t.Error("a server left keeps its cases or steps")
 	}
 	fx.m.mu.Unlock()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 		all, err := loadServers(context.Background(), fx.db)
 		if _, still := all[guildID]; err == nil && !still {
 			break

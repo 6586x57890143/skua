@@ -17,6 +17,7 @@ var charterHashes = map[string]string{
 	"5": "bdc362200adf",
 	"6": "46cca2a33e57",
 	"7": "ce351341278b",
+	"8": "005b506b076f",
 }
 
 func TestCharterPinned(t *testing.T) {
