@@ -20,9 +20,15 @@ import (
 	"github.com/6586x57890143/skua/internal/pixel"
 )
 
-func throw(from, to int) order { return order{user: snowflake.ID(10 + from), stall: from, kind: orderThrow, target: to} }
-func gift(from, to int) order  { return order{user: snowflake.ID(10 + from), stall: from, kind: orderGift, target: to} }
-func wall(at int) order        { return order{user: snowflake.ID(10 + at), stall: at, kind: orderWall, target: -1} }
+func throw(from, to int) order {
+	return order{user: snowflake.ID(10 + from), stall: from, kind: orderThrow, target: to}
+}
+func gift(from, to int) order {
+	return order{user: snowflake.ID(10 + from), stall: from, kind: orderGift, target: to}
+}
+func wall(at int) order {
+	return order{user: snowflake.ID(10 + at), stall: at, kind: orderWall, target: -1}
+}
 
 // The snow's rules: a throw hits unless walled, harder at a stall that
 // gave; gifts both ways are worth twice; the truce names a thrower and

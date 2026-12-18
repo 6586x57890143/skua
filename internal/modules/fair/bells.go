@@ -98,17 +98,54 @@ func (m *Module) flightOf(s server, night, round int) flight {
 	return f
 }
 
-// burst is a firework age frames after it went up, round p.
-func burst(c *pixel.Canvas, p image.Point, age int, ink uint8) {
+// shell is a firework's colours: its white heart, the colour itself and
+// the ember it cools to.
+type shell [3]uint32
+
+var shells = []shell{
+	{0xFFF6D0, 0xF2B33A, 0x9A5A1A},
+	{0xFFE0DC, 0xD9536A, 0x7A2434},
+	{0xE8F6FF, 0x7FB8E0, 0x345F80},
+	{0xEAFFE0, 0x86C870, 0x2F6A3A},
+}
+
+// burst is a firework age frames after it went up, round p: the rocket's
+// flash, then sixteen sparks flying out as streaks, white at their heads,
+// that droop and cool to embers as they go.
+func burst(c *pixel.Canvas, p image.Point, age int, sh shell) {
+	dot := func(x, y int, rgb uint32) { c.Fill(image.Rect(x, y, x+1, y+1), c.Dye(rgb)) }
 	if age == 0 {
-		c.Fill(image.Rect(p.X-1, p.Y-1, p.X+2, p.Y+2), ink)
+		for y := 1; y < 6; y++ { // the trail it climbed
+			dot(p.X, p.Y+y, sh[2])
+		}
+		c.Fill(image.Rect(p.X-1, p.Y-1, p.X+2, p.Y+2), c.Dye(sh[1]))
+		dot(p.X, p.Y, sh[0])
 		return
 	}
-	r := 2 + age*3
-	for k := range 12 {
-		a := float64(k) * math.Pi / 6
-		x, y := p.X+int(math.Round(float64(r)*math.Cos(a))), p.Y+int(math.Round(float64(r)*math.Sin(a)))
-		c.Fill(image.Rect(x, y, x+2, y+2), ink)
+	r := float64(1 + age*5)
+	drop := float64(age * age / 2)
+	for k := range 16 {
+		sin, cos := math.Sincos(float64(k)*math.Pi/8 + 0.2)
+		head := func(at float64) (int, int) {
+			return p.X + int(math.Round(at*cos)), p.Y + int(math.Round(at*sin+drop*at/r))
+		}
+		switch age {
+		case 1, 2:
+			for t := r - 3; t < r; t++ {
+				x, y := head(t)
+				dot(x, y, sh[1])
+			}
+			x, y := head(r)
+			dot(x, y, sh[0])
+		default:
+			if k%2 == age%2 {
+				x, y := head(r)
+				dot(x, y, sh[2])
+			}
+		}
+	}
+	if age == 1 {
+		c.Fill(image.Rect(p.X-1, p.Y-1, p.X+2, p.Y+2), c.Dye(sh[0]))
 	}
 }
 
@@ -156,8 +193,7 @@ func (f flight) frames(tab string) []*pixel.Canvas {
 				// Each bursts once a loop, at a frame of its own, and
 				// fades over four.
 				if age := (fr - g.x%frames + frames) % frames; age < 4 {
-					inks := []uint8{pixel.Gilt, pixel.Crimson, pixel.Glass, pixel.Yellow}
-					burst(c, image.Pt(16+g.x%(screenW-32), g.y), age, inks[k%len(inks)])
+					burst(c, image.Pt(16+g.x%(screenW-32), g.y), age, shells[k%len(shells)])
 				}
 				continue
 			}

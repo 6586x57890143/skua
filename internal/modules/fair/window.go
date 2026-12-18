@@ -76,7 +76,9 @@ const (
 	refused
 )
 
-func theme(secret []byte) string { return themes[draw(secret, "theme", christmas, 0).IntN(len(themes))] }
+func theme(secret []byte) string {
+	return themes[draw(secret, "theme", christmas, 0).IntN(len(themes))]
+}
 
 func present(secret []byte, user snowflake.ID) string {
 	return presents[draw(secret, "present:"+user.String(), christmas, 0).IntN(len(presents))]

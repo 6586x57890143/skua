@@ -144,74 +144,145 @@ func cell(s, x0, y0, x1, y1 int) image.Rectangle {
 	return image.Rect(x0, y0, x1, y1).Add(image.Pt(3+s*slot, ground-40))
 }
 
-// drawStall is a stall with its awning in the team's two colours, snow on
-// it, what it sells hung in its front, and the inside as warm as its
-// lights.
+// The stalls are drawn the way lovebird's birds are: each part a material
+// in three tones, lit from the top left, in a dark outline.
+const (
+	soot  = 0x14100E // the outline, and the dark inside a cold stall
+	night = 0x0C1222 // what the awning's underside fades to
+)
+
+// sunny and shady are a colour toward the light and away from it.
+func sunny(rgb uint32) uint32 { return mix(rgb, 0xFFF4DC, 0.28) }
+func shady(rgb uint32) uint32 { return mix(rgb, night, 0.42) }
+
+// drawStall is a stall with its scalloped awning in the team's two colours,
+// snow on it, what it sells hung in its front, and the inside as warm as
+// its lights.
 func drawStall(c *pixel.Canvas, s int, st stall, lit int) {
 	glow := float64(lit) / bulbs
+	dot := func(x, y int, rgb uint32) { c.Fill(cell(s, x, y, x+1, y+1), c.Dye(rgb)) }
 	fill := func(x0, y0, x1, y1 int, rgb uint32) { c.Fill(cell(s, x0, y0, x1, y1), c.Dye(rgb)) }
-	fill(1, 13, 33, 40, 0x14100E)
-	fill(4, 14, 30, 31, mix(0x1A1614, 0xC98A3A, glow*0.85))
-	// Posts, the counter and its planks.
-	fill(2, 13, 4, 40, 0x4A3424)
-	fill(30, 13, 32, 40, 0x4A3424)
-	fill(1, 31, 33, 33, mix(0x8A6440, 0xE0B070, glow*0.6))
+	fill(1, 12, 33, 40, soot)
+	// The inside, warmest low down where the lamps hang over the counter,
+	// banded and dithered so it glows rather than fills.
+	cold, warm := uint32(0x1A1614), uint32(0xD8954A)
+	for y := 13; y < 31; y++ {
+		v := int(16 * 3 * glow * (0.3 + 0.7*float64(y-13)/17))
+		for x := 4; x < 30; x++ {
+			band := v / 16
+			if (v%16-5)*16/6 > bayer[y%4][x%4] { // only where two bands meet
+				band++
+			}
+			dot(x, y, mix(cold, warm, float64(band)/3*0.85))
+		}
+	}
+	// Posts: a lit edge toward the light.
+	for _, x := range []int{2, 30} {
+		fill(x, 12, x+2, 40, 0x4A3424)
+		fill(x, 12, x+1, 40, lit3(0x4A3424))
+	}
+	// The counter, its top catching the light from inside.
+	fill(1, 31, 33, 32, mix(0xB08450, 0xFFD890, glow*0.7))
+	fill(1, 32, 33, 33, mix(0x7A5636, 0xC08A4A, glow*0.5))
 	fill(3, 34, 31, 39, 0x6B4A2E)
+	for x := 3; x < 31; x++ {
+		dot(x, 34, 0x80593A)
+	}
 	for x := 9; x < 31; x += 6 {
 		fill(x, 34, x+1, 39, 0x4A3424)
 	}
 	c.Emblem(st.key, cell(s, 9, 15, 25, 31).Min)
-	// The awning: stripes falling from a narrow ridge, scalloped.
-	for y := range 9 {
+	// The awning: stripes falling from a narrow ridge, lit up top where it
+	// faces the sky, a fold of shade down each stripe's right edge, and in
+	// shade low down before its scalloped hem.
+	for y := range 10 {
 		in := 4 - y/2
-		dark := 0.22
-		if y > 6 {
-			dark = 0.4
-		}
 		for x := in; x < 34-in; x++ {
-			fill(x, 3+y, x+1, 4+y, mix(st.awning[(x/4)%2], 0x0C1222, dark))
+			ink := st.awning[(x/4)%2]
+			switch {
+			case y < 2:
+				ink = sunny(ink)
+			case x%4 == 3 || y > 7:
+				ink = shady(ink)
+			}
+			dot(x, 3+y, ink)
 		}
 	}
 	for x := range 34 {
-		if x%4 != 3 {
-			fill(x, 12, x+1, 13, mix(st.awning[(x/4)%2], 0x0C1222, 0.5))
+		if x%4 == 1 || x%4 == 2 {
+			dot(x, 13, shady(st.awning[(x/4)%2]))
 		}
 	}
+	outline(c, s)
 	drift(c, s, 4, 30)
 }
 
-// drift is the snow lying on a roof from x0 to x1.
+// lit3 is a little lighter, for an edge.
+func lit3(rgb uint32) uint32 { return mix(rgb, 0xFFF4DC, 0.18) }
+
+// outline rings the awning's top edge in soot.
+func outline(c *pixel.Canvas, s int) {
+	for y := range 10 {
+		in := 4 - y/2
+		c.Fill(cell(s, in-1, 3+y, in, 4+y), c.Dye(soot))
+		c.Fill(cell(s, 34-in, 3+y, 35-in, 4+y), c.Dye(soot))
+	}
+}
+
+// bayer is the ordered dither between two tones.
+var bayer = [4][4]int{{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}}
+
+// drift is the snow lying on a roof from x0 to x1: a lit crest, then
+// blue shade where it meets the roof.
 func drift(c *pixel.Canvas, s, x0, x1 int) {
 	for x := x0; x < x1; x++ {
-		c.Fill(cell(s, x, 2-(x*7/5)%2, x+1, 4), c.Dye(0xE6ECF4))
+		top := 2 - (x*7/5)%2
+		c.Fill(cell(s, x, top-1, x+1, top), c.Dye(soot))
+		c.Fill(cell(s, x, top, x+1, 4), c.Dye(0xE6ECF4))
+		if x < (x0+x1)/2 {
+			c.Fill(cell(s, x, top, x+1, top+1), c.Dye(0xFFFFFF))
+		}
 		c.Fill(cell(s, x, 4, x+1, 5), c.Dye(0xA9B8CC))
 	}
 }
 
-// drawShutter is the tenth stall, boarded up and dark.
+// drawShutter is the tenth stall, boarded up and dark, a thread of gold
+// at its seams.
 func drawShutter(c *pixel.Canvas, s int) {
-	c.Fill(cell(s, 1, 5, 33, 40), c.Dye(0x14100E))
+	c.Fill(cell(s, 1, 5, 33, 40), c.Dye(soot))
 	c.Fill(cell(s, 3, 6, 31, 39), c.Dye(0x343A44))
+	c.Fill(cell(s, 3, 6, 4, 39), c.Dye(0x48505C))
 	for y := 11; y < 39; y += 6 {
 		c.Fill(cell(s, 3, y, 31, y+1), c.Dye(0x23272F))
+		for x := 4; x < 31; x += 5 {
+			c.Fill(cell(s, x, y, x+1, y+1), c.Dye(0x8A6A2A))
+		}
 	}
 	for i := range 24 { // a board nailed across it
 		c.Fill(cell(s, 5+i, 30-i*2/3, 6+i, 33-i*2/3), c.Dye(0x4C4238))
+		c.Fill(cell(s, 5+i, 30-i*2/3, 6+i, 31-i*2/3), c.Dye(0x645848))
 	}
 	drift(c, s, 2, 32)
 }
 
 // drawBulbs is the string along a stall's awning at frame f: those lit
-// glow a little brighter in a slow wave along it, and never go out.
+// glow a little brighter in a slow wave along it, and never go out, each
+// in a dithered halo of its own light.
 func drawBulbs(c *pixel.Canvas, s, lit, f int) {
 	for b := range bulbs {
-		rgb := uint32(0x3A3A40)
-		if b < lit {
-			wave := 0.5 + 0.5*math.Sin(2*math.Pi*(float64(f)/frames-float64(b)/bulbs))
-			rgb = mix(0xF2B33A, 0xFFF3C0, math.Round(wave*3)/3)
-		}
 		x, y := 1+b*3, 13+b%2
-		c.Fill(cell(s, x, y, x+2, y+2), c.Dye(rgb))
+		if b >= lit {
+			c.Fill(cell(s, x, y, x+2, y+2), c.Dye(0x3A3A40))
+			continue
+		}
+		wave := 0.5 + 0.5*math.Sin(2*math.Pi*(float64(f)/frames-float64(b)/bulbs))
+		if wave > 0.5 { // the halo, on the dark under the awning only
+			for _, d := range [4][2]int{{-1, 0}, {2, 0}, {0, 2}, {1, 2}} {
+				c.Fill(cell(s, x+d[0], y+d[1], x+d[0]+1, y+d[1]+1), c.Dye(0x8A5A22))
+			}
+		}
+		c.Fill(cell(s, x, y, x+2, y+2), c.Dye(mix(0xF2B33A, 0xFFF3C0, math.Round(wave*3)/3)))
+		c.Fill(cell(s, x, y, x+1, y+1), c.Dye(0xFFFBEA))
 	}
 }
 

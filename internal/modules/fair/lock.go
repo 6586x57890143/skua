@@ -29,8 +29,8 @@ import (
 // lights and says nothing more; the first three stalls in share the prize.
 
 const (
-	lockCost = 5
-	kindLock = "lock"
+	lockCost     = 5
+	kindLock     = "lock"
 	kindLockMiss = "lockmiss"
 	// lockTries is the most wrong tries a stall has at the lock.
 	lockTries = 6
