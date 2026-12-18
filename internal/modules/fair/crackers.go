@@ -52,44 +52,44 @@ type riddle struct {
 }
 
 var crackerBank = []riddle{
-	{"the more you take, the more you leave behind. what are they?", "footsteps", [3]string{"snowflakes", "crumbs", "presents"}},
-	{"what has a neck but no head?", "a bottle", [3]string{"a scarf", "a snowman", "a candle"}},
-	{"what gets wetter the more it dries?", "a towel", [3]string{"a sponge", "a mitten", "a sock"}},
-	{"what has a face and two hands, but no arms or legs?", "a clock", [3]string{"a snowman", "a puppet", "a mirror"}},
-	{"what can you catch but never throw?", "a cold", [3]string{"a snowball", "a ball", "a bouquet"}},
-	{"what's white when it's dirty and black when it's clean?", "a blackboard", [3]string{"a chimney", "a coal sack", "a stove"}},
-	{"what goes up a chimney down, but can't go down a chimney up?", "an umbrella", [3]string{"smoke", "santa", "soot"}},
-	{"i'm tall when i'm young and short when i'm old. what am i?", "a candle", [3]string{"a tree", "a stocking", "a carol"}},
-	{"what has one eye but can't see?", "a needle", [3]string{"a carrot", "a button", "a mitten"}},
-	{"what runs but never walks, and has a mouth but never talks?", "a river", [3]string{"a sleigh", "a clock", "a fire"}},
-	{"what has many teeth but can't bite?", "a comb", [3]string{"a snowman", "a wreath", "a mitten"}},
-	{"what can you keep after giving it to someone?", "your word", [3]string{"a snowflake", "a candle", "a gift"}},
-	{"what's always in front of you but can't be seen?", "the future", [3]string{"the north", "the snow", "the spire"}},
-	{"what has a head and a tail but no body?", "a coin", [3]string{"a sleigh", "a ribbon", "a stocking"}},
-	{"what kind of room has no doors or windows?", "a mushroom", [3]string{"a cellar", "a chimney", "a stall"}},
-	{"what fills a room but takes up no space?", "light", [3]string{"smoke", "snow", "a tree"}},
-	{"what has words but never speaks?", "a book", [3]string{"a bell", "a parrot", "a lantern"}},
-	{"forward i'm heavy, backward i'm not. what am i?", "a ton", [3]string{"a sack", "a log", "a bell"}},
-	{"what goes up but never comes down?", "your age", [3]string{"a kite", "a snowball", "a sleigh"}},
+	{"the more you take, the more you leave behind. what are they?", "footsteps", [3]string{"breaths", "photographs", "secrets"}},
+	{"what has a neck but no head?", "a bottle", [3]string{"a river", "a coin", "a needle"}},
+	{"what gets wetter the more it dries?", "a towel", [3]string{"a candle", "a river", "a cloud"}},
+	{"what has a face and two hands, but no arms or legs?", "a clock", [3]string{"a coin", "a mountain", "a mirror"}},
+	{"what can you catch but never throw?", "a cold", [3]string{"a shadow", "an echo", "a promise"}},
+	{"what's white when it's dirty and black when it's clean?", "a blackboard", [3]string{"a chimney", "a shadow", "a coal scuttle"}},
+	{"what goes up a chimney down, but can't go down a chimney up?", "an umbrella", [3]string{"smoke", "a ladder", "a candle"}},
+	{"i'm tall when i'm young and short when i'm old. what am i?", "a candle", [3]string{"a tree", "a giraffe", "a mountain"}},
+	{"what has one eye but can't see?", "a needle", [3]string{"a camera", "an owl", "a lighthouse"}},
+	{"what runs but never walks, and has a mouth but never talks?", "a river", [3]string{"a clock", "a road", "a fire"}},
+	{"what has many teeth but can't bite?", "a comb", [3]string{"a shark", "a mouth", "a wolf"}},
+	{"what can you keep after giving it to someone?", "your word", [3]string{"a gift", "a coin", "a ring"}},
+	{"what's always in front of you but can't be seen?", "the future", [3]string{"the horizon", "your nose", "the past"}},
+	{"what has a head and a tail but no body?", "a coin", [3]string{"a snake", "a match", "a fox"}},
+	{"what kind of room has no doors or windows?", "a mushroom", [3]string{"a ballroom", "a cloakroom", "a darkroom"}},
+	{"what fills a room but takes up no space?", "light", [3]string{"smoke", "water", "a carpet"}},
+	{"what has words but never speaks?", "a book", [3]string{"a parrot", "a bell", "a choir"}},
+	{"forward i'm heavy, backward i'm not. what am i?", "a ton", [3]string{"a sack", "a stone", "a pound"}},
+	{"what goes up but never comes down?", "your age", [3]string{"a kite", "a balloon", "the sun"}},
 	{"what has to be broken before you can use it?", "an egg", [3]string{"a bell", "a key", "a lantern"}},
-	{"what month has twenty-eight days?", "all of them", [3]string{"february", "none", "december"}},
-	{"what travels the world while staying in a corner?", "a stamp", [3]string{"a compass", "a sleigh", "a map"}},
-	{"the more of it there is, the less you see. what is it?", "darkness", [3]string{"light", "ice", "glass"}},
-	{"what has legs but never walks?", "a table", [3]string{"a reindeer", "a goose", "a skater"}},
-	{"feed it and it lives, give it a drink and it dies. what is it?", "fire", [3]string{"a plant", "a goose", "a cat"}},
-	{"what gets bigger the more you take away?", "a hole", [3]string{"a snowball", "a pile", "a fire"}},
+	{"what travels the world while staying in a corner?", "a stamp", [3]string{"a compass", "a globe", "a spider"}},
+	{"the more of it there is, the less you see. what is it?", "darkness", [3]string{"light", "a window", "a lamp"}},
+	{"what has legs but never walks?", "a table", [3]string{"a spider", "a goose", "a heron"}},
+	{"feed it and it lives, give it a drink and it dies. what is it?", "fire", [3]string{"a plant", "a goldfish", "a sponge"}},
+	{"what gets bigger the more you take away?", "a hole", [3]string{"a pile", "a cake", "a snowball"}},
 	{"what's so fragile that saying its name breaks it?", "silence", [3]string{"glass", "ice", "a bauble"}},
-	{"what's yours, but used by others far more than you?", "your name", [3]string{"your coat", "your stall", "your sleigh"}},
-	{"what comes once in a minute, twice in a moment and never in a thousand years?", "the letter m", [3]string{"a bell", "a breath", "a star"}},
+	{"what's yours, but used by others far more than you?", "your name", [3]string{"your coat", "your voice", "your shadow"}},
+	{"what comes once in a minute, twice in a moment and never in a thousand years?", "the letter m", [3]string{"the letter o", "a breath", "a blink"}},
 	{"what has a bed but never sleeps?", "a river", [3]string{"a cat", "a baby", "a goose"}},
-	{"what can you break without touching it?", "a promise", [3]string{"a bauble", "an icicle", "a cracker"}},
-	{"what wears a coat in winter and pants in summer?", "a dog", [3]string{"a snowman", "a scarf", "a tree"}},
-	{"a box without hinges, key or lid, yet golden treasure inside is hid. what is it?", "an egg", [3]string{"a nut", "a present", "a pie"}},
-	{"thirty white horses on a red hill: first they champ, then they stamp, then they stand still. what are they?", "teeth", [3]string{"snow on a roof", "sheep", "candles"}},
-	{"voiceless it cries, wingless flutters, toothless bites, mouthless mutters. what is it?", "the wind", [3]string{"a ghost", "a bat", "a fire"}},
-	{"it can't be seen or felt, heard or smelt. it lies behind stars and under hills. what is it?", "the dark", [3]string{"the wind", "time", "snow"}},
+	{"what can you break without touching it?", "a promise", [3]string{"a mirror", "an icicle", "a cracker"}},
+	{"what wears a coat in winter and pants in summer?", "a dog", [3]string{"a snowman", "a scarecrow", "a tree"}},
+	{"a box without hinges, key or lid, yet golden treasure inside is hid. what is it?", "an egg", [3]string{"a locket", "a chest", "a purse"}},
+	{"thirty white horses on a red hill: first they champ, then they stamp, then they stand still. what are they?", "teeth", [3]string{"snow on a roof", "sheep", "clouds at sunset"}},
+	{"voiceless it cries, wingless flutters, toothless bites, mouthless mutters. what is it?", "the wind", [3]string{"a bat", "a bird", "a bell"}},
+	{"it can't be seen, can't be felt, can't be heard, can't be smelt. it lies behind stars and under hills, and empty holes it fills. what is it?", "the dark", [3]string{"a mountain", "a star", "a river"}},
 	{"alive without breath, as cold as death, never thirsty, ever drinking, in mail that's never clinking. what is it?", "a fish", [3]string{"a knight", "an icicle", "a stone"}},
-	{"this thing all things devours: birds, beasts, trees, flowers. what is it?", "time", [3]string{"winter", "fire", "the sea"}},
+	{"this thing all things devours: birds, beasts, trees, flowers; gnaws iron, bites steel, grinds hard stones to meal. what is it?", "time", [3]string{"fire", "a dragon", "the sea"}},
+	{"what has keys but can't open a single lock?", "a piano", [3]string{"a jailer", "a map", "a castle"}},
 }
 
 // cracker is one, as stored.
@@ -160,6 +160,20 @@ func (m *Module) pull(ctx context.Context, e *events.ComponentInteractionCreate)
 		int64(guild), night, stale, waiting2, pulled); err != nil {
 		return err
 	}
+	// A riddle lost with a reload is read again from the same button.
+	var puzzle int
+	err = m.db.QueryRow(ctx, `select puzzle from fair_cracker where guild_id = $1 and night = $2 and puller = $3 and state in ($4, $5) order by id desc limit 1`,
+		int64(guild), night, int64(user), waiting2, pulled).Scan(&puzzle)
+	switch {
+	case err == nil:
+		return e.CreateMessage(riddleCard(puzzle))
+	case !errors.Is(err, pgx.ErrNoRows):
+		return err
+	}
+	ch := s.teams[stall].channel
+	if ch == 0 {
+		return core.Tell("your stall has no channel to pull a cracker in")
+	}
 	// Counted and pulled under one lock, so two at once can't both take
 	// the stall's last.
 	m.signing.Lock()
@@ -168,20 +182,26 @@ func (m *Module) pull(ctx context.Context, e *events.ComponentInteractionCreate)
 	if err != nil {
 		return err
 	}
-	err = e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "your end of a cracker",
-		fmt.Sprintf("a riddle falls out of it:\n> %s\na stall-mate pulls the other end from your stall's channel and finds the answers, but not the riddle. tell them it, and they choose", crackerBank[puzzle].q))))
-	// Then the stall hears of it, off the interaction's clock.
-	ctx = context.WithoutCancel(ctx)
-	if ch := s.teams[stall].channel; ch != 0 {
-		msg, perr := m.sendID(ctx, guild, ch, waitingCard(user, cid))
-		if perr == nil {
-			_, perr = m.db.Exec(ctx, `update fair_cracker set channel_id = $2, message_id = $3 where id = $1`, cid, int64(ch), int64(msg))
-		}
-		if perr != nil {
-			m.log.Warn("fair: telling a stall of a cracker", "guild", guild, "err", perr)
-		}
+	// The stall hears of it before the riddle's shown: a cracker whose
+	// other end nobody can reach would hold a pull and a place all night.
+	msg, err := m.sendID(ctx, guild, ch, waitingCard(user, cid))
+	if err == nil {
+		_, err = m.db.Exec(ctx, `update fair_cracker set channel_id = $2, message_id = $3 where id = $1`, cid, int64(ch), int64(msg))
 	}
-	return err
+	if err != nil {
+		if _, derr := m.db.Exec(context.WithoutCancel(ctx), `delete from fair_cracker where id = $1 and state = $2`, cid, waiting2); derr != nil {
+			m.log.Warn("fair: dropping a cracker", "guild", guild, "err", derr)
+		}
+		m.log.Warn("fair: telling a stall of a cracker", "guild", guild, "err", err)
+		return core.Tell("the cracker wouldn't pull. try again in a minute")
+	}
+	return e.CreateMessage(riddleCard(puzzle))
+}
+
+// riddleCard is the puller's end of a cracker.
+func riddleCard(puzzle int) discord.MessageCreate {
+	return private(brand.Card(brand.ColorNotice, Name, "your end of a cracker",
+		fmt.Sprintf("a riddle falls out of it:\n> %s\na stall-mate pulls the other end from your stall's channel and finds the answers, but not the riddle. tell them it, and they choose", crackerBank[puzzle].q)))
 }
 
 // pullOne writes user's pull of one of stall's crackers on night, while
@@ -265,6 +285,8 @@ func (m *Module) otherEnd(ctx context.Context, e *events.ComponentInteractionCre
 		return core.Tell("that's another stall's cracker")
 	case c.puller == user:
 		return core.Tell("it takes someone else to pull the other end")
+	case c.other == user && c.state == pulled:
+		return e.CreateMessage(answersCard(c, s.secret)) // lost with a reload
 	case c.state != waiting2:
 		return core.Tell("someone's pulled the other end already")
 	}
@@ -275,20 +297,25 @@ func (m *Module) otherEnd(ctx context.Context, e *events.ComponentInteractionCre
 		return err
 	}
 	c.other, c.state = user, pulled
-	shown, _ := c.answers(s.secret)
-	menu := discord.NewStringSelectMenu(fmt.Sprintf("%s:crack:%d", id, cid), "which answer is it?")
-	for i, a := range shown {
-		menu = menu.AddOptions(discord.NewStringSelectMenuOption(a, strconv.Itoa(i)))
-	}
-	err = e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "the other end",
-		fmt.Sprintf("four answers fall out, and no riddle. <@%s> has it: ask them, and choose. you have one try", c.puller),
-		discord.NewActionRow(menu))))
+	err = e.CreateMessage(answersCard(c, s.secret))
 	ctx = context.WithoutCancel(ctx)
 	if perr := m.editMessage(ctx, guild, c.channel, c.msg, brand.Card(brand.ColorIdle, Name, "a cracker",
 		fmt.Sprintf("<@%s> and <@%s> pulled a cracker. one has the riddle, the other the answers", c.puller, c.other))); perr != nil {
 		m.log.Warn("fair: a cracker's card", "guild", guild, "err", perr)
 	}
 	return err
+}
+
+// answersCard is the other end of a cracker: its answers, and no riddle.
+func answersCard(c cracker, secret []byte) discord.MessageCreate {
+	shown, _ := c.answers(secret)
+	menu := discord.NewStringSelectMenu(fmt.Sprintf("%s:crack:%d", id, c.id), "which answer is it?")
+	for i, a := range shown {
+		menu = menu.AddOptions(discord.NewStringSelectMenuOption(a, strconv.Itoa(i)))
+	}
+	return private(brand.Card(brand.ColorNotice, Name, "the other end",
+		fmt.Sprintf("four answers fall out, and no riddle. <@%s> has it: ask them, and choose. you have one try", c.puller),
+		discord.NewActionRow(menu)))
 }
 
 // takeEnd makes user the other end of cracker cid, while they have pulls
@@ -325,37 +352,16 @@ func (m *Module) crack(ctx context.Context, e *events.ComponentInteractionCreate
 	}
 	guild, user := *e.GuildID(), e.User().ID
 	s := m.server(guild)
-	c, err := loadCracker(ctx, m.db, guild, cid)
-	switch {
-	case err != nil:
-		return err
-	case c.other != user:
-		return core.Tell("that's not your cracker")
-	case c.state != pulled:
-		return core.Tell("that cracker's done")
-	case c.night != s.smallTonight(m.now()):
-		return core.Tell("that cracker was from a night that's over")
-	}
-	shown, right := c.answers(s.secret)
-	state := missed
-	if pick == right {
-		state = cracked
-	}
-	tag, err := m.db.Exec(ctx, `update fair_cracker set state = $3, pick = $4 where guild_id = $1 and id = $2 and state = $5 and other = $6`,
-		int64(guild), cid, state, pick, pulled, int64(user))
+	m.signing.Lock()
+	c, state, won, why, err := m.settleCracker(ctx, s, cid, user, pick)
+	m.signing.Unlock()
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() != 1 {
-		return core.Tell("that cracker's done")
+	if won > 0 {
+		m.redraw(guild)
 	}
-	won, why := 0, ""
-	if state == cracked {
-		won, why, err = m.crackerLights(ctx, s, c)
-		if err != nil {
-			return err
-		}
-	}
+	shown, right := c.answers(s.secret)
 	var said, told string
 	switch {
 	case state == missed:
@@ -383,18 +389,46 @@ func (m *Module) crack(ctx context.Context, e *events.ComponentInteractionCreate
 	return err
 }
 
+// settleCracker answers cracker cid with pick. A right one is awarded
+// before the cracker is marked: the award's key makes it once, so an
+// answer lost between the two can be given again.
+func (m *Module) settleCracker(ctx context.Context, s server, cid int64, user snowflake.ID, pick int) (c cracker, state, won int, why string, err error) {
+	c, err = loadCracker(ctx, m.db, s.id, cid)
+	switch {
+	case err != nil:
+		return c, 0, 0, "", err
+	case c.other != user:
+		return c, 0, 0, "", core.Tell("that's not your cracker")
+	case c.state != pulled:
+		return c, 0, 0, "", core.Tell("that cracker's done")
+	case c.night != s.smallTonight(m.now()):
+		return c, 0, 0, "", core.Tell("that cracker was from a night that's over")
+	}
+	state = missed
+	if _, right := c.answers(s.secret); pick == right {
+		state = cracked
+		if won, why, err = m.crackerLights(ctx, s, c); err != nil {
+			return c, 0, 0, "", err
+		}
+	}
+	_, err = m.db.Exec(ctx, `update fair_cracker set state = $3, pick = $4 where guild_id = $1 and id = $2 and state = $5`,
+		int64(s.id), cid, state, pick, pulled)
+	return c, state, won, why, err
+}
+
 // crackerLights gives a cracked cracker's lights: more for a pair that
-// hadn't cracked one together before, all inside the stall's most a night.
+// hadn't cracked one together tonight, all inside the stall's most a
+// night. Tonight, not ever: over the fair a big stall has pairs to spare.
 func (m *Module) crackerLights(ctx context.Context, s server, c cracker) (int, string, error) {
 	var before bool
-	if err := m.db.QueryRow(ctx, `select exists (select 1 from fair_cracker where guild_id = $1 and id <> $2 and state = $3
+	if err := m.db.QueryRow(ctx, `select exists (select 1 from fair_cracker where guild_id = $1 and id <> $2 and state = $3 and night = $6
 		and ((puller = $4 and other = $5) or (puller = $5 and other = $4)))`,
-		int64(s.id), c.id, cracked, int64(c.puller), int64(c.other)).Scan(&before); err != nil {
+		int64(s.id), c.id, cracked, int64(c.puller), int64(c.other), c.night).Scan(&before); err != nil {
 		return 0, "", err
 	}
 	n, why := crackerLights, ""
 	if !before {
-		n, why = n+crackerBonus, ", with more for a first cracker together"
+		n, why = n+crackerBonus, ", with more for a first cracker together tonight"
 	}
 	n = boost(n, c.night)
 	m.awards.Lock()
@@ -403,6 +437,5 @@ func (m *Module) crackerLights(ctx context.Context, s server, c cracker) (int, s
 	if err != nil || !given {
 		return 0, "", err
 	}
-	m.redraw(s.id)
 	return n, why, nil
 }

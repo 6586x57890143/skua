@@ -22,7 +22,8 @@ import (
 // counter, with three tags tied to it. A member reads one tag, never more,
 // so it takes three members to read them all, and together they say which
 // of the presents is inside. No two tags give it away, and all three
-// always do. A stall has two tries.
+// always do, and nobody opens it until all three have been read. A stall
+// has two tries.
 
 // item is something a parcel can hold: a present, by the one word it goes
 // by, and what's true of it.
@@ -30,6 +31,10 @@ type item struct {
 	name string
 	art  int // which of presentArt draws it
 	is   facts
+	// vague is what its picture leaves open to argument: the candle stands
+	// in a metal stick, the plum sits on paper. It fits a tag on that fact
+	// either way, and its own parcels never carry one.
+	vague facts
 }
 
 // facts is what's true of an item, one bit a fact.
@@ -62,14 +67,13 @@ var says = map[facts][2]string{
 	hasL:  {"there's no l in its name", "there's an l in its name"},
 }
 
-// items are what a parcel can hold. The lantern isn't one: it's metal and
-// glass both, and a tag about it would start an argument. What's true of
-// a name is worked out from it, so it can't be wrong.
+// items are what a parcel can hold. What's true of a name is worked out
+// from it, so it can't be wrong.
 var items = func() []item {
 	out := []item{
-		{"whistle", 0, metal}, {"mittens", 1, cloth}, {"candle", 2, 0}, {"key", 3, metal},
-		{"plum", 4, 0}, {"goose", 5, 0}, {"compass", 6, metal}, {"ribbon", 7, cloth},
-		{"ledger", 8, paper}, {"star", 9, paper}, {"thimble", 10, metal},
+		{"whistle", 0, metal, metal}, {"mittens", 1, cloth, 0}, {"candle", 2, 0, metal}, {"key", 3, metal, 0},
+		{"plum", 4, 0, paper}, {"goose", 5, 0, 0}, {"compass", 6, metal, 0}, {"ribbon", 7, cloth, 0},
+		{"ledger", 8, paper, paper}, {"star", 9, paper, paper}, {"thimble", 10, metal, 0}, {"lantern", 11, metal, metal},
 	}
 	for i, it := range out {
 		n := it.name
@@ -116,7 +120,7 @@ func fits(ts ...tag) []int {
 	for i, it := range items {
 		ok := true
 		for _, t := range ts {
-			if (it.is&t.fact != 0) != t.yes {
+			if it.vague&t.fact == 0 && (it.is&t.fact != 0) != t.yes {
 				ok = false
 				break
 			}
@@ -169,8 +173,17 @@ func parcelFor(secret []byte, night, stall int) (int, [3]tag) {
 func triples(i int) [][3]tag {
 	var out [][3]tag
 	for a := facts(1); a < allFacts; a <<= 1 {
+		if items[i].vague&a != 0 {
+			continue
+		}
 		for b := a << 1; b < allFacts; b <<= 1 {
+			if items[i].vague&b != 0 {
+				continue
+			}
 			for c := b << 1; c < allFacts; c <<= 1 {
+				if items[i].vague&c != 0 {
+					continue
+				}
 				x, y, z := truth(i, a), truth(i, b), truth(i, c)
 				if len(fits(x, y, z)) == 1 && len(fits(x, y)) > 1 && len(fits(x, z)) > 1 && len(fits(y, z)) > 1 {
 					out = append(out, [3]tag{x, y, z})
@@ -196,7 +209,7 @@ func parcelCard(night int) (discord.ContainerComponent, *discord.File, error) {
 	const name = "parcel.jpg"
 	alt := "the presents a parcel might hold: " + itemNames()
 	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: a parcel", night),
-		fmt.Sprintf("a parcel is on your counter with three tags tied to it, and it holds one of these. each of you may read one tag, so it takes three of you to know what's inside. any of you who read one can open it: two tries, worth %d and then %d",
+		fmt.Sprintf("a parcel is on your counter with three tags tied to it, and it holds one of these. each of you may read one tag, so it takes three of you to know what's inside. once all three are read, any of you who read one can open it: two tries, worth %d and then %d",
 			boost(parcelLights[0], night), boost(parcelLights[1], night)),
 		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt}),
 		discord.NewActionRow(withEmoji(discord.NewPrimaryButton("read a tag", id+":tag"), "fair_parcel"))), discord.NewFile(name, alt, bytes.NewReader(pic)), nil
@@ -217,6 +230,10 @@ func (m *Module) readTag(ctx context.Context, e *events.ComponentInteractionCrea
 	if err != nil {
 		return err
 	}
+	tries, solved, err := parcelTried(ctx, m.db, s, night, stall)
+	if err != nil {
+		return err
+	}
 	m.signing.Lock()
 	k, first, err := takeTag(ctx, m.db, guild, night, stall, user)
 	m.signing.Unlock()
@@ -224,10 +241,6 @@ func (m *Module) readTag(ctx context.Context, e *events.ComponentInteractionCrea
 		return err
 	}
 	_, ts := parcelFor(s.secret, night, stall)
-	tries, solved, err := parcelTried(ctx, m.db, s, night, stall)
-	if err != nil {
-		return err
-	}
 	body := fmt.Sprintf("tag %d of 3 says:\n> %s\nthe other two are for two others at your stall to read. nobody reads more than one", k+1, ts[k])
 	var more []discord.ContainerSubComponent
 	switch {
@@ -329,36 +342,27 @@ func (m *Module) openParcel(ctx context.Context, e *events.ComponentInteractionC
 	if now != night {
 		return core.Tell("that parcel was from a night that's over")
 	}
+	var mine bool
 	var read int
-	err = m.db.QueryRow(ctx, `select count(*) from fair_tag where guild_id = $1 and night = $2 and user_id = $3 and stall = $4`, int64(guild), night, int64(user), stall).Scan(&read)
-	if err != nil {
-		return err
-	}
-	if read == 0 {
-		return core.Tell("read a tag first: whoever opens the parcel has read one")
-	}
-	m.signing.Lock()
-	try, solved, err := m.tryParcel(ctx, s, night, stall, user, pick)
-	m.signing.Unlock()
+	err = m.db.QueryRow(ctx, `select coalesce(bool_or(user_id = $3), false), count(distinct tag) from fair_tag where guild_id = $1 and night = $2 and stall = $4`,
+		int64(guild), night, int64(user), stall).Scan(&mine, &read)
 	switch {
 	case err != nil:
 		return err
-	case solved:
-		return core.Tell("your stall has opened it already")
+	case !mine:
+		return core.Tell("read a tag first: whoever opens the parcel has read one")
+	case read < 3:
+		return core.Tell(fmt.Sprintf("%d of the 3 tags have been read. it opens once all three have", read))
 	}
 	in, _ := parcelFor(s.secret, night, stall)
-	won := 0
-	if pick == in {
-		won = boost(parcelLights[try], night)
-		m.awards.Lock()
-		given, err := award(ctx, m.db, guild, light{night: night, stall: stall, user: user, kind: kindParcel, lights: won, note: "the parcel", key: fmt.Sprintf("parcel:%d:%d", night, stall)}, boost(parcelLights[0], night))
-		m.awards.Unlock()
-		if err != nil {
-			return err
-		}
-		if given {
-			m.redraw(guild)
-		}
+	m.signing.Lock()
+	try, won, err := m.tryParcel(ctx, s, night, stall, user, pick, in)
+	m.signing.Unlock()
+	if err != nil {
+		return err
+	}
+	if won > 0 {
+		m.redraw(guild)
 	}
 	var said, told string
 	switch {
@@ -388,16 +392,30 @@ func (m *Module) openParcel(ctx context.Context, e *events.ComponentInteractionC
 }
 
 // tryParcel writes a stall's try at its parcel while it has one, and says
-// which try it was, or that it's open already.
-func (m *Module) tryParcel(ctx context.Context, s server, night, stall int, user snowflake.ID, pick int) (int, bool, error) {
+// which try it was and what it won. A right one is awarded before the try
+// is written: the award's key makes it once, so a try lost between the two
+// is made again rather than leaving the lights out.
+func (m *Module) tryParcel(ctx context.Context, s server, night, stall int, user snowflake.ID, pick, in int) (int, int, error) {
 	tries, solved, err := parcelTried(ctx, m.db, s, night, stall)
-	if err != nil || solved {
-		return 0, solved, err
+	switch {
+	case err != nil:
+		return 0, 0, err
+	case solved:
+		return 0, 0, core.Tell("your stall has opened it already")
+	case len(tries) >= parcelTries:
+		return 0, 0, core.Tell("your stall has had its two tries")
 	}
-	if len(tries) >= parcelTries {
-		return 0, false, core.Tell("your stall has had its two tries")
+	won := 0
+	if pick == in {
+		won = boost(parcelLights[len(tries)], night)
+		m.awards.Lock()
+		_, err = award(ctx, m.db, s.id, light{night: night, stall: stall, user: user, kind: kindParcel, lights: won, note: "the parcel", key: fmt.Sprintf("parcel:%d:%d", night, stall)}, boost(parcelLights[0], night))
+		m.awards.Unlock()
+		if err != nil {
+			return 0, 0, err
+		}
 	}
 	_, err = m.db.Exec(ctx, `insert into fair_parcel (guild_id, night, stall, try, user_id, pick) values ($1, $2, $3, $4, $5, $6)`,
 		int64(s.id), night, stall, len(tries), int64(user), pick)
-	return len(tries), false, err
+	return len(tries), won, err
 }

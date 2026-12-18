@@ -49,8 +49,8 @@ func TestParcelsSettle(t *testing.T) {
 			}
 		}
 	}
-	// Every answer turns up, so the lineup can't be narrowed by knowing
-	// which never do.
+	// Every answer turns up. A few items never are one; those are why a
+	// parcel waits for all three of its tags.
 	for _, a := range parcelAnswers() {
 		if !seen[a] {
 			t.Fatal(items[a].name, "is never in a parcel")
@@ -87,8 +87,8 @@ func TestChorus(t *testing.T) {
 	}
 }
 
-// The carols ring at a time of their own each night, never over the bells
-// or each other, and close before their night does; none is asked twice.
+// The carols each take a third of the night, never over each other, and
+// close before their night does; none is asked twice.
 func TestCarolsAreSpread(t *testing.T) {
 	for k := range 50 {
 		s := server{secret: []byte(fmt.Sprint("carols ", k)), opens: opening}
@@ -104,12 +104,8 @@ func TestCarolsAreSpread(t *testing.T) {
 					t.Fatal("two carols at once", night, c)
 				}
 				last = at
-				bells, long, _ := rounds(night)
-				for _, b := range bells {
-					start := s.opensAt(night).Add(b)
-					if at.Before(start.Add(long)) && at.Add(carolLong).After(start) {
-						t.Fatal("a carol over the bells", night, c)
-					}
+				if carolLong < 6*time.Hour {
+					t.Fatal("a carol too short to be heard everywhere", carolLong)
 				}
 				q, shown, right := s.carolOf(night, c)
 				if asked[q.q] {
@@ -260,17 +256,29 @@ func TestCarols(t *testing.T) {
 		t.Fatal("paid twice")
 	}
 
-	// A carol skua slept through says nothing when it's settled.
-	before := len(fx.r.posts[fairCh])
+	// A card skua can't edit doesn't hold up the night: its lights are in.
+	fx.clock = s.carolAt(2, 2).Add(time.Minute)
+	fx.keep()
+	fx.do(t, 10, fmt.Sprintf("fair:carol:2:2:%d", 0))
+	fx.r.failEdit = answer(403)
 	fx.clock = s.carolAt(2, 2).Add(carolLong + time.Minute)
 	fx.keep()
+	fx.r.failEdit = nil
+	if !fx.m.carolsSettled(guildID, 2) {
+		t.Fatal("a card skua couldn't edit held up the night's pay")
+	}
+
+	// A carol skua slept through says nothing when it's settled.
+	before := len(fx.r.posts[fairCh])
+	fx.clock = s.carolAt(3, 0).Add(carolLong + time.Minute)
+	fx.keep()
 	for _, p := range fx.r.posts[fairCh][before:] {
-		if strings.Contains(text([]discord.MessageCreate{p}), "a carol, 3 of 3") {
+		if strings.Contains(text([]discord.MessageCreate{p}), "a carol, 1 of 3") {
 			t.Fatal("a carol nobody heard was settled aloud")
 		}
 	}
-	if !fx.m.carolsSettled(guildID, 2) || !fx.m.carolsSettled(guildID, 0) {
-		t.Fatal("night 2's carols aren't settled")
+	if !fx.m.carolsSettled(guildID, 0) {
+		t.Fatal("a night without carols waits on them")
 	}
 }
 
@@ -319,8 +327,9 @@ func TestCrackers(t *testing.T) {
 		t.Fatal(said, err)
 	}
 	end, cid := fx.lastEnd(t, channelOf(0))
-	if _, err := fx.act(t, 10, "fair:cracker"); err == nil || !strings.Contains(err.Error(), "waiting") {
-		t.Fatal("two crackers at once", err)
+	posts := len(fx.r.posts[channelOf(0)])
+	if again, err := fx.act(t, 10, "fair:cracker"); err != nil || again != said || len(fx.r.posts[channelOf(0)]) != posts {
+		t.Fatal("pulling again didn't show the same riddle", again, err)
 	}
 	for user, want := range map[snowflake.ID]string{10: "someone else", 20: "another stall", 99: "need a stall"} {
 		if _, err := fx.act(t, user, end); err == nil || !strings.Contains(err.Error(), want) {
@@ -332,6 +341,9 @@ func TestCrackers(t *testing.T) {
 	}
 	if _, err := fx.act(t, 12, end); err == nil || !strings.Contains(err.Error(), "already") {
 		t.Fatal("a third end", err)
+	}
+	if said, err := fx.act(t, 11, end); err != nil || !strings.Contains(said, "four answers fall out") {
+		t.Fatal("the answers again", said, err)
 	}
 	if _, err := fx.crackAs(t, 12, cid, true); err == nil || !strings.Contains(err.Error(), "not your") {
 		t.Fatal("someone else answered", err)
@@ -379,6 +391,13 @@ func TestCrackers(t *testing.T) {
 		}
 	}
 
+	// A cracker its stall can't hear of isn't pulled.
+	fx.r.failCh = channelOf(1)
+	if _, err := fx.act(t, 20, "fair:cracker"); err == nil || !strings.Contains(err.Error(), "wouldn't pull") {
+		t.Fatal("a cracker nobody could reach", err)
+	}
+	fx.r.failCh = 0
+
 	// A cracker left at night's end is let go, and can't be answered.
 	fx.do(t, 20, "fair:cracker")
 	_, left := fx.lastEnd(t, channelOf(1))
@@ -398,7 +417,7 @@ func TestCrackers(t *testing.T) {
 func TestParcel(t *testing.T) {
 	fx := newFixture(t)
 	fx.people(10, 5, 5, roleOf(0))
-	fx.people(20, 2, 5, roleOf(1))
+	fx.people(20, 3, 5, roleOf(1))
 	fx.dealt(t)
 	fx.clock = opening.Add(time.Minute)
 	fx.keep()
@@ -412,6 +431,14 @@ func TestParcel(t *testing.T) {
 	}
 	if _, err := open(14, in); err == nil || !strings.Contains(err.Error(), "read a tag first") {
 		t.Fatal("opened without a tag", err)
+	}
+	fx.do(t, 10, "fair:tag")
+	if _, err := open(10, in); err == nil || !strings.Contains(err.Error(), "1 of the 3 tags") {
+		t.Fatal("opened on one tag", err)
+	}
+	fx.do(t, 11, "fair:tag")
+	if _, err := open(11, in); err == nil || !strings.Contains(err.Error(), "2 of the 3 tags") {
+		t.Fatal("opened on two tags", err)
 	}
 	for k, user := range []snowflake.ID{10, 11, 12, 13} {
 		said, err := fx.act(t, user, "fair:tag")
@@ -441,7 +468,9 @@ func TestParcel(t *testing.T) {
 
 	// The gingerbread miss twice.
 	in1, _ := parcelFor(s.secret, 1, 1)
-	fx.do(t, 20, "fair:tag")
+	for _, u := range []snowflake.ID{20, 21, 22} {
+		fx.do(t, u, "fair:tag")
+	}
 	for i, want := range []string{"one try left", "the last try"} {
 		if said, _ := open(20, (in1+1+i)%len(items)); !strings.Contains(said, want) {
 			t.Fatal(said)
@@ -471,7 +500,9 @@ func TestParcel(t *testing.T) {
 	fx.clock = opening.Add(25 * time.Hour)
 	fx.keep()
 	in2, _ := parcelFor(s.secret, 2, 0)
-	fx.do(t, 10, "fair:tag")
+	for _, u := range []snowflake.ID{10, 11, 12} {
+		fx.do(t, u, "fair:tag")
+	}
 	if said, _ := fx.act(t, 10, "fair:open:2", strconv.Itoa(in2)); !strings.Contains(said, fmt.Sprintf("win %d", parcelLights[0])) {
 		t.Fatal(said)
 	}

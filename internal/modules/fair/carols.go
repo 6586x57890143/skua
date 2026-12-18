@@ -14,17 +14,20 @@ import (
 	"github.com/6586x57890143/skua/internal/core"
 )
 
-// The carols: three times a night, at a time nobody knows ahead, the fair
-// channel hears a question about christmas somewhere in the world. It
-// stays open half an hour, every member answers on their own, and a
-// stall's answer is the one most of its members gave: a stall that's
-// split, or level between two, has none. Ten guessing don't beat three who
-// talked it over first.
+// The carols: three times a night the fair channel hears a question about
+// christmas somewhere in the world. Each stays open for most of a third of
+// the night, so a stall in one part of the world hears every one, every
+// member answers on their own, and a stall's answer is the one most of its
+// members gave: a stall that's split, or level between two, has none. Ten
+// guessing don't beat three who talked it over first.
 
 const (
 	carolsANight = 3
-	carolLong    = 30 * time.Minute
-	carolLights  = 4
+	carolLights  = 3
+	// carolLong is how long one stays open: its third of the night, less
+	// a gap either side.
+	carolLong = nightLong/carolsANight - 2*carolGap
+	carolGap  = 10 * time.Minute
 )
 
 // carol is a question and its answers, the right one first.
@@ -37,14 +40,14 @@ type carol struct {
 // carolBank is every carol, drawn in an order of the fair's own.
 var carolBank = []carol{
 	{"which carol was first sung in 1818, in a church in oberndorf, austria?", "silent night", [3]string{"o holy night", "joy to the world", "the first noel"}},
-	{"how does sinterklaas arrive in the netherlands each november?", "by steamboat", [3]string{"by sleigh", "by train", "on a barge"}},
+	{"how does sinterklaas arrive in the netherlands each november?", "by steamboat", [3]string{"by sleigh", "by train", "by hot air balloon"}},
 	{"what do catalan children feed for weeks, then beat with sticks until it gives presents?", "a log", [3]string{"a straw goat", "a clay pig", "a paper star"}},
-	{"which swedish town's giant straw goat is burnt down most years, though nobody's allowed to?", "gävle", [3]string{"uppsala", "malmö", "kiruna"}},
+	{"which swedish town builds a giant straw goat every christmas that someone tries to burn, though nobody's allowed to?", "gävle", [3]string{"uppsala", "malmö", "kiruna"}},
 	{"what's given on the fifth day of christmas, in the song?", "five gold rings", [3]string{"five geese a-laying", "five calling birds", "five maids a-milking"}},
 	{"what do many families in japan eat for christmas dinner?", "kfc", [3]string{"sushi", "pizza", "roast goose"}},
 	{"which of santa's reindeer is named for thunder?", "donner", [3]string{"blitzen", "comet", "cupid"}},
-	{"krampus, who comes for naughty children, is from the folklore of where?", "the alps", [3]string{"scandinavia", "the balkans", "ireland"}},
-	{"in italy, who brings presents on the night before epiphany, on a broom?", "la befana", [3]string{"la strega", "santa lucia", "nonna neve"}},
+	{"krampus, who comes for naughty children, is from the folklore of where?", "the alps", [3]string{"scandinavia", "spain", "ireland"}},
+	{"in italy, who brings presents on the night before epiphany, on a broom?", "la befana", [3]string{"la principessa", "santa lucia", "nonna neve"}},
 	{"what's hung on ukrainian christmas trees, after a folk tale about a poor widow?", "a spider's web", [3]string{"a pickle", "a fish", "a bird's nest"}},
 	{"where does the poinsettia come from?", "mexico", [3]string{"brazil", "spain", "egypt"}},
 	{"what was the name of scrooge's dead partner?", "jacob marley", [3]string{"bob cratchit", "mr fezziwig", "tiny tim"}},
@@ -53,12 +56,12 @@ var carolBank = []carol{
 	{"how many yule lads come down from the icelandic mountains?", "thirteen", [3]string{"seven", "nine", "twelve"}},
 	{"what is a bûche de noël?", "a cake like a log", [3]string{"a candle", "a carol", "a hat"}},
 	{"which country sends london the christmas tree in trafalgar square every year?", "norway", [3]string{"sweden", "denmark", "canada"}},
-	{"how many dishes are on the table at a polish christmas eve supper?", "twelve", [3]string{"seven", "nine", "three"}},
+	{"how many dishes are on the table at a polish christmas eve supper?", "twelve", [3]string{"four", "twenty", "five"}},
 	{"what is wassail?", "a hot spiced drink", [3]string{"a carol book", "a sweet bread", "a dance"}},
 	{"in the nutcracker, the sugar plum fairy rules what land?", "the land of sweets", [3]string{"the snow kingdom", "the mouse kingdom", "the frozen sea"}},
 	{"who wrote the music for the nutcracker?", "tchaikovsky", [3]string{"mozart", "bach", "vivaldi"}},
 	{"in the christmas truce of 1914, what did soldiers play in no man's land?", "football", [3]string{"cricket", "chess", "cards"}},
-	{"in the australian carol, what pulls santa's sleigh?", "six white kangaroos", [3]string{"six white emus", "six koalas", "six wombats"}},
+	{"in australia, christmas falls in which season?", "summer", [3]string{"winter", "spring", "autumn"}},
 	{"what do children in spain leave out for the three kings to fill?", "their shoes", [3]string{"stockings", "sacks", "bowls"}},
 	{"on what date does saint nicholas fill german children's boots?", "6 december", [3]string{"24 december", "1 december", "13 december"}},
 	{"where do girls wear crowns of candles for saint lucia's day?", "sweden", [3]string{"spain", "ireland", "greece"}},
@@ -94,19 +97,10 @@ func (s server) carolOf(night, k int) (carol, [4]string, int) {
 	return c, shown, right
 }
 
-// carolAt is when night's carol k rings: somewhere in its third of the
-// night, never over a round of the bells, and closed before the night is.
+// carolAt is when night's carol k rings: the start of its third of the
+// night, closing before the next does.
 func (s server) carolAt(night, k int) time.Time {
-	span := nightLong / carolsANight
-	room := span - carolLong - 40*time.Minute
-	at := time.Duration(k)*span + 20*time.Minute + time.Duration(draw(s.secret, "carolat", night, k).Int64N(int64(room)))
-	bells, long, _ := rounds(night)
-	for _, b := range bells {
-		if at < b+long+5*time.Minute && at+carolLong > b-5*time.Minute {
-			at = b + long + 5*time.Minute
-		}
-	}
-	return s.opensAt(night).Add(at)
+	return s.opensAt(night).Add(time.Duration(k)*(nightLong/carolsANight) + carolGap)
 }
 
 // nextCarol is the carol open at now or the next to ring tonight, and
@@ -138,7 +132,10 @@ func (m *Module) ringCarol(ctx context.Context, s server, night, k int) error {
 		row = row.AddComponents(discord.NewSecondaryButton(a, fmt.Sprintf("%s:carol:%d:%d:%d", id, night, k, i)))
 	}
 	end := s.carolAt(night, k).Add(carolLong)
-	const name = "carol.jpg"
+	name := "carol.jpg"
+	if bytes.HasPrefix(pic, []byte("RIFF")) {
+		name = "carol.webp"
+	}
 	alt := "a carol: " + c.q
 	card := brand.Card(brand.ColorNotice, Name, fmt.Sprintf("a carol, %d of %d tonight", k+1, carolsANight),
 		fmt.Sprintf("**%s**\neach of you answers, and your stall's answer is the one most of you give, so settle it in your channel first. every stall that has it right wins %d\n-# it closes <t:%d:R>", c.q, boost(carolLights, night), end.Unix()),
@@ -250,6 +247,8 @@ func (m *Module) carolEnd(ctx context.Context, s server, night, k int) error {
 	}
 	c, shown, right := s.carolOf(night, k)
 	n := boost(carolLights, night)
+	// The lights first: once they're in, the card saying so is only a card,
+	// and a channel skua lost can't hold up the night's pay.
 	var had []int
 	m.awards.Lock()
 	for st, p := range chorus(picks) {
@@ -277,10 +276,14 @@ func (m *Module) carolEnd(ctx context.Context, s server, night, k int) error {
 	}
 	card := brand.Card(brand.ColorIdle, Name, fmt.Sprintf("a carol, %d of %d tonight", k+1, carolsANight), body)
 	if msg == 0 {
-		_, err := m.sendID(ctx, s.id, s.channel, card)
-		return err
+		_, err = m.sendID(ctx, s.id, s.channel, card)
+	} else {
+		err = m.editMessage(ctx, s.id, ch, msg, card)
 	}
-	return m.editMessage(ctx, s.id, ch, msg, card)
+	if err != nil {
+		m.log.Warn("fair: a carol's answer card", "guild", s.id, "err", err)
+	}
+	return nil
 }
 
 // carolLine is the fair card's line about the carols at now.
