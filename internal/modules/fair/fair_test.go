@@ -607,7 +607,7 @@ func TestOldGreetingsAreFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	fx.wire(m)
-	edits := fx.r.edits
+	edits, again, told := fx.r.edits, len(fx.r.posts[channelOf(1)]), len(fx.r.posts[callsCh])
 	fx.keep()
 	u := fx.r.edited[2]
 	if fx.r.edits != edits+2 || u.Components == nil || !strings.Contains(coretest.Text("", *u.Components), "welcome to team **candy canes**") {
@@ -615,6 +615,26 @@ func TestOldGreetingsAreFound(t *testing.T) {
 	}
 	if _, ok := fx.r.edited[3]; ok {
 		t.Fatal("took someone else's message")
+	}
+	// A team whose greeting can't be found gets it again; the server's
+	// channel doesn't.
+	if len(fx.r.posts[channelOf(1)]) != again+1 || len(fx.r.posts[callsCh]) != told {
+		t.Fatal("greeted again:", len(fx.r.posts[channelOf(1)])-again, len(fx.r.posts[callsCh])-told)
+	}
+	if _, msg, err := loadPost(context.Background(), fx.db, guildID, greetKey(1)); err != nil || msg == 0 {
+		t.Fatal("a greeting sent again isn't kept", msg, err)
+	}
+	// Once the fair is over a restart leaves the greetings as they are.
+	fx.clock = opening.Add(runs)
+	m, err = New(context.Background(), slog.New(slog.DiscardHandler), guard.New(), fx.db, fx.m.regulars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.wire(m)
+	edits = fx.r.edits
+	m.regreet(context.Background(), m.server(guildID))
+	if fx.r.edits != edits {
+		t.Fatal("greetings edited after the fair:", fx.r.edits-edits)
 	}
 	if ch, msg, err := loadPost(context.Background(), fx.db, guildID, greetKey(0)); err != nil || ch != channelOf(0) || msg != 2 {
 		t.Fatal("not kept:", ch, msg, err)

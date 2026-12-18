@@ -411,13 +411,14 @@ func (s server) greeting(who int, n [Stalls]int, now time.Time) (snowflake.ID, d
 }
 
 // regreet edits the greetings already up to say what greeting says now,
-// once a boot, so new words reach cards that were posted before them.
+// once a boot, so new words reach cards that were posted before them. A
+// team's that can't be found is sent again.
 func (m *Module) regreet(ctx context.Context, s server) {
 	m.mu.Lock()
 	done := m.fresh[s.id]
 	m.fresh[s.id] = true
 	m.mu.Unlock()
-	if done || s.greeted == 0 {
+	if done || s.greeted == 0 || s.over(m.now()) {
 		return
 	}
 	n, err := heads(ctx, m.db, s.id)
@@ -429,12 +430,19 @@ func (m *Module) regreet(ctx context.Context, s server) {
 		if s.greeted&(1<<who) == 0 {
 			continue
 		}
-		_, card := s.greeting(who, n, m.now())
+		to, card := s.greeting(who, n, m.now())
 		ch, msg, err := loadPost(ctx, m.db, s.id, greetKey(who))
 		if err == nil && msg == 0 {
 			ch, msg, err = m.adopt(ctx, s, who)
 		}
-		if err == nil {
+		switch {
+		case err == nil && msg == 0 && who < Stalls && to != 0:
+			// Not found, or skua can't read the channel's history: the team
+			// gets the greeting again. The server's channel is left be.
+			if msg, err = m.sendID(ctx, s.id, to, card); err == nil {
+				err = savePost(ctx, m.db, s.id, greetKey(who), to, msg)
+			}
+		case err == nil:
 			err = m.editMessage(ctx, s.id, ch, msg, card)
 		}
 		if err != nil {
