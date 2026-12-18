@@ -62,7 +62,7 @@ func TestCluesRead(t *testing.T) {
 }
 
 func TestNightRules(t *testing.T) {
-	if boost(40, 5) != 40 || boost(40, 6) != 60 || boost(25, 7) != 38 || boost(3, 10) != 5 {
+	if boost(40, 5) != 40 || boost(40, 6) != 60 || boost(25, 7) != 38 || boost(3, 10) != 5 || boost(-2, 6) != -3 || boost(-12, 6) != -18 || boost(-1, 6) != -2 {
 		t.Fatal("boost")
 	}
 	for n, want := range map[int]bool{0: false, 1: true, 5: false, 6: true, 10: true, 11: false} {

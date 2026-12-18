@@ -60,8 +60,11 @@ const (
 	deedSign = "sign"
 )
 
-// boost is n lights as night counts them.
+// boost is n lights as night counts them, a loss as much as a gain.
 func boost(n, night int) int {
+	if n < 0 {
+		return -boost(-n, night)
+	}
 	if night >= late {
 		return (n*3 + 1) / 2
 	}

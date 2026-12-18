@@ -251,9 +251,15 @@ func (m *Module) giveOrder(ctx context.Context, e *events.ComponentInteractionCr
 		kind != orderWall && kind != orderThrow && kind != orderGift:
 		return errOld
 	}
-	lifted := !m.now().Before(s.closesAt(night).Add(-openOrders))
 	m.signing.Lock()
-	given, err := addOrder(ctx, m.db, s.id, night, at, user, kind, target, lifted)
+	// Checked again in the lock the snow is settled under, so an order
+	// that waited past the close can't change a night already landed.
+	t := m.now()
+	if !t.Before(s.closesAt(night)) {
+		m.signing.Unlock()
+		return core.Tell("that night's snow is over")
+	}
+	given, err := addOrder(ctx, m.db, s.id, night, at, user, kind, target, !t.Before(s.closesAt(night).Add(-openOrders)))
 	m.signing.Unlock()
 	if err != nil {
 		return err
@@ -274,7 +280,9 @@ func (m *Module) giveOrder(ctx context.Context, e *events.ComponentInteractionCr
 
 // settleSnow writes night's snow lights, once whatever calls it.
 func (m *Module) settleSnow(ctx context.Context, s server, night int) (landed, error) {
+	m.signing.Lock()
 	all, err := loadOrders(ctx, m.db, s.id, night, -1)
+	m.signing.Unlock()
 	if err != nil || !hasSnow(night) {
 		return landed{}, err
 	}
