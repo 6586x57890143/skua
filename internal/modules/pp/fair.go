@@ -12,8 +12,13 @@ import (
 // what a night can't pay stays in the fund for the nights after it.
 
 // reasonFair is a night of the fair's pay: out of the contest fund (user 0,
-// inputs the night and how many were paid), into a purse (inputs the night).
+// inputs which fair, the night and how many were paid), into a purse
+// (inputs which fair and the night).
 const reasonFair = "fair"
+
+// fairNight is a night of one fair: fairs are told apart by the day they
+// opened, so next year's night 1 isn't this year's.
+type fairNight struct{ fair, night int64 }
 
 // FairShare is a member's weight in a night's pay.
 type FairShare struct {
@@ -27,12 +32,18 @@ type FairPaid struct {
 	PP   int64
 }
 
-// PayFair pays night of the fair in guild: the contest fund over the nights
-// left, this one among them, split by weight, each member at most FairNight
-// pot days and what their season's grant room has left. It pays a night
-// once: done is true when it already was, and nothing more is paid.
-func (m *Module) PayFair(ctx context.Context, guild snowflake.ID, night, left int, shares []FairShare) (paid []FairPaid, done bool, err error) {
-	if done, err = m.fairPaid(ctx, guild, night); err != nil || done {
+// PayFair pays night of the fair that opened on day fair in guild: the
+// contest fund over the nights left to pay, this one among them, split by
+// weight, each member at most FairNight pot days and what their season's
+// grant room has left. It pays a night once: done is true when it already
+// was, or when pp is off in guild, and nothing is paid. It returns once
+// the pay is in the database, so a receipt is never for pay that isn't.
+func (m *Module) PayFair(ctx context.Context, guild snowflake.ID, fair int64, night, left int, shares []FairShare) (paid []FairPaid, done bool, err error) {
+	if !m.enabled(guild) {
+		return nil, true, nil
+	}
+	key := fairNight{fair, int64(night)}
+	if done, err = m.fairPaid(ctx, guild, key); err != nil || done {
 		return nil, done, err
 	}
 	today := DayOf(m.now())
@@ -40,7 +51,7 @@ func (m *Module) PayFair(ctx context.Context, guild snowflake.ID, night, left in
 	pot := m.st.pot()
 	s := m.st.server(guild)
 	s.mu.Lock()
-	if s.fairNights[night] {
+	if s.fairNights[key] {
 		s.mu.Unlock()
 		return nil, true, nil
 	}
@@ -60,7 +71,7 @@ func (m *Module) PayFair(ctx context.Context, guild snowflake.ID, night, left in
 		mem.purse += p.PP
 		mem.granted += p.PP
 		mem.dirty = true
-		s.append(p.User, today, reasonFair, p.PP, []int64{int64(night)})
+		s.append(p.User, today, reasonFair, p.PP, []int64{fair, int64(night)})
 		sum += p.PP
 		paid = append(paid, FairPaid{p.User, p.PP / unit})
 	}
@@ -68,10 +79,15 @@ func (m *Module) PayFair(ctx context.Context, guild snowflake.ID, night, left in
 	s.treasury -= sum
 	// The fund's row is written even for a night that paid nobody: it's
 	// what says the night is done.
-	s.append(0, today, reasonFair, -sum, []int64{int64(night), int64(len(pays))})
-	s.fairNights[night], s.dirty = true, true
+	s.append(0, today, reasonFair, -sum, []int64{fair, int64(night), int64(len(pays))})
+	s.fairNights[key], s.dirty = true, true
 	s.mu.Unlock()
-	m.Save()
+	// Saved now, and an error said: what failed waits in memory for the
+	// next save, and the fair asks again, finds it paid and posts nothing.
+	if _, err := m.st.flush(ctx, m.db); err != nil {
+		return nil, false, err
+	}
+	m.saved.Store(m.now().UnixNano())
 	return paid, false, nil
 }
 
@@ -98,32 +114,30 @@ func fairSplit(pool int64, shares []FairShare, room func(snowflake.ID) int64) []
 	return out
 }
 
-// fairPaid is whether night's pay is in guild's ledger already, written or
-// waiting to be.
-func (m *Module) fairPaid(ctx context.Context, guild snowflake.ID, night int) (bool, error) {
+// fairPaid is whether a night's pay is in guild's ledger already, written
+// or waiting to be.
+func (m *Module) fairPaid(ctx context.Context, guild snowflake.ID, key fairNight) (bool, error) {
 	s := m.st.server(guild)
 	s.mu.Lock()
 	if s.fairNights == nil {
-		s.fairNights = map[int]bool{}
-	}
-	if s.fairNights[night] {
-		s.mu.Unlock()
-		return true, nil
+		s.fairNights = map[fairNight]bool{}
 	}
 	for _, e := range s.pending {
-		if e.user == 0 && e.reason == reasonFair && len(e.inputs) > 0 && e.inputs[0] == int64(night) {
-			s.fairNights[night] = true
+		if e.user == 0 && e.reason == reasonFair && len(e.inputs) > 1 && (fairNight{e.inputs[0], e.inputs[1]}) == key {
+			s.fairNights[key] = true
 		}
 	}
+	done := s.fairNights[key]
 	s.mu.Unlock()
-	if m.db == nil {
-		return false, nil
+	if done || m.db == nil {
+		return done, nil
 	}
 	var on bool
-	err := queryOne(ctx, m.db, `select exists(select 1 from pp_ledger where guild_id = $1 and user_id = 0 and reason = 'fair' and inputs[1] = $2)`, []any{int64(guild), int64(night)}, &on)
+	err := queryOne(ctx, m.db, `select exists(select 1 from pp_ledger where guild_id = $1 and user_id = 0 and reason = 'fair' and inputs[1] = $2 and inputs[2] = $3)`,
+		[]any{int64(guild), key.fair, key.night}, &on)
 	if on {
 		s.mu.Lock()
-		s.fairNights[night] = true
+		s.fairNights[key] = true
 		s.mu.Unlock()
 	}
 	return on, err

@@ -2,6 +2,7 @@ package pp
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -57,6 +58,11 @@ func journalLine(reason string, inputs []int64) (icon, what string) {
 		return "laurel", "a weekly prize"
 	case reasonGrant:
 		return "envelope", "a grant"
+	case reasonFair:
+		if len(inputs) > 1 {
+			return "candle", fmt.Sprintf("the midwinter fair, night %d", inputs[1])
+		}
+		return "candle", "the midwinter fair"
 	case reasonCorrect:
 		return "scales", "a correction"
 	}

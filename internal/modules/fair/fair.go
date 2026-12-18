@@ -53,6 +53,8 @@ type Module struct {
 	Portraits Portraits
 	// Pay pays each night out of the contest fund; nil pays nothing.
 	Pay Pay
+	// Operators are skua's bootstrap admins, admins everywhere: never paid.
+	Operators func(snowflake.ID) bool
 
 	mu      sync.Mutex
 	on      func(snowflake.ID) bool
@@ -72,6 +74,8 @@ type Module struct {
 	// steps taken.
 	cases map[caseKey]theCase
 	done  map[string]bool
+	// wait is when a step that failed is tried again.
+	wait map[string]time.Time
 	// setup is one settings change at a time; awards one award at a time,
 	// so two at once can't both fit under a night's most; signing one
 	// countersignature or clue at a time, so a stall never gets a fourth
@@ -86,7 +90,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, regulars 
 		on:      func(snowflake.ID) bool { return true },
 		trouble: map[snowflake.ID]string{}, next: map[snowflake.ID]time.Time{}, keeping: map[snowflake.ID]bool{},
 		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{},
-		cases: map[caseKey]theCase{}, done: map[string]bool{},
+		cases: map[caseKey]theCase{}, done: map[string]bool{}, wait: map[string]time.Time{},
 	}
 	var err error
 	m.servers, err = loadServers(ctx, db)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
@@ -32,10 +33,33 @@ type Paid struct {
 	PP   int64
 }
 
-// Pay pays night out of the contest fund among shares, with left the nights
-// still to pay, this one among them: pp's, wired in main. done is true when
-// the night was paid already.
-type Pay func(ctx context.Context, guild snowflake.ID, night, left int, shares []Share) (paid []Paid, done bool, err error)
+// Pay pays night of the fair that opened on day fair out of the contest
+// fund among shares, with left the nights still to pay, this one among
+// them: pp's, wired in main. done is true when there's nothing to pay: it
+// was paid already, or pp is off in the server.
+type Pay func(ctx context.Context, guild snowflake.ID, fair int64, night, left int, shares []Share) (paid []Paid, done bool, err error)
+
+// receiptLines is how many members one receipt names, well inside what a
+// message may say.
+const receiptLines = 50
+
+// paysAt is when night is paid: at the next night's opening, so lights
+// given in the hour between and a countersign pressed at the bell count.
+func (s server) paysAt(night int) time.Time { return s.opensAt(night).Add(24 * time.Hour) }
+
+// edition is which fair s is, told apart by the day it opened.
+func (s server) edition() int64 { return s.opens.Unix() / 86400 }
+
+// paying is how many nights from night on are paid, night among them.
+func paying(night int) int {
+	n := 0
+	for k := night; k <= Nights; k++ {
+		if hasCase(k) {
+			n++
+		}
+	}
+	return n
+}
 
 // payNight pays night and posts the receipts.
 func (m *Module) payNight(ctx context.Context, s server, night int) error {
@@ -43,7 +67,7 @@ func (m *Module) payNight(ctx context.Context, s server, night int) error {
 	if err != nil {
 		return err
 	}
-	paid, done, err := m.Pay(ctx, s.id, night, Nights-night+1, shares)
+	paid, done, err := m.Pay(ctx, s.id, s.edition(), night, paying(night), shares)
 	if err != nil || done {
 		return err
 	}
@@ -64,9 +88,11 @@ func (m *Module) payNight(ctx context.Context, s server, night int) error {
 		for _, p := range ps {
 			lines = append(lines, fmt.Sprintf("<@%s> %s pp", p.User, core.Grouped(p.PP)))
 		}
-		if err := m.send(ctx, s.id, t.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d: the pay", night),
-			strings.Join(lines, "\n")+"\n-# out of the contest fund, by the lights the stall won that night")); err != nil {
-			m.log.Warn("fair: a receipt", "guild", s.id, "err", err)
+		for part := range slices.Chunk(lines, receiptLines) {
+			if err := m.send(ctx, s.id, t.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d: the pay", night),
+				strings.Join(part, "\n")+"\n-# out of the contest fund, by the lights the stall won that night")); err != nil {
+				m.log.Warn("fair: a receipt", "guild", s.id, "err", err)
+			}
 		}
 	}
 	if err := m.send(ctx, s.id, s.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d: the pay", night),
@@ -133,7 +159,7 @@ func nightLights(ctx context.Context, db DB, guild snowflake.ID, night int) (out
 }
 
 // admins is who in guild is an admin as skua's router has it: its owner,
-// and anyone with a role that grants administrator.
+// skua's operators and anyone with a role that grants administrator.
 func (m *Module) admins(ctx context.Context, guild snowflake.ID) (map[snowflake.ID]bool, error) {
 	r, _ := m.client()
 	if r == nil {
@@ -159,7 +185,7 @@ func (m *Module) admins(ctx context.Context, guild snowflake.ID) (map[snowflake.
 	}
 	out := map[snowflake.ID]bool{g.OwnerID: true}
 	for _, mem := range members {
-		if top[guild] || slices.ContainsFunc(mem.RoleIDs, func(r snowflake.ID) bool { return top[r] }) {
+		if top[guild] || slices.ContainsFunc(mem.RoleIDs, func(r snowflake.ID) bool { return top[r] }) || m.Operators != nil && m.Operators(mem.User.ID) {
 			out[mem.User.ID] = true
 		}
 	}

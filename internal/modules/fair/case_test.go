@@ -3,6 +3,7 @@ package fair
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"math/rand/v2"
@@ -380,9 +381,17 @@ func TestNightPays(t *testing.T) {
 	var calls int
 	var got []Share
 	var left int
-	fx.m.Pay = func(_ context.Context, _ snowflake.ID, night, l int, shares []Share) ([]Paid, bool, error) {
+	fail := true
+	fx.m.Pay = func(_ context.Context, _ snowflake.ID, edition int64, night, l int, shares []Share) ([]Paid, bool, error) {
 		calls++
-		if calls > 1 {
+		if edition != opening.Unix()/86400 || night != 1 {
+			t.Errorf("paid fair %d night %d", edition, night)
+		}
+		if fail {
+			fail = false
+			return nil, false, errors.New("pp is away")
+		}
+		if calls > 2 {
 			return nil, true, nil
 		}
 		got, left = shares, l
@@ -412,10 +421,22 @@ func TestNightPays(t *testing.T) {
 	if _, err := fx.act(t, 20, fmt.Sprintf("fair:file:1:%s", picks(cs.answer))); err != nil {
 		t.Fatal(err)
 	}
+	// An award in the hour after the close counts: pay waits for the
+	// next night's opening.
 	fx.clock = opening.Add(nightLong + time.Minute)
 	fx.keep()
+	if calls != 0 {
+		t.Fatal("paid before the hour was up")
+	}
+	fx.clock = opening.Add(24*time.Hour + time.Minute)
+	fx.keep()
+	fx.later(tick) // the failure waits its minute
+	if calls != 1 {
+		t.Fatalf("asked %d times in a minute", calls)
+	}
+	fx.later(retryEvery)
 	fx.later(tick)
-	if calls != 1 || left != Nights {
+	if calls != 2 || left != Nights-1 {
 		t.Fatalf("paid %d times, %d nights left", calls, left)
 	}
 	// 10 filed; 11 only took a clue; 12 is an admin, 13 the owner.
