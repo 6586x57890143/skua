@@ -49,6 +49,9 @@ func (m *Module) clock(ctx context.Context, s server) {
 		if pay := s.paysAt(n); m.Pay != nil && ready && !now.Before(pay) && now.Sub(pay) < resultsFor {
 			m.step(ctx, s.id, fmt.Sprintf("pay:%d", n), func() error { return m.payNight(ctx, s, n) })
 		}
+		if pay := s.paysAt(n); ready && !now.Before(pay) && now.Sub(pay) < resultsFor {
+			m.step(ctx, s.id, fmt.Sprintf("prizes:%d", n), func() error { return m.nightPrizes(ctx, s, n) })
+		}
 		if !hasCase(n) {
 			continue
 		}

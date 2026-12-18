@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/disgoorg/disgo/discord"
@@ -221,11 +222,16 @@ func (m *Module) drawCodes(ctx context.Context, s server) error {
 	if err != nil {
 		return err
 	}
-	held, err := codeHolders(ctx, m.db, s.id)
+	held, err := codeHolders(ctx, m.db, s.id, morning)
 	if err != nil {
 		return err
 	}
-	// Whoever holds one already was drawn on a try that failed partway.
+	won, err := codeWins(ctx, m.db, s.id)
+	if err != nil {
+		return err
+	}
+	// Whoever holds one of the morning's was drawn on a try that failed
+	// partway. Whoever won on a night is in, with fewer tickets.
 	var who []snowflake.ID
 	for u, p := range placed {
 		if !p.out && !p.gone && !top[u] && !held[u] && slices.Contains(s.won, p.stall) && played[u] >= codesFrom {
@@ -233,15 +239,14 @@ func (m *Module) drawCodes(ctx context.Context, s server) error {
 		}
 	}
 	slices.Sort(who)
-	r := draw(s.secret, "codes", 0, 0)
-	r.Shuffle(len(who), func(i, j int) { who[i], who[j] = who[j], who[i] })
-	n := min(len(who), len(free))
-	for i := range n {
-		if err := giveCode(ctx, m.db, free[i], who[i]); err != nil {
+	winners := pickWinners(draw(s.secret, "codes", 0, 0), who, won, len(free))
+	for i, u := range winners {
+		if err := giveCode(ctx, m.db, free[i], u, morning); err != nil {
 			return err
 		}
 	}
-	if n += len(held); n == 0 {
+	n := len(winners) + len(held)
+	if n == 0 {
 		return nil
 	}
 	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("is one mine?", id+":prize"), "pp_key"))
@@ -266,9 +271,15 @@ func (m *Module) askCodes(e *events.ComponentInteractionCreate) error {
 	return e.Modal(discord.ModalCreate{
 		CustomID: id + ":codes",
 		Title:    "the fair's prize codes",
-		Components: []discord.LayoutComponent{discord.NewLabel("one per line. they're drawn among the winners", discord.TextInputComponent{
-			CustomID: "codes", Style: discord.TextInputStyleParagraph, Required: true, MaxLength: 4000,
-		})},
+		Components: []discord.LayoutComponent{
+			discord.NewLabel("the codes, one per line", discord.TextInputComponent{
+				CustomID: "codes", Style: discord.TextInputStyleParagraph, Required: true, MaxLength: 4000,
+			}),
+			discord.NewLabel("which night they're for, 1 to 10", discord.TextInputComponent{
+				CustomID: "night", Style: discord.TextInputStyleShort, MaxLength: 2,
+				Placeholder: "leave empty for new year's morning",
+			}).WithDescription("a night's codes go to its top team when it's paid. any left over go to the winners on new year's morning"),
+		},
 	})
 }
 
@@ -277,13 +288,24 @@ func (m *Module) loadCodes(ctx context.Context, e *events.ModalSubmitInteraction
 	if m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only this server's admins can add prize codes")
 	}
+	night := 0
+	if t := strings.TrimSpace(e.Data.Text("night")); t != "" {
+		n, err := strconv.Atoi(t)
+		if err != nil || n < 1 || n > Nights {
+			return core.Tell("the night is a number from 1 to 10, or empty for new year's morning")
+		}
+		if s := m.server(*e.GuildID()); m.stepDone(s.id, fmt.Sprintf("prizes:%d", n)) || s.dealt && !m.now().Before(s.paysAt(n).Add(resultsFor)) {
+			return core.Tell(fmt.Sprintf("night %d's prizes were already drawn. pick a later night, or leave it empty for new year's morning", n))
+		}
+		night = n
+	}
 	n := 0
 	for line := range strings.Lines(e.Data.Text("codes")) {
 		code := strings.TrimSpace(line)
 		if code == "" || len(code) > 200 {
 			continue
 		}
-		added, err := addCode(ctx, m.db, *e.GuildID(), code)
+		added, err := addCode(ctx, m.db, *e.GuildID(), code, night)
 		if err != nil {
 			return err
 		}
@@ -291,11 +313,15 @@ func (m *Module) loadCodes(ctx context.Context, e *events.ModalSubmitInteraction
 			n++
 		}
 	}
-	all, err := countCodes(ctx, m.db, *e.GuildID())
+	all, err := countCodes(ctx, m.db, *e.GuildID(), night)
 	if err != nil {
 		return err
 	}
-	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ %s added, %d in total. they're drawn among the winners on new year's morning", plural(n, "code", "codes"), all),
+	when := "new year's morning, drawn among the winners"
+	if night > 0 {
+		when = fmt.Sprintf("night %d, drawn among its top team when it's paid", night)
+	}
+	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ %s added, %d in total for %s", plural(n, "code", "codes"), all, when),
 		Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }
 
@@ -409,14 +435,14 @@ func saveLivery(ctx context.Context, db DB, guild, role snowflake.ID) error {
 	return err
 }
 
-func addCode(ctx context.Context, db DB, guild snowflake.ID, code string) (bool, error) {
-	tag, err := db.Exec(ctx, `insert into fair_code (guild_id, code) values ($1, $2) on conflict do nothing`, int64(guild), code)
+func addCode(ctx context.Context, db DB, guild snowflake.ID, code string, night int) (bool, error) {
+	tag, err := db.Exec(ctx, `insert into fair_code (guild_id, code, night) values ($1, $2, $3) on conflict do nothing`, int64(guild), code, night)
 	return tag.RowsAffected() == 1, err
 }
 
-func countCodes(ctx context.Context, db DB, guild snowflake.ID) (int, error) {
+func countCodes(ctx context.Context, db DB, guild snowflake.ID, night int) (int, error) {
 	var n int
-	err := db.QueryRow(ctx, `select count(*) from fair_code where guild_id = $1`, int64(guild)).Scan(&n)
+	err := db.QueryRow(ctx, `select count(*) from fair_code where guild_id = $1 and night = $2`, int64(guild), night).Scan(&n)
 	return n, err
 }
 
@@ -429,14 +455,17 @@ func freeCodes(ctx context.Context, db DB, guild snowflake.ID) ([]int64, error) 
 	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
-func giveCode(ctx context.Context, db DB, code int64, user snowflake.ID) error {
-	_, err := db.Exec(ctx, `update fair_code set user_id = $2 where id = $1 and user_id = 0`, code, int64(user))
+// morning is drawn_on for a code drawn on new year's morning.
+const morning = Nights + 1
+
+func giveCode(ctx context.Context, db DB, code int64, user snowflake.ID, on int) error {
+	_, err := db.Exec(ctx, `update fair_code set user_id = $2, drawn_on = $3 where id = $1 and user_id = 0`, code, int64(user), on)
 	return err
 }
 
-// codeHolders is who has been given a code.
-func codeHolders(ctx context.Context, db DB, guild snowflake.ID) (map[snowflake.ID]bool, error) {
-	rows, err := db.Query(ctx, `select distinct user_id from fair_code where guild_id = $1 and user_id <> 0`, int64(guild))
+// codeHolders is who has been given a code drawn on.
+func codeHolders(ctx context.Context, db DB, guild snowflake.ID, on int) (map[snowflake.ID]bool, error) {
+	rows, err := db.Query(ctx, `select distinct user_id from fair_code where guild_id = $1 and user_id <> 0 and drawn_on = $2`, int64(guild), on)
 	if err != nil {
 		return nil, err
 	}
