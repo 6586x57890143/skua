@@ -49,6 +49,8 @@ type Module struct {
 	boot     sync.Once
 	// Admin is the router's rule, checked again on every admin control.
 	Admin func(discord.Interaction) bool
+	// Portraits draws the suspects in a case's clues.
+	Portraits Portraits
 
 	mu      sync.Mutex
 	on      func(snowflake.ID) bool
@@ -64,9 +66,15 @@ type Module struct {
 	// when it was put up.
 	stale map[snowflake.ID]bool
 	hung  map[snowflake.ID]hanging
+	// cases are the nights' cases as they're drawn, done the clock's
+	// steps taken.
+	cases map[caseKey]theCase
+	done  map[string]bool
 	// setup is one settings change at a time; awards one award at a time,
-	// so two at once can't both fit under a night's most.
-	setup, awards sync.Mutex
+	// so two at once can't both fit under a night's most; signing one
+	// countersignature or clue at a time, so a stall never gets a fourth
+	// try and nobody two clues for one.
+	setup, awards, signing sync.Mutex
 }
 
 // New loads every server's fair; the clock starts when skua is up.
@@ -76,6 +84,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, regulars 
 		on:      func(snowflake.ID) bool { return true },
 		trouble: map[snowflake.ID]string{}, next: map[snowflake.ID]time.Time{}, keeping: map[snowflake.ID]bool{},
 		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{},
+		cases: map[caseKey]theCase{}, done: map[string]bool{},
 	}
 	var err error
 	m.servers, err = loadServers(ctx, db)
@@ -108,6 +117,7 @@ func (*Module) Help() core.Help {
 		Line:  "the midwinter fair: nine teams, ten nights and a new year",
 		About: "from the longest night to new year's morning the pot square holds a fair, and each of its nine stalls is a team with a role and a channel of its own. she deals everyone who's been about on three of the last fourteen days a stall, at random and evenly, and keeps dealing as more people turn up. whoever an admin put on a team by hand stays there, and nobody she dealt is moved.\n\n" +
 			"a stall's score is its lights, and the ladder is the square itself: the more lights a team has, the brighter its stall. talking and sitting in voice never earn any. they come from what a team does together.\n\n" +
+			"every night but christmas each stall gets a case of its own: something went missing, and one of a few birds took it. each member takes a clue only they can see, so the team has to pool them. one files an answer and another countersigns it, with three tries a night, and the first right one is worth the most. a second clue each opens after six hours and the whole deck after eighteen, so a small team gets there too. from the sixth night everything counts half again.\n\n" +
 			"**/fair stall** is your team, **/fair ladder** is how the stalls stand. an admin running a game of their own gives a team lights with **/fair award**, up to 20 a stall a night, posted with the reason and never to their own team",
 	}
 }
@@ -177,13 +187,28 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 	if e.GuildID() == nil {
 		return errServer
 	}
-	_, verb, _ := strings.Cut(e.Data.CustomID(), ":")
-	if verb == "mine" {
+	parts := strings.Split(e.Data.CustomID(), ":")
+	if len(parts) < 2 {
+		return errOld
+	}
+	verb, args := parts[1], parts[2:]
+	switch verb {
+	case "mine":
 		msg, err := m.mine(ctx, *e.GuildID(), e.User().ID)
 		if err != nil {
 			return err
 		}
 		return e.CreateMessage(msg)
+	case "clue":
+		return m.takeClue(ctx, e)
+	case "form":
+		return m.openForm(ctx, e)
+	case "pick":
+		return m.pick(ctx, e, args)
+	case "file":
+		return m.file(ctx, e, args)
+	case "sign":
+		return m.sign(ctx, e, args)
 	}
 	if m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only this server's admins set up the fair")
@@ -212,6 +237,16 @@ func (m *Module) OnEvent(ev bot.Event) {
 	case *events.GuildLeave:
 		m.mu.Lock()
 		delete(m.servers, e.GuildID)
+		for k := range m.done {
+			if strings.HasPrefix(k, e.GuildID.String()+":") {
+				delete(m.done, k)
+			}
+		}
+		for k := range m.cases {
+			if k.guild == e.GuildID {
+				delete(m.cases, k)
+			}
+		}
 		m.mu.Unlock()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -309,7 +344,11 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 	}
 	body := fmt.Sprintf("%s\n**channel** <#%s>\n**team** %d\n**lights** %d\n**place** %s\n-# the fair: %s",
 		head, s.teams[at].channel, n[at], sum[at], ordinal(rank), s.when(m.now()))
-	return private(brand.Card(brand.ColorNotice, Name, "your stall", body)), nil
+	var more []discord.ContainerSubComponent
+	if night := s.tonight(m.now()); night > 0 {
+		more = append(more, caseRow())
+	}
+	return private(brand.Card(brand.ColorNotice, Name, "your stall", body, more...)), nil
 }
 
 // awardMost is the most lights admins give a stall in one night.

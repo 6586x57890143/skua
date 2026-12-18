@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
 	"log/slog"
 	"net"
 	"net/http"
@@ -399,6 +400,14 @@ func run(log *slog.Logger) error {
 			log.Error("fair is off: it couldn't load", "err", err)
 		} else {
 			fr.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
+			fr.Portraits = func(bird string) image.Image {
+				for _, c := range pp.Classes {
+					if c.Bird == bird {
+						return pp.Portrait(c)
+					}
+				}
+				return nil
+			}
 			all = append(all, fr)
 		}
 	}

@@ -439,14 +439,15 @@ func (m *Module) startDealing(ctx context.Context, e *events.ComponentInteractio
 	if len(bad) > 0 {
 		return say(brand.ColorWarn, "! "+bad[0]+"\n-# something changed since you looked. check again from /help")
 	}
-	first, err := startDeal(ctx, m.db, s.id, newSecret())
+	secret := newSecret()
+	first, err := startDeal(ctx, m.db, s.id, secret)
 	if err != nil {
 		return err
 	}
 	if !first {
 		return say(brand.ColorIdle, "they're already dealt")
 	}
-	m.change(s.id, false, func(s *server) { s.dealt = true })
+	m.change(s.id, false, func(s *server) { s.dealt, s.secret = true, secret })
 	return say(brand.ColorOK, "✓ she's dealing the teams now. it takes a few minutes, and the ladder goes up in <#"+s.channel.String()+">")
 }
 

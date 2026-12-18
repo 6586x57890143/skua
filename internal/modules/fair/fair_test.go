@@ -781,7 +781,7 @@ func TestLadderIsKept(t *testing.T) {
 	fx.r.failEdit = answer(http.StatusNotFound)
 	fx.clock = opening // the night turned
 	fx.keep()
-	if n := len(fx.r.posts[fairCh]); n != 2 {
+	if n := strings.Count(text(fx.r.posts[fairCh]), "every stall by its lights"); n != 2 {
 		t.Fatalf("%d ladders after the first was deleted", n)
 	}
 	if _, err := fx.pick(t, "channel", 8, callsCh); err != nil {
@@ -848,7 +848,16 @@ func TestModule(t *testing.T) {
 			t.Fatal("a turn never ended")
 		}
 	}
+	fx.m.mu.Lock()
+	fx.m.cases[caseKey{guildID, 1, 0}], fx.m.cases[caseKey{guildID + 1, 1, 0}] = theCase{}, theCase{}
+	fx.m.done[guildID.String()+":seal"] = true
+	fx.m.mu.Unlock()
 	fx.m.OnEvent(&events.GuildLeave{GenericGuild: &events.GenericGuild{GuildID: guildID}})
+	fx.m.mu.Lock()
+	if len(fx.m.cases) != 1 || len(fx.m.done) != 0 {
+		t.Error("a server left keeps its cases or steps")
+	}
+	fx.m.mu.Unlock()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		all, err := loadServers(context.Background(), fx.db)
 		if _, still := all[guildID]; err == nil && !still {

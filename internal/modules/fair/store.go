@@ -32,10 +32,12 @@ type server struct {
 	// picked are the roles an admin picked, whether or not one matched.
 	picked []snowflake.ID
 	teams  [Stalls]team
+	// secret is what every draw at the fair comes from, made at the deal.
+	secret []byte
 }
 
 func loadServers(ctx context.Context, db DB) (map[snowflake.ID]server, error) {
-	rows, err := db.Query(ctx, `select guild_id, category_id, channel_id, calls_id, ladder_id, opens_at, dealt, greeted, picked from fair_guild`)
+	rows, err := db.Query(ctx, `select guild_id, category_id, channel_id, calls_id, ladder_id, opens_at, dealt, greeted, picked, secret from fair_guild`)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +46,7 @@ func loadServers(ctx context.Context, db DB) (map[snowflake.ID]server, error) {
 		var g, cat, ch, calls, ladder int64
 		var s server
 		var picked []int64
-		if err := rows.Scan(&g, &cat, &ch, &calls, &ladder, &s.opens, &s.dealt, &s.greeted, &picked); err != nil {
+		if err := rows.Scan(&g, &cat, &ch, &calls, &ladder, &s.opens, &s.dealt, &s.greeted, &picked, &s.secret); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -121,7 +123,7 @@ func saveLadder(ctx context.Context, db DB, guild, message snowflake.ID) error {
 }
 
 func dropServer(ctx context.Context, db DB, guild snowflake.ID) error {
-	for _, t := range []string{"fair_light", "fair_member", "fair_team", "fair_guild"} {
+	for _, t := range []string{"fair_deed", "fair_filing", "fair_step", "fair_light", "fair_member", "fair_team", "fair_guild"} {
 		if _, err := db.Exec(ctx, "delete from "+t+" where guild_id = $1", int64(guild)); err != nil {
 			return err
 		}

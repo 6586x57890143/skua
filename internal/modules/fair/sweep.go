@@ -95,6 +95,7 @@ func (m *Module) keep(ctx context.Context, s server) {
 	if !m.live(s.id) {
 		return
 	}
+	m.clock(ctx, m.server(s.id))
 	if err := m.hang(ctx, s.id); err != nil {
 		m.log.Warn("fair: the ladder", "guild", s.id, "err", err)
 	}
