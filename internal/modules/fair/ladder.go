@@ -394,7 +394,12 @@ func (s server) news(now time.Time) (string, time.Time) {
 		}
 		return "the fair is over", time.Time{}
 	case n == 0:
-		return fmt.Sprintf("**opens** <t:%d:R>\n-# press my stall to see which stall is yours", s.opens.Unix()), time.Time{}
+		// Up before the fair is: what's coming, and when.
+		body := fmt.Sprintf("nine stalls, ten nights and a new year's eve in the pot square. every night a team has a case to work out together, and the stall that thinks best wins, not the one that talks most\n**opens** <t:%d:F>, <t:%d:R>\n**teams** dealt from who's about, three days in fourteen in chat or voice", s.opens.Unix(), s.opens.Unix())
+		if s.dealt {
+			return body + "\n-# press my stall to see which stall is yours", time.Time{}
+		}
+		return body + "\n-# the stalls are dealt before it opens", time.Time{}
 	case n <= Nights && !now.Before(s.closesAt(n)):
 		return fmt.Sprintf("night %d is closed and counted\n**night %d opens** <t:%d:R>", n, n+1, s.opensAt(n+1).Unix()), time.Time{}
 	}
@@ -442,7 +447,7 @@ func (m *Module) hang(ctx context.Context, guild snowflake.ID) error {
 	// The card says when the bells ring next, so a ring's turn is a change.
 	_, ring := s.news(now)
 	carol, _ := s.nextCarol(now)
-	face := fmt.Sprint(tab, ring.Unix(), now.Before(ring), carol.Unix(), now.Before(carol))
+	face := fmt.Sprint(tab, s.dealt, ring.Unix(), now.Before(ring), carol.Unix(), now.Before(carol))
 	m.mu.Lock()
 	was, up := m.hung[guild]
 	if m.rest == nil || s.channel == 0 || up && (now.Sub(was.at) < ladderEvery || !m.stale[guild] && was.tab == face) {

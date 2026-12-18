@@ -391,6 +391,9 @@ func (m *Module) redraw(guild snowflake.ID) {
 // mine is the card of whoever asked: their stall, or how to get one.
 func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.MessageCreate, error) {
 	s := m.server(guild)
+	if !s.dealt && s.channel != 0 {
+		return discord.MessageCreate{}, core.Tell("the stalls haven't been dealt yet. they will be before the fair opens")
+	}
 	if !s.dealt {
 		return discord.MessageCreate{}, errShut
 	}
