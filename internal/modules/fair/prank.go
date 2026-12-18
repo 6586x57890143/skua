@@ -1,6 +1,7 @@
 package fair
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -294,7 +295,13 @@ func (m *Module) prank(ctx context.Context, e *events.ModalSubmitInteractionCrea
 	}
 	p := prankOf(pid, at, to, kind, note)
 	ch := s.teams[to].channel
-	msg, err := m.sendID(ctx, guild, ch, prankCard(p))
+	var files []*discord.File
+	if pic, err := PrankScreen(kind, at, to); err != nil {
+		m.log.Warn("fair: a prank went without its picture", "guild", guild, "err", err)
+	} else {
+		files = append(files, discord.NewFile(prankPic, prankAlt(p), bytes.NewReader(pic)))
+	}
+	msg, err := m.sendID(ctx, guild, ch, prankCard(p, files != nil), files...)
 	if err != nil {
 		// Never seen, so it doesn't count.
 		if _, derr := m.db.Exec(ctx, `delete from fair_prank where id = $1`, pid); derr != nil {
@@ -328,7 +335,7 @@ func prankOf(id int64, from, to, kind int, note string) aPrank {
 }
 
 // prankCard is a prank as its victims see it, cleaned up or not.
-func prankCard(p aPrank) discord.ContainerComponent {
+func prankCard(p aPrank, pic bool) discord.ContainerComponent {
 	title := "pranked by the " + stalls[p.from].name
 	who := discord.NewSecondaryButton("who pulled it (admins)", fmt.Sprintf("%s:prankby:%d", id, p.id))
 	if p.cleanedBy != 0 {
@@ -340,8 +347,20 @@ func prankCard(p aPrank) discord.ContainerComponent {
 		// As code, so a link, a mention or markdown in it is only text.
 		body += fmt.Sprintf("\n-# they left a note: `%s`", strings.ReplaceAll(p.note, "`", "'"))
 	}
+	row := discord.NewActionRow(discord.NewSecondaryButton("clean it up", fmt.Sprintf("%s:clean:%d", id, p.id)), who)
+	if !pic {
+		return brand.Card(brand.ColorWarn, Name, title, body, row)
+	}
 	return brand.Card(brand.ColorWarn, Name, title, body,
-		discord.NewActionRow(discord.NewSecondaryButton("clean it up", fmt.Sprintf("%s:clean:%d", id, p.id)), who))
+		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + prankPic}, Description: prankAlt(p)}), row)
+}
+
+// prankPic is a prank's picture's file. A cleaned card leaves it out, and
+// a message whose components don't show a file doesn't either.
+const prankPic = "prank.webp"
+
+func prankAlt(p aPrank) string {
+	return clip("the "+stalls[p.from].name+" "+did(p.kind, p.from, p.to, false), 1000)
 }
 
 // prankBy is a prank's who pulled it button, for admins alone.
@@ -402,7 +421,7 @@ func (m *Module) cleanPrank(ctx context.Context, e *events.ComponentInteractionC
 	}
 	p.cleanedBy = user
 	m.redraw(guild)
-	return e.UpdateMessage(edited(prankCard(p)))
+	return e.UpdateMessage(edited(prankCard(p, false)))
 }
 
 // mischief is the tally so far: pranks each team pulled and took, and how
