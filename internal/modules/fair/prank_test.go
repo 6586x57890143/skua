@@ -44,7 +44,7 @@ func TestPranks(t *testing.T) {
 	}
 	fx.dealt(t)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(1)]); !strings.Contains(got, "prank the other teams") || !strings.Contains(got, "your team pranks with gingerbread men") {
+	if got := text(fx.r.posts[channelOf(1)]); !strings.Contains(got, "prank the other teams") || !strings.Contains(got, "your team pranks with headless gingerbread men") {
 		t.Fatal("no guide in a team channel", got)
 	}
 	if !strings.Contains(text(fx.r.posts[callsCh]), "press **pull a prank** in your team channel") {
@@ -71,10 +71,10 @@ func TestPranks(t *testing.T) {
 		t.Fatal(said, err)
 	}
 	theirs, ours := text(fx.r.posts[channelOf(1)]), text(fx.r.posts[channelOf(0)])
-	if !strings.Contains(theirs, "pranked by the candy canes") || !strings.Contains(theirs, "the candy canes buried your gumdrop roof under a mountain of candy canes") || !strings.Contains(theirs, "more arrive") || !strings.Contains(theirs, "`nice 'stall'`") || strings.Contains(theirs, "<@10>") {
+	if !strings.Contains(theirs, "pranked by the candy canes") || !strings.Contains(theirs, "the candy canes buried your gumdrop roof under a mountain of half-licked candy canes") || !strings.Contains(theirs, "more arrive") || !strings.Contains(theirs, "`nice 'stall'`") || strings.Contains(theirs, "<@10>") {
 		t.Fatal("the victims saw", theirs)
 	}
-	if !strings.Contains(ours, "someone from your team buried the gingerbread's gumdrop roof under a mountain of candy canes") {
+	if !strings.Contains(ours, "someone from your team buried the gingerbread's gumdrop roof under a mountain of half-licked candy canes") {
 		t.Fatal("the pranksters saw", ours)
 	}
 	if said, err := fx.pull(t, 10, 1, 1, ""); err == nil && !strings.Contains(said, "not long ago") {
