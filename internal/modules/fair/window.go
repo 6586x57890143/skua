@@ -30,7 +30,9 @@ const (
 	deedVote    = "vote"
 	kindWindow  = "window"
 	// windowLong is the most a window says.
-	windowLong = 500
+	// windowLong is the most a window says: nine of them and the vote
+	// fit in one message.
+	windowLong = 300
 	// dressFor is how long after the opening stalls dress their windows,
 	// and showAt when the windows go up and the vote opens: the hours
 	// between are the moderators'.
@@ -227,6 +229,9 @@ func (m *Module) windowQueue(ctx context.Context, e *events.ComponentInteraction
 	if m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only this server's admins read the windows first")
 	}
+	if err := m.windowsUp(*e.GuildID()); err != nil {
+		return err
+	}
 	card, err := m.nextWindow(ctx, *e.GuildID())
 	if err != nil {
 		return err
@@ -249,6 +254,9 @@ func (m *Module) judgeWindow(ctx context.Context, e *events.ComponentInteraction
 		return errOld
 	}
 	guild := *e.GuildID()
+	if err := m.windowsUp(guild); err != nil {
+		return err
+	}
 	state := refused
 	if pass {
 		state = shown
@@ -272,6 +280,15 @@ func (m *Module) judgeWindow(ctx context.Context, e *events.ComponentInteraction
 		return err
 	}
 	return e.UpdateMessage(discord.NewMessageUpdateV2(card))
+}
+
+// windowsUp refuses reading windows once they've gone up: a window passed
+// later would change the numbers the vote was posted with.
+func (m *Module) windowsUp(guild snowflake.ID) error {
+	if s := m.server(guild); s.dealt && !m.now().Before(s.showing()) {
+		return core.Tell("the windows are up, so they're as they'll be")
+	}
+	return nil
 }
 
 // gallery is the windows passed, in the order they go up: drawn, so it

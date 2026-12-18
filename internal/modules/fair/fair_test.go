@@ -836,7 +836,7 @@ func TestModule(t *testing.T) {
 	if said, err := fx.run(t, "stall", nil); err != nil || !strings.Contains(said, "over") {
 		t.Error(said, err)
 	}
-	if fx.m.Name() != Name || len(fx.m.Commands()) != 1 || len(fx.m.Components()) != 1 || fx.m.Help().Line == "" || fx.m.Want().Required == 0 || !fx.m.Perms().Has(discord.PermissionManageRoles) {
+	if fx.m.Name() != Name || len(fx.m.Commands()) != 1 || len(fx.m.Components()) != 1 || fx.m.Help().Line == "" || len(fx.m.Help().About) > 2500 || fx.m.Want().Required == 0 || !fx.m.Perms().Has(discord.PermissionManageRoles) {
 		t.Error("the module is missing a piece")
 	}
 	fx.m.Gate(func(snowflake.ID) bool { return false })

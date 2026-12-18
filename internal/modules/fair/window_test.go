@@ -125,6 +125,9 @@ func TestChristmas(t *testing.T) {
 	if _, err := fx.act(t, 10, "fair:dress"); err == nil {
 		t.Fatal("dressed after the windows closed")
 	}
+	if _, err := fx.asAdmin(t, 99, "fair:winq"); err == nil || !strings.Contains(err.Error(), "the windows are up") {
+		t.Fatal("read windows after they went up", err)
+	}
 	ws, _ := loadWindows(ctx, fx.db, guildID)
 	up := gallery(s.secret, ws)
 	of := func(stall int) string {
