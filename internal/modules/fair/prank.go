@@ -31,15 +31,15 @@ const (
 // kits is each team's side of a prank: what it pranks with, and the thing
 // at its stall it's proudest of, which is what gets pranked.
 var kits = [Stalls]struct{ with, pride string }{
-	{"candy canes", "striped awning"},
-	{"gingerbread men", "gumdrop roof"},
-	{"cookie crumbs", "cookie jar"},
-	{"reindeer", "sleigh"},
-	{"snowglobes", "big glass dome"},
-	{"snowflakes", "frosted windows"},
-	{"stockings", "fireplace"},
-	{"pine needles", "star on top"},
-	{"wreaths", "front door"},
+	{"half-licked candy canes", "striped awning"},
+	{"headless gingerbread men", "gumdrop roof"},
+	{"soggy cookie crumbs", "cookie jar"},
+	{"reindeer poop", "sleigh"},
+	{"snowglobe glitter", "big glass dome"},
+	{"dirty slush", "frosted windows"},
+	{"unwashed stockings", "fireplace"},
+	{"itchy pine needles", "golden star"},
+	{"prickly holly", "front door"},
 }
 
 // pranks is what a team can do to another. did is the prank, with the
@@ -52,15 +52,15 @@ var pranks = []struct{ label, did, after string }{
 		"from across the square it looks fine. up close it is very obviously %[1]s, and customers keep pointing at it"},
 	{"decorate it", "decorated %[2]s with %[1]s. tastefully, they insist",
 		"a little card next to it says \"you're welcome\""},
-	{"glue it", "glued %[1]s to %[2]s with something that smells like eggnog",
+	{"glue it", "covered %[2]s in %[1]s, stuck on with something that smells like eggnog",
 		"it doesn't come off. it's sticky. it is, somehow, still warm"},
-	{"build a snowman", "built a snowman out of %[1]s right in front of %[2]s",
+	{"build a snowman", "built a snowman out of %[1]s right next to %[2]s",
 		"it has a stern expression, nobody saw it go up, and it seems to face whoever is looking at it"},
 	{"hide it", "hid %[2]s and left a trail of %[1]s to follow",
 		"the trail goes around the square twice and ends where it started. three of you have followed it already"},
-	{"hire carolers", "paid carolers to sing about %[1]s outside %[2]s until sunrise",
+	{"hire carolers", "paid carolers to sing about %[1]s next to %[2]s until sunrise",
 		"they only know one verse. they have been asked to stop. they were paid in advance"},
-	{"send a parcel", "sent a huge parcel to %[2]s, full of %[1]s",
+	{"send a parcel", "mailed %[2]s a huge parcel full of %[1]s",
 		"the postage was unpaid, so you paid it. the note inside says \"no returns\""},
 }
 
