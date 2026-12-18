@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"strings"
 	"sync"
 
 	"github.com/6586x57890143/skua/internal/pixel"
@@ -64,8 +65,13 @@ func WindowScreen(body string) ([]byte, error) {
 	c.Picture(windowArt(), image.Point{}, 1)
 	lines := pixel.Light.Wrap(body, glass.Dx())
 	most := glass.Dy() / pixel.LineHeight
-	if len(lines) > most {
+	if len(lines) > most { // wide letters: the card under it says the rest
 		lines = lines[:most]
+		last := strings.Fields(lines[most-1])
+		for len(last) > 1 && pixel.Light.Width(strings.Join(last, " ")+"...") > glass.Dx() {
+			last = last[:len(last)-1]
+		}
+		lines[most-1] = strings.Join(last, " ") + "..."
 	}
 	y := glass.Min.Y + (glass.Dy()-len(lines)*pixel.LineHeight)/2
 	for _, l := range lines {

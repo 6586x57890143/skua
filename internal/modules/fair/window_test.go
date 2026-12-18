@@ -191,7 +191,8 @@ func TestPaintedScreens(t *testing.T) {
 		"window_long": func() ([]byte, error) {
 			return WindowScreen(strings.Repeat("the gate, and who waits there in the cold ", 8)[:windowLong])
 		},
-		"lock": func() ([]byte, error) { return LockScreen(map[int]int{0: 3, 4: 1}) },
+		"window_wide": func() ([]byte, error) { return WindowScreen(strings.Repeat("WWMM ", windowLong/5)) },
+		"lock":        func() ([]byte, error) { return LockScreen(map[int]int{0: 3, 4: 1}) },
 	}
 	for n := range presents {
 		shots[fmt.Sprint("present_", n)] = func() ([]byte, error) { return PresentScreen(n) }

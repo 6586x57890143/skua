@@ -202,7 +202,15 @@ func (m *Module) dressed(ctx context.Context, e *events.ModalSubmitInteractionCr
 		return err
 	}
 	m.hand(ctx, guild, christmas, at, user)
+	// The reply first: the picture and its upload can take longer than an
+	// interaction waits.
+	if err := e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ it's in the window. a moderator reads it before it goes up, <t:%d:R>", s.showing().Unix()),
+		Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()}); err != nil {
+		return err
+	}
 	if ch := s.teams[at].channel; ch != 0 {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slow)
+		defer cancel()
 		card, pic, err := windowCard(fmt.Sprintf("<@%s> dressed the window", user), v.Text)
 		if err == nil {
 			err = m.sendFile(ctx, guild, ch, card, pic)
@@ -211,8 +219,7 @@ func (m *Module) dressed(ctx context.Context, e *events.ModalSubmitInteractionCr
 			m.log.Warn("fair: telling a stall of its window", "guild", guild, "err", err)
 		}
 	}
-	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ it's in the window. a moderator reads it before it goes up, <t:%d:R>", s.showing().Unix()),
-		Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
+	return nil
 }
 
 // The moderators' side: one window at a time from /help.
