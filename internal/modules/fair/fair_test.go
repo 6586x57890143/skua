@@ -385,6 +385,20 @@ func (fx *fixture) dealt(t *testing.T) {
 
 func (fx *fixture) keep() { fx.m.keep(context.Background(), fx.m.server(guildID)) }
 
+// turn is run's turn, waited out.
+func (fx *fixture) turn() {
+	fx.m.turn(context.Background())
+	for range 500 {
+		fx.m.mu.Lock()
+		busy := len(fx.m.keeping)
+		fx.m.mu.Unlock()
+		if busy == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // later moves the clock and takes a turn.
 func (fx *fixture) later(d time.Duration) { fx.clock = fx.clock.Add(d); fx.keep() }
 
@@ -504,7 +518,7 @@ func TestSetUpAndDeal(t *testing.T) {
 	if err != nil || !strings.Contains(said, "**to deal** 90") || !strings.Contains(said, "<@&107> in <#207>, 3 there already") {
 		t.Fatal(said, err)
 	}
-	if fx.m.turn(context.Background()); len(fx.m.keeping) != 0 {
+	if fx.turn(); fx.r.adds != 0 {
 		t.Fatal("dealt before anyone asked")
 	}
 	fx = fx.reset(t)
@@ -990,6 +1004,17 @@ func TestRoleDeletedMidDeal(t *testing.T) {
 	}
 	if n, err := heads(context.Background(), fx.db, guildID); err != nil || slices.Min(n[:]) != 5 {
 		t.Fatal("places were lost:", n, err)
+	}
+}
+
+// A fair set up but not dealt hangs its countdown and deals nobody.
+func TestCountdownBeforeTheDeal(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(1000, 9, 5)
+	fx.setUp(t)
+	fx.turn()
+	if len(fx.r.posts[fairCh]) != 1 || fx.r.adds != 0 {
+		t.Fatalf("%d ladders, %d roles given", len(fx.r.posts[fairCh]), fx.r.adds)
 	}
 }
 
