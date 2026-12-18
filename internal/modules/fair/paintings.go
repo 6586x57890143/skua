@@ -61,6 +61,9 @@ var glass = image.Rect(90, 58, 310, 164)
 
 // WindowScreen is a stall's window with what it says written in the frost.
 func WindowScreen(body string) ([]byte, error) {
+	if pixel.Draft.Load() {
+		return pixel.Animate(nil, nil, screenScale) // the placeholder, before anything is drawn
+	}
 	c := pixel.New(screenW, screenH)
 	c.Picture(windowArt(), image.Point{}, 1)
 	lines := pixel.Light.Wrap(body, glass.Dx())
@@ -83,6 +86,9 @@ func WindowScreen(body string) ([]byte, error) {
 
 // PresentScreen is a present, unwrapped, with what it is.
 func PresentScreen(n int) ([]byte, error) {
+	if pixel.Draft.Load() {
+		return pixel.Animate(nil, nil, screenScale) // the placeholder, before anything is drawn
+	}
 	c := pixel.New(screenW, screenH)
 	c.Window(c.Rect)
 	c.Tab(image.Rect(4, 2, 124, 40), "your present")

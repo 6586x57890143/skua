@@ -131,6 +131,9 @@ func (m *Module) lockCard(ctx context.Context, s server, stall int) (discord.Con
 // LockScreen is the lock with the places known: each its emblem, the rest
 // a question.
 func LockScreen(known map[int]int) ([]byte, error) {
+	if pixel.Draft.Load() {
+		return pixel.Animate(nil, nil, screenScale) // the placeholder, before anything is drawn
+	}
 	c := pixel.New(screenW, screenH)
 	// The painting's lock hangs in the middle, so the places sit over the
 	// awning above it.

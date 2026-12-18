@@ -304,6 +304,9 @@ func (m *Module) loadCodes(ctx context.Context, e *events.ModalSubmitInteraction
 // close, lit as the stalls stood then, and then the end, with the winners'
 // ribbons.
 func FilmScreen(byNight [][Stalls]int, sum [Stalls]int, won []int) ([]byte, error) {
+	if pixel.Draft.Load() {
+		return pixel.Animate(nil, nil, screenScale) // the placeholder, before anything is drawn
+	}
 	// It opens on the square lit for new year's.
 	open := pixel.New(screenW, screenH)
 	open.Picture(finaleArt(), image.Point{}, 1)

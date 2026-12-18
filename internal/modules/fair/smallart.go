@@ -25,6 +25,9 @@ var noteGrid = []string{
 // CarolScreen is a carol: the square at night, notes rising from the
 // stalls, and the question under it. The notes climb and come round.
 func CarolScreen(q, tab string) ([]byte, error) {
+	if pixel.Draft.Load() {
+		return pixel.Animate(nil, nil, screenScale) // the placeholder, before anything is drawn
+	}
 	base := pixel.New(screenW, screenH)
 	base.Picture(square(), image.Point{}, 1)
 	for i := range Stalls {
@@ -62,6 +65,9 @@ func CarolScreen(q, tab string) ([]byte, error) {
 
 // LineupScreen is what a parcel might hold: every item, with its name.
 func LineupScreen() ([]byte, error) {
+	if pixel.Draft.Load() {
+		return pixel.Animate(nil, nil, screenScale) // the placeholder, before anything is drawn
+	}
 	c := pixel.New(screenW, screenH)
 	c.Window(c.Rect)
 	c.Tab(image.Rect(4, 2, 116, 40), "the parcel")

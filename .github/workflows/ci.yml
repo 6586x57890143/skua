@@ -70,7 +70,9 @@ jobs:
         with:
           go-version-file: go.mod
           check-latest: true
-      - run: go test -race ./...
+      # fair, lovebird and pp each take minutes under -race and share the
+      # runner: past the default 10m a slow runner fails main and skips deploys.
+      - run: go test -race -timeout 20m ./...
 
   # game/ is its own module (tagged game/vX.Y.Z for the other birds), so
   # ./... from the root does not reach it.
