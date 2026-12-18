@@ -273,15 +273,42 @@ func prankOf(id int64, from, to, kind int, note string) aPrank {
 // prankCard is a prank as its victims see it, cleaned up or not.
 func prankCard(p aPrank) discord.ContainerComponent {
 	title := "pranked by the " + stalls[p.from].name
+	who := discord.NewSecondaryButton("who pulled it (admins)", fmt.Sprintf("%s:prankby:%d", id, p.id))
 	if p.cleanedBy != 0 {
-		return brand.Card(brand.ColorIdle, Name, title, fmt.Sprintf("~~the %s %s~~\n✓ cleaned up by the %s", stalls[p.from].name, did(p.kind, p.from, p.to, true), stalls[p.to].name))
+		return brand.Card(brand.ColorIdle, Name, title, fmt.Sprintf("~~the %s %s~~\n✓ cleaned up by the %s", stalls[p.from].name, did(p.kind, p.from, p.to, true), stalls[p.to].name),
+			discord.NewActionRow(who))
 	}
 	body := fmt.Sprintf("the %s %s\n%s", stalls[p.from].name, did(p.kind, p.from, p.to, true), after(p.kind, p.from))
 	if p.note != "" {
-		body += fmt.Sprintf("\n-# they left a note: \"%s\"", p.note)
+		// As code, so a link, a mention or markdown in it is only text.
+		body += fmt.Sprintf("\n-# they left a note: `%s`", strings.ReplaceAll(p.note, "`", "'"))
 	}
 	return brand.Card(brand.ColorWarn, Name, title, body,
-		discord.NewActionRow(discord.NewSecondaryButton("clean it up", fmt.Sprintf("%s:clean:%d", id, p.id))))
+		discord.NewActionRow(discord.NewSecondaryButton("clean it up", fmt.Sprintf("%s:clean:%d", id, p.id)), who))
+}
+
+// prankBy is a prank's who pulled it button, for admins alone.
+func (m *Module) prankBy(ctx context.Context, e *events.ComponentInteractionCreate, args []string) error {
+	if m.Admin == nil || !m.Admin(e) {
+		return core.Tell("only admins see who pulled a prank")
+	}
+	if len(args) != 1 {
+		return errOld
+	}
+	pid, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil {
+		return errOld
+	}
+	var user int64
+	var from int
+	err = m.db.QueryRow(ctx, `select user_id, from_stall from fair_prank where id = $1 and guild_id = $2`, pid, int64(*e.GuildID())).Scan(&user, &from)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && (from < 0 || from >= Stalls) {
+		return core.Tell("skua can't find that prank anymore")
+	}
+	if err != nil {
+		return err
+	}
+	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("<@%d> pulled it for the %s", user, stalls[from].name), Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }
 
 // cleanPrank is the clean it up button: once, by one of the victims.
@@ -451,7 +478,11 @@ func (m *Module) mischiefClock(ctx context.Context, s server, now time.Time) {
 				if err != nil {
 					return err
 				}
-				return savePost(ctx, m.db, s.id, mischiefKey(i), t.channel, msg)
+				// It went up: a card that can't be kept is better than two.
+				if err := savePost(ctx, m.db, s.id, mischiefKey(i), t.channel, msg); err != nil {
+					m.log.Warn("fair: keeping a mischief card", "guild", s.id, "err", err)
+				}
+				return nil
 			})
 		}
 		if s.calls != 0 && s.greeted&(1<<Stalls) != 0 {

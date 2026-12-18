@@ -60,11 +60,11 @@ func TestPranks(t *testing.T) {
 	if _, err := fx.pull(t, 10, 1, 0, "how rude"); err == nil || !strings.Contains(err.Error(), "won't send") {
 		t.Fatal("sent a blocked note", err)
 	}
-	if said, err := fx.pull(t, 10, 1, 0, "nice stall"); err != nil || !strings.Contains(said, "have been pranked") {
+	if said, err := fx.pull(t, 10, 1, 0, "nice `stall`"); err != nil || !strings.Contains(said, "have been pranked") {
 		t.Fatal(said, err)
 	}
 	theirs, ours := text(fx.r.posts[channelOf(1)]), text(fx.r.posts[channelOf(0)])
-	if !strings.Contains(theirs, "pranked by the candy canes") || !strings.Contains(theirs, "the candy canes buried your gumdrop roof under a mountain of candy canes") || !strings.Contains(theirs, "more arrive") || !strings.Contains(theirs, `"nice stall"`) || strings.Contains(theirs, "<@10>") {
+	if !strings.Contains(theirs, "pranked by the candy canes") || !strings.Contains(theirs, "the candy canes buried your gumdrop roof under a mountain of candy canes") || !strings.Contains(theirs, "more arrive") || !strings.Contains(theirs, "`nice 'stall'`") || strings.Contains(theirs, "<@10>") {
 		t.Fatal("the victims saw", theirs)
 	}
 	if !strings.Contains(ours, "someone from your team buried the gingerbread's gumdrop roof under a mountain of candy canes") {
@@ -97,6 +97,13 @@ func TestPranks(t *testing.T) {
 	}
 	if _, err := fx.act(t, 21, clean); err == nil || !strings.Contains(err.Error(), "already cleaned") {
 		t.Fatal("cleaned twice", err)
+	}
+	by := fmt.Sprintf("fair:prankby:%d", first)
+	if _, err := fx.act(t, 20, by); err == nil || !strings.Contains(err.Error(), "only admins") {
+		t.Fatal("a member saw who pulled it", err)
+	}
+	if said, err := fx.asAdmin(t, 99, by); err != nil || !strings.Contains(said, "<@10> pulled it for the candy canes") {
+		t.Fatal(said, err)
 	}
 
 	// The fair card keeps the tally.
