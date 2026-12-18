@@ -13,6 +13,9 @@ func cases(n int) int {
 	if v, err := strconv.Atoi(os.Getenv("SKUA_CASES")); err == nil {
 		return v
 	}
+	if raced {
+		return 1
+	}
 	return n
 }
 

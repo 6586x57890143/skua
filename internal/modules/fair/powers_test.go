@@ -162,6 +162,7 @@ func TestLaterNights(t *testing.T) {
 		fx.people(10*(st+1), 3, 5, roleOf(st))
 	}
 	fx.dealt(t)
+	pinSecret(t, fx)
 	ctx := context.Background()
 	s := fx.m.server(guildID)
 	night := func(n int) { fx.clock = s.opensAt(n).Add(time.Minute); fx.keep() }
@@ -287,11 +288,12 @@ func TestLaterNights(t *testing.T) {
 		t.Fatal("a stall took two forgeries")
 	}
 	// A deck whose last clue is out can't take one.
-	c3 := fx.m.caseFor(s, 8, 3)
-	if err := addDeed(ctx, fx.db, guildID, 8, 3, 40, deedClue, c3.decoy); err != nil {
+	rival := 3
+	c3 := fx.m.caseFor(s, 8, rival)
+	if err := addDeed(ctx, fx.db, guildID, 8, rival, 40, deedClue, c3.decoy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fx.act(t, 30, "fair:forgeat:8", "3"); err == nil || !strings.Contains(err.Error(), "seen too much") {
+	if _, err := fx.act(t, 30, "fair:forgeat:8", strconv.Itoa(rival)); err == nil || !strings.Contains(err.Error(), "seen too much") {
 		t.Fatal("forged a deck already out", err)
 	}
 	after, _ := totals(ctx, fx.db, guildID)
@@ -352,4 +354,30 @@ func TestLaterNights(t *testing.T) {
 	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "split three ways") {
 		t.Fatal(got)
 	}
+}
+
+// pinSecret gives the fair a secret whose eighth night every case takes a
+// forgery in: about one case in a hundred won't, and a test shouldn't fail
+// on the draw.
+func pinSecret(t *testing.T, fx *fixture) {
+	t.Helper()
+	for k := range 100 {
+		secret := []byte("pinned " + strconv.Itoa(k))
+		ok := true
+		for st := range Stalls {
+			c := drawCase(secret, 8, st)
+			if _, takes := forgery(secret, c, 8, st); !takes || c.decoy < 0 {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			if _, err := fx.db.Exec(context.Background(), `update fair_guild set secret = $2 where guild_id = $1`, int64(guildID), secret); err != nil {
+				t.Fatal(err)
+			}
+			fx.m.change(guildID, false, func(s *server) { s.secret = secret })
+			return
+		}
+	}
+	t.Fatal("no secret takes a forgery everywhere")
 }
