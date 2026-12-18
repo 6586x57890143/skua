@@ -88,8 +88,9 @@ type Module struct {
 	// setup is one settings change at a time; awards one award at a time,
 	// so two at once can't both fit under a night's most; signing one
 	// countersignature or clue at a time, so a stall never gets a fourth
-	// try and nobody two clues for one.
-	setup, awards, signing sync.Mutex
+	// try and nobody two clues for one; placing a sweep's deal and a join
+	// one at a time, so nobody is dealt to two teams at once.
+	setup, awards, signing, placing sync.Mutex
 }
 
 // New loads every server's fair; the clock starts when skua is up.

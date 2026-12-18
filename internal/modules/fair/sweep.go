@@ -256,6 +256,15 @@ func (m *Module) sweep(ctx context.Context, guild snowflake.ID) (owed int, troub
 	if len(bad) > 0 {
 		return 0, bad[0], nil
 	}
+	// Held until the deal is saved: a join in between would deal someone
+	// the sweep is dealing too.
+	m.placing.Lock()
+	placing := true
+	defer func() {
+		if placing {
+			m.placing.Unlock()
+		}
+	}()
 	p, err := m.plan(ctx, s)
 	if err != nil {
 		return 0, "", err
@@ -281,6 +290,8 @@ func (m *Module) sweep(ctx context.Context, guild snowflake.ID) (owed int, troub
 	if err := savePlaced(ctx, m.db, guild, p.write); err != nil {
 		return 0, "", err
 	}
+	m.placing.Unlock()
+	placing = false
 	r, _ := m.client()
 	// write is one role given or taken, and left is whether they've left
 	// the server since the list. A role that's unknown is an error: whoever

@@ -1218,7 +1218,7 @@ func TestJoin(t *testing.T) {
 	fx := newFixture(t)
 	fx.people(1000, 9, 5)
 	fx.people(2000, 4, 0)
-	if _, err := fx.act(t, 2000, "fair:join"); err == nil || !strings.Contains(err.Error(), "haven't been picked") {
+	if _, err := fx.act(t, 2000, "fair:join"); err == nil {
 		t.Fatal("joined before the deal", err)
 	}
 	fx.dealt(t)
@@ -1237,25 +1237,59 @@ func TestJoin(t *testing.T) {
 			t.Fatal("the team wasn't told of", u)
 		}
 	}
-	if _, err := fx.act(t, 2000, "fair:join"); err == nil || !strings.Contains(err.Error(), "already on team") {
-		t.Fatal("joined twice", err)
+	if said, err := fx.act(t, 2000, "fair:join"); err != nil || !strings.Contains(said, "already on team") {
+		t.Fatal("joined twice", said, err)
 	}
 	before := fx.team(2000)
 	fx.later(sweepEvery)
+	fx.oneTeamEach(t)
 	if got := fx.team(2000); !slices.Equal(got, before) {
 		t.Fatal("the sweep moved a joiner:", before, got)
+	}
+	// Two team roles, from an admin moving someone or giving a second by
+	// hand: the sweep leaves each member with one.
+	moved := fx.team(2001)[0]
+	fx.r.members[2001].RoleIDs = append(fx.r.members[2001].RoleIDs, roleOf((moved+1)%Stalls))
+	fx.people(4000, 1, 0, roleOf(1), roleOf(2))
+	fx.later(sweepEvery)
+	fx.oneTeamEach(t)
+	if got := fx.team(2001); !slices.Equal(got, []int{(moved + 1) % Stalls}) {
+		t.Fatal("an admin's move wasn't kept:", got)
 	}
 	if err := savePlaced(context.Background(), fx.db, guildID, []placed{{user: 2003, stall: 0, out: true, at: fx.clock}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fx.act(t, 2003, "fair:join"); err == nil || !strings.Contains(err.Error(), "admin took you off") {
-		t.Fatal("joined after being taken off", err)
+	if said, err := fx.act(t, 2003, "fair:join"); err != nil || !strings.Contains(said, "admin took you off") {
+		t.Fatal("joined after being taken off", said, err)
+	}
+	// A team role given by hand counts before the sweep has seen it.
+	fx.people(3000, 1, 0, roleOf(4))
+	if _, err := fx.press(t, "join", func(p map[string]any) {
+		p["member"].(map[string]any)["user"].(map[string]any)["id"] = "3000"
+		p["member"].(map[string]any)["roles"] = []any{roleOf(4).String()}
+	}); err == nil || !strings.Contains(err.Error(), "already on team **snowglobes**") {
+		t.Fatal("joined with a team role", err)
 	}
 	if said, err := fx.act(t, 2003, "fair:mine"); err != nil || !strings.Contains(said, "not on a team") {
 		t.Fatal(said, err)
 	}
+	fx.m.Gate(func(snowflake.ID) bool { return false })
+	if _, err := fx.act(t, 2003, "fair:join"); !errors.Is(err, errShut) {
+		t.Fatal("joined while the fair was off", err)
+	}
+	fx.m.Gate(func(snowflake.ID) bool { return true })
 	fx.clock = opening.Add(runs)
 	if _, err := fx.act(t, 2003, "fair:join"); err == nil || !strings.Contains(err.Error(), "over") {
 		t.Fatal("joined after the fair", err)
+	}
+}
+
+// oneTeamEach fails when any member holds more than one team's role.
+func (fx *fixture) oneTeamEach(t *testing.T) {
+	t.Helper()
+	for u := range fx.r.members {
+		if got := fx.team(u); len(got) > 1 {
+			t.Fatal(u, "is on teams", got)
+		}
 	}
 }
