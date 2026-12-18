@@ -230,6 +230,13 @@ func (m *Module) popupEnd(ctx context.Context, s server, night, k int) error {
 	if err != nil {
 		return err
 	}
+	// Paid again in case the join that filled it failed partway: each
+	// team's lights are written once.
+	if c.full(need) {
+		if err := m.payPopup(ctx, s, night, k, c); err != nil {
+			return err
+		}
+	}
 	ch, msg, err := loadPost(ctx, m.db, s.id, popupKey(night, k))
 	if err != nil {
 		return nil // never went up

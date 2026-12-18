@@ -70,9 +70,11 @@ func (m *Module) smallClock(ctx context.Context, s server, night int, now time.T
 			m.step(ctx, s.id, fmt.Sprintf("popupend:%d:%d", night, k), func() error { return m.popupEnd(ctx, s, night, k) })
 		}
 	}
-	// Settled for as long as the night's pay waits on it, after the
-	// christmas windows, which count in the night's lights.
-	if at := s.closesAt(night).Add(predictSettle); !now.Before(at) && now.Sub(s.paysAt(night)) < resultsFor && (night != christmas || m.stepDone(s.id, "windowsend")) {
+	// Settled for as long as the night's pay waits on it, after all else
+	// that counts in the night's lights: the carols, the pop-ups and the
+	// christmas windows. The snow it settles itself.
+	if at := s.closesAt(night).Add(predictSettle); !now.Before(at) && now.Sub(s.paysAt(night)) < resultsFor && m.popupsSettled(s.id, night) &&
+		m.carolsSettled(s.id, night) && (night != christmas || m.stepDone(s.id, "windowsend")) {
 		m.step(ctx, s.id, fmt.Sprintf("predictend:%d", night), func() error { return m.settlePredictions(ctx, s, night) })
 	}
 	if now.Before(s.opensAt(night)) || !now.Before(s.closesAt(night)) {
@@ -117,12 +119,17 @@ func (m *Module) smallSettled(guild snowflake.ID, night int) bool {
 	if !hasSmall(night) {
 		return true
 	}
+	return m.popupsSettled(guild, night) && m.carolsSettled(guild, night) && m.stepDone(guild, fmt.Sprintf("predictend:%d", night))
+}
+
+// popupsSettled is whether night's pop-ups have both been settled.
+func (m *Module) popupsSettled(guild snowflake.ID, night int) bool {
 	for k := range popupsANight {
 		if !m.stepDone(guild, fmt.Sprintf("popupend:%d:%d", night, k)) {
 			return false
 		}
 	}
-	return m.carolsSettled(guild, night) && m.stepDone(guild, fmt.Sprintf("predictend:%d", night))
+	return true
 }
 
 // smallRow is the small games' buttons on a member's stall card.

@@ -158,6 +158,13 @@ func (m *Module) guessWord(ctx context.Context, e *events.ModalSubmitInteraction
 	gs, err := loadGuesses(ctx, m.db, guild, night, at)
 	if err == nil {
 		err = wordOpen(gs, word, user)
+		// Found, but its lights may not have been written: they're written
+		// once, so ask again.
+		if i := slices.IndexFunc(gs, func(g guess) bool { return g.word == word }); i >= 0 {
+			if aerr := m.payWord(ctx, guild, night, at, gs[i].user, i+1); aerr != nil {
+				err = aerr
+			}
+		}
 	}
 	if err == nil {
 		_, err = m.db.Exec(ctx, `insert into fair_word (guild_id, night, stall, n, user_id, guess) values ($1, $2, $3, $4, $5, $6)`,
@@ -165,11 +172,7 @@ func (m *Module) guessWord(ctx context.Context, e *events.ModalSubmitInteraction
 		gs = append(gs, guess{user, text})
 	}
 	if err == nil && text == word {
-		m.awards.Lock()
-		n := boost(wordLights[len(gs)-1], night)
-		_, err = award(ctx, m.db, guild, light{night: night, stall: at, user: user, kind: kindWord, lights: n, note: "the frosted word", key: wordKey(night, at)}, boost(wordLights[0], night))
-		m.awards.Unlock()
-		m.redraw(guild)
+		err = m.payWord(ctx, guild, night, at, user, len(gs))
 	}
 	m.signing.Unlock()
 	if err != nil {
@@ -187,6 +190,18 @@ func (m *Module) guessWord(ctx context.Context, e *events.ModalSubmitInteraction
 		m.log.Warn("fair: finding a word's card", "guild", guild, "err", perr)
 	} else if perr := m.editMessage(ctx, guild, ch, msg, card); perr != nil {
 		m.log.Warn("fair: a word's card", "guild", guild, "err", perr)
+	}
+	return err
+}
+
+// payWord writes a team's lights for finding its word on guess n.
+func (m *Module) payWord(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID, n int) error {
+	m.awards.Lock()
+	lights := boost(wordLights[n-1], night)
+	given, err := award(ctx, m.db, guild, light{night: night, stall: at, user: user, kind: kindWord, lights: lights, note: "the frosted word", key: wordKey(night, at)}, boost(wordLights[0], night))
+	m.awards.Unlock()
+	if given {
+		m.redraw(guild)
 	}
 	return err
 }

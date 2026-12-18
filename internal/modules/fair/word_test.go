@@ -1,6 +1,7 @@
 package fair
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -90,6 +91,16 @@ func TestFrostedWord(t *testing.T) {
 	}
 	if _, err := fx.form(t, 13, "fair:word", map[string]string{"word": word}); err == nil || !strings.Contains(err.Error(), "already found") {
 		t.Fatal("guessed after the find", err)
+	}
+	// A find whose lights weren't written gets them on the next try.
+	if _, err := fx.db.Exec(context.Background(), `delete from fair_light where kind = $1`, kindWord); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.form(t, 13, "fair:word", map[string]string{"word": word}); err == nil {
+		t.Fatal("guessed after the find")
+	}
+	if got := fx.lights(t, kindWord, 0); got != 4 {
+		t.Fatal("lights after the retry", got)
 	}
 	if fx.r.edits == 0 {
 		t.Fatal("the team's card wasn't edited")

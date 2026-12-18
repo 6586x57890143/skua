@@ -164,6 +164,11 @@ func predictWorth(call [2]int, tops []int, solved int, hasMystery bool) (n int, 
 // settlePredictions checks night's calls, pays them and puts the outcome on
 // every team's card.
 func (m *Module) settlePredictions(ctx context.Context, s server, night int) error {
+	// The snow counts in who tops the night, and settling it is once
+	// however many times it's asked.
+	if _, err := m.settleSnow(ctx, s, night); err != nil {
+		return err
+	}
 	picks := map[int]map[int][]int{}
 	rows, err := m.db.Query(ctx, `select stall, q, pick from fair_predict where guild_id = $1 and night = $2`, int64(s.id), night)
 	if err != nil {
