@@ -140,6 +140,11 @@ func (m *Module) sendNote(ctx context.Context, e *events.ModalSubmitInteractionC
 	if v.Block != "" {
 		return core.Tell("she won't carry that")
 	}
+	if err := e.DeferCreateMessage(true); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slow)
+	defer cancel()
 	m.signing.Lock()
 	nid, err := addNote(ctx, m.db, guild, night, at, user, to, sign)
 	m.signing.Unlock()
@@ -158,12 +163,12 @@ func (m *Module) sendNote(ctx context.Context, e *events.ModalSubmitInteractionC
 		title = "a note from the " + stalls[at].name
 	}
 	row := discord.NewActionRow(discord.NewSecondaryButton("who wrote it (admins)", fmt.Sprintf("%s:wrote:%d", id, nid)))
-	said := "✓ she carried it to the " + stalls[to].name
+	said := brand.Card(brand.ColorOK, Name, "the envoy", "✓ she carried it to the "+stalls[to].name)
 	if err := m.send(ctx, guild, s.teams[to].channel, brand.Card(brand.ColorNotice, Name, title, v.Text+"\n-# carried by skua's envoy", row)); err != nil {
 		m.log.Warn("fair: carrying a note", "guild", guild, "err", err)
-		said = "! she couldn't carry it to the " + stalls[to].name + ". it still counts as one of tonight's three"
+		said = brand.Card(brand.ColorWarn, Name, "the envoy", "! she couldn't carry it to the "+stalls[to].name+". it still counts as one of tonight's three")
 	}
-	return e.CreateMessage(discord.MessageCreate{Content: said, Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
+	return m.answer(ctx, e.ApplicationID(), e.Token(), said)
 }
 
 // wrote is a note's who wrote it button, for admins alone.

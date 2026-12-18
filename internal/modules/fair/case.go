@@ -128,6 +128,16 @@ func (c theCase) truth() puzzle {
 	return p
 }
 
+// order is the deck in the order it's dealt: by the numbers its clues are
+// shown by, so a decoy last in the deck isn't dealt last.
+func (c theCase) order() []int {
+	out := make([]int, len(c.clues))
+	for n := range out {
+		out[c.label(n)-1] = n
+	}
+	return out
+}
+
 // label is the number clue n is shown by.
 func (c theCase) label(n int) int {
 	if n < len(c.labels) {
@@ -222,11 +232,15 @@ func drawCase(secret []byte, night, stall int) theCase {
 func (c *theCase) addDecoy(sv *solver) {
 	truth := c.truth()
 	for _, d := range c.more {
-		alone := true
+		// On the split night the stall's own third with it still mustn't
+		// settle the case.
+		alone := c.whole == nil || sv.another(append(slices.Clone(c.clues), d), c.answer)
 		for _, a := range truth.clues {
+			if !alone {
+				break
+			}
 			if !sv.another([]clue{a, d}, c.answer) {
 				alone = false
-				break
 			}
 		}
 		if alone {
@@ -297,10 +311,11 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	case since >= secondAfter:
 		due = 2
 	}
-	mine, fresh, err := m.deal(ctx, guild, night, at, user, len(c.clues), due)
+	mine, fresh, err := m.deal(ctx, guild, night, at, user, c, due)
 	if err != nil {
 		return err
 	}
+	c = m.caseFor(s, night, at) // with a forgery that landed meanwhile
 	if len(fresh) > 0 {
 		m.hand(ctx, guild, night, at, user)
 	}
@@ -333,9 +348,9 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	return m.answer(ctx, e.ApplicationID(), e.Token(), card, discord.NewFile(name, alt, bytes.NewReader(pic)))
 }
 
-// deal gives user the clues due to them of a deck of size: mine is every
-// one they hold, fresh those just given.
-func (m *Module) deal(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID, size, due int) (mine, fresh []int, err error) {
+// deal gives user the clues due to them of c's deck: mine is every one
+// they hold, fresh those just given.
+func (m *Module) deal(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID, c theCase, due int) (mine, fresh []int, err error) {
 	m.signing.Lock()
 	defer m.signing.Unlock()
 	mine, err = held(ctx, m.db, guild, night, at, user)
@@ -346,7 +361,7 @@ func (m *Module) deal(ctx context.Context, guild snowflake.ID, night, at int, us
 	if err != nil {
 		return mine, nil, err
 	}
-	fresh = next(size, mine, count, due-len(mine))
+	fresh = next(c.order(), mine, count, due-len(mine))
 	for _, n := range fresh {
 		if err := addDeed(ctx, m.db, guild, night, at, user, deedClue, n); err != nil {
 			return mine, nil, err
@@ -355,13 +370,14 @@ func (m *Module) deal(ctx context.Context, guild snowflake.ID, night, at int, us
 	return append(mine, fresh...), fresh, nil
 }
 
-// next is up to want clues of a deck of size for someone holding mine:
-// those the fewest of their team hold, the first of the deck among equals.
-func next(size int, mine []int, count map[int]int, want int) []int {
+// next is up to want clues of a deck dealt in order for someone holding
+// mine: those the fewest of their team hold, the first in order among
+// equals.
+func next(order []int, mine []int, count map[int]int, want int) []int {
 	var out []int
 	for range want {
 		best := -1
-		for n := range size {
+		for _, n := range order {
 			if slices.Contains(mine, n) || slices.Contains(out, n) {
 				continue
 			}

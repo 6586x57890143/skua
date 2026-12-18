@@ -73,11 +73,11 @@ func TestNightRules(t *testing.T) {
 	if levelOf(1) != easy || levelOf(2) != full {
 		t.Fatal("levels")
 	}
-	got := next(5, []int{0}, map[int]int{1: 2, 2: 1, 3: 1}, 2)
+	got := next([]int{0, 1, 2, 3, 4}, []int{0}, map[int]int{1: 2, 2: 1, 3: 1}, 2)
 	if fmt.Sprint(got) != "[4 2]" { // nobody holds 4, then the first of the least held
 		t.Fatal(got)
 	}
-	if got := next(2, []int{0, 1}, nil, 1); len(got) != 0 {
+	if got := next([]int{0, 1}, []int{0, 1}, nil, 1); len(got) != 0 {
 		t.Fatal(got)
 	}
 	if p, ok := parsePicks("1.2.-1.0"); !ok || p.whole() || p.String() != "1.2.-1.0" {

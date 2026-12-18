@@ -102,9 +102,10 @@ type order struct {
 	hidden bool
 }
 
-// landed is how a night's snow came out for every stall, and what to say.
+// landed is how a night's snow came out for every stall, and what to say:
+// shown is the lights as posted, without what nobody saw thrown.
 type landed struct {
-	lights [Stalls]int
+	lights, shown [Stalls]int
 	// lines are what happened, a line a stall that did anything; named
 	// whoever threw on the truce.
 	lines  [Stalls][]string
@@ -141,6 +142,7 @@ func land(night int, all []order) landed {
 		sent[i] = slices.Contains(gave[i][:], true)
 	}
 	note := func(i int, s string) { l.lines[i] = append(l.lines[i], s) }
+	var unseen [Stalls]int
 	hooked := false
 	for _, o := range all {
 		switch o.kind {
@@ -157,7 +159,9 @@ func land(night int, all []order) landed {
 				continue
 			}
 			if pact[o.stall][o.target] {
-				note(o.stall, "kept the pact with the "+stalls[o.target].name)
+				if !o.hidden {
+					note(o.stall, "kept the pact with the "+stalls[o.target].name)
+				}
 				continue
 			}
 			if pw && o.target == pCanes && !hooked && o.stall != pGinger && walls[pCanes] > 0 {
@@ -182,7 +186,7 @@ func land(night int, all []order) landed {
 				l.named = append(l.named, o.user)
 				note(o.stall, fmt.Sprintf("<@%s> threw at the %s in the truce", o.user, stalls[o.target].name))
 			case o.hidden:
-				note(o.stall, "threw unseen")
+				unseen[o.stall] += gain
 				note(o.target, "was hit by someone")
 			default:
 				note(o.stall, "hit the "+stalls[o.target].name)
@@ -209,6 +213,7 @@ func land(night int, all []order) landed {
 		}
 	}
 	for i := range l.lights {
+		l.shown[i] = min(max(l.lights[i]-unseen[i], snowLeast), snowMost)
 		l.lights[i] = min(max(l.lights[i], snowLeast), snowMost)
 	}
 	return l
@@ -434,15 +439,15 @@ func (m *Module) settleSnow(ctx context.Context, s server, night int) (landed, e
 // snowResults posts how night's snow landed, with the picture of it.
 func (m *Module) snowResults(ctx context.Context, s server, night int) error {
 	l, err := m.settleSnow(ctx, s, night)
-	if err != nil || len(l.throws) == 0 && l.lights == [Stalls]int{} {
+	if err != nil || len(l.throws) == 0 && l.shown == [Stalls]int{} {
 		return err
 	}
 	var lines []string
 	for i := range Stalls {
-		if len(l.lines[i]) == 0 && l.lights[i] == 0 {
+		if len(l.lines[i]) == 0 && l.shown[i] == 0 {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("**%s** %+d: %s", stalls[i].name, boost(l.lights[i], night), strings.Join(l.lines[i], ", ")))
+		lines = append(lines, fmt.Sprintf("**%s** %+d: %s", stalls[i].name, boost(l.shown[i], night), strings.Join(l.lines[i], ", ")))
 	}
 	pic, err := SnowScreen(l, fmt.Sprintf("night %d", night))
 	if err != nil {
@@ -472,7 +477,7 @@ func snowFrames(l landed, tab string) []*pixel.Canvas {
 	base.Window(image.Rect(0, sceneH, screenW, screenH))
 	k := 0
 	for i := range Stalls {
-		if l.lights[i] == 0 {
+		if l.shown[i] == 0 {
 			continue
 		}
 		x, y := 8+(k%3)*125, sceneH+8+(k/3)*28
@@ -480,10 +485,10 @@ func snowFrames(l landed, tab string) []*pixel.Canvas {
 		base.Emblem(stalls[i].key, image.Pt(x, y+4))
 		base.FitIn(pixel.Light, x+20, y, stalls[i].name, pixel.Ink, 96)
 		ink := uint8(pixel.Green)
-		if l.lights[i] < 0 {
+		if l.shown[i] < 0 {
 			ink = pixel.Red
 		}
-		base.Print(pixel.Bold, x+20, y+12, fmt.Sprintf("%+d", boost(l.lights[i], l.night)), ink)
+		base.Print(pixel.Bold, x+20, y+12, fmt.Sprintf("%+d", boost(l.shown[i], l.night)), ink)
 	}
 	fs := make([]*pixel.Canvas, frames)
 	for f := range fs {

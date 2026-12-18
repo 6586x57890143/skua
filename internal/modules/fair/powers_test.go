@@ -38,7 +38,7 @@ func TestPowers(t *testing.T) {
 		{"walls without powers", 3, []order{wall(1), throw(0, 1), throw(2, 1)}, map[int]int{1: -hitLoss}, nil},
 		{"gingerbread walls", 6, []order{wall(1), throw(0, 1), throw(2, 1)}, map[int]int{1: 0, 0: 0}, nil},
 		{"warm milk", 6, []order{gift(pMilk, 3)}, map[int]int{3: giftOne + 1}, nil},
-		{"soft hooves", 6, []order{throw(pReindeer, 4)}, map[int]int{pReindeer: hitGain, 4: -hitLoss}, map[int]string{pReindeer: "threw unseen", 4: "was hit by someone"}},
+		{"soft hooves", 6, []order{throw(pReindeer, 4)}, map[int]int{pReindeer: hitGain, 4: -hitLoss}, map[int]string{4: "was hit by someone"}},
 		{"the hook", 6, []order{wall(pCanes), throw(4, pCanes), throw(5, pCanes)}, map[int]int{pCanes: -hitLoss, pGinger: -hitLoss}, map[int]string{pCanes: "hooked a snowball from the snowglobes onto the gingerbread"}},
 		{"no hook off its own", 6, []order{wall(pCanes), throw(pGinger, pCanes)}, map[int]int{pCanes: 0, pGinger: 0}, map[int]string{pCanes: "walled off"}},
 		{"no hook without a wall", 6, []order{throw(4, pCanes)}, map[int]int{pCanes: -hitLoss, pGinger: 0}, nil},
@@ -57,8 +57,8 @@ func TestPowers(t *testing.T) {
 				t.Errorf("%s: %s said %q", c.name, stalls[st].name, got)
 			}
 		}
-		if c.name == "soft hooves" && (strings.Contains(strings.Join(l.lines[4], ""), "reindeer") || !l.throws[0].hidden) {
-			t.Error("the reindeers were seen")
+		if c.name == "soft hooves" && (strings.Contains(strings.Join(l.lines[4], ""), "reindeer") || !l.throws[0].hidden || len(l.lines[pReindeer]) > 0 || l.shown[pReindeer] != 0) {
+			t.Error("the reindeers were seen", l.lines[pReindeer], l.shown[pReindeer])
 		}
 	}
 	for st := range Stalls {
@@ -126,7 +126,7 @@ func (fx *fixture) form(t *testing.T, user snowflake.ID, custom string, fields m
 		return nil
 	}
 	err := fx.m.modal(context.Background(), e)
-	return text(*sent), err
+	return fx.said(*sent), err
 }
 
 // asAdmin is an admin user pressing custom.
@@ -314,14 +314,17 @@ func TestLaterNights(t *testing.T) {
 	if said, err := fx.act(t, 20, "fair:name"); err != nil || !strings.Contains(said, "one guess a stall") {
 		t.Fatal(said, err)
 	}
-	wrong := (c.forged + 1) % len(c.clues)
+	if _, err := fx.act(t, 30, "fair:named:8", "0"); err == nil {
+		t.Fatal("took a clue numbered 0")
+	}
+	wrong := c.label((c.forged + 1) % len(c.clues))
 	if said, err := fx.act(t, 30, "fair:named:8", strconv.Itoa(wrong)); err != nil || !strings.Contains(said, "it wasn't") {
 		t.Fatal(said, err)
 	}
-	if said, err := fx.act(t, 20, "fair:named:8", strconv.Itoa(c.forged)); err != nil || !strings.Contains(said, "the **candy canes** slipped it in") {
+	if said, err := fx.act(t, 20, "fair:named:8", strconv.Itoa(c.label(c.forged))); err != nil || !strings.Contains(said, "the **candy canes** slipped it in") {
 		t.Fatal(said, err)
 	}
-	if _, err := fx.act(t, 21, "fair:named:8", "0"); err == nil || !strings.Contains(err.Error(), "already named") {
+	if _, err := fx.act(t, 21, "fair:named:8", "1"); err == nil || !strings.Contains(err.Error(), "already named") {
 		t.Fatal("a second guess", err)
 	}
 	after, _ = totals(ctx, fx.db, guildID)
@@ -340,6 +343,11 @@ func TestLaterNights(t *testing.T) {
 	other := fx.m.caseFor(s, 9, c.partners[0])
 	if len(c.partners) != 2 || c.answer != other.answer || len(c.whole) < len(c.clues)*2 {
 		t.Fatalf("the split %+v", c)
+	}
+	for i := range Stalls {
+		if c := fx.m.caseFor(s, 9, i); !newSolver(c.size).another(c.clues, c.answer) {
+			t.Fatalf("the %s settle the split case alone", stalls[i].name)
+		}
 	}
 	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "split three ways") {
 		t.Fatal(got)
