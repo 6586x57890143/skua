@@ -35,7 +35,7 @@ func hasForgeries(night int) bool { return night >= forgeFrom && hasCase(night) 
 func (m *Module) forgeNight(ctx context.Context, guild, user snowflake.ID) (server, int, int, error) {
 	s, night, at, err := m.member(ctx, guild, user)
 	if err == nil && !hasForgeries(night) {
-		err = core.Tell(fmt.Sprintf("forgeries open on the eighth night, <t:%d:R>", s.opensAt(forgeFrom).Unix()))
+		err = core.Tell(fmt.Sprintf("fake clues start on night 8, <t:%d:R>", s.opensAt(forgeFrom).Unix()))
 	}
 	return s, night, at, err
 }
@@ -52,10 +52,10 @@ func (m *Module) openForge(ctx context.Context, e *events.ComponentInteractionCr
 			opts = append(opts, discord.NewStringSelectMenuOption("the "+st.name, strconv.Itoa(i)))
 		}
 	}
-	body := fmt.Sprintf("slip a forged clue into a rival's case. it costs your stall %d lights, and if they name it they gain %d and learn it was you. your stall forges one a night, and a stall takes one at most, so be quick",
+	body := fmt.Sprintf("plant a fake clue in a rival team's mystery. it costs your team %d lights, and if they spot it they get %d lights and find out it was you. your team can plant one a night and each team can only receive one, so be quick",
 		forgeCost, boost(nameGain, night))
-	row := discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:forgeat:%d", id, night), "whose case (it can't be taken back)", opts...))
-	return e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "forge a clue", body, row)))
+	row := discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:forgeat:%d", id, night), "which team (you can't undo this)", opts...))
+	return e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "plant a fake clue", body, row)))
 }
 
 // forge is the choice of whose case.
@@ -75,14 +75,14 @@ func (m *Module) forge(ctx context.Context, e *events.ComponentInteractionCreate
 	case err != nil:
 		return err
 	case now != night:
-		return core.Tell("that night's case is closed")
+		return core.Tell("that night's mystery is over")
 	case target == at:
-		return core.Tell("that's your own stall")
+		return core.Tell("that's your own team")
 	}
 	name := stalls[target].name
 	c := m.caseFor(s, night, target)
 	if _, ok := forgery(s.secret, c, night, target); !ok || c.decoy < 0 {
-		return core.Tell("the " + name + "'s case won't take a forgery tonight. try another stall")
+		return core.Tell("the " + name + " can't get a fake clue tonight. try another team")
 	}
 	if err := e.DeferUpdateMessage(); err != nil {
 		return err
@@ -104,14 +104,14 @@ func (m *Module) forge(ctx context.Context, e *events.ComponentInteractionCreate
 	// Paid for whenever it's pressed: the key makes it once, and a
 	// forgery whose cost failed to land is paid for on the next press.
 	cost := func() error {
-		_, err := award(ctx, m.db, guild, light{night: night, stall: at, user: user, kind: kindForge, lights: -forgeCost, note: "a forgery", key: fmt.Sprintf("forge:%d:%d", night, at)}, math.MaxInt32)
+		_, err := award(ctx, m.db, guild, light{night: night, stall: at, user: user, kind: kindForge, lights: -forgeCost, note: "planted a fake clue", key: fmt.Sprintf("forge:%d:%d", night, at)}, math.MaxInt32)
 		return err
 	}
 	switch {
 	case err != nil:
 		return err
 	case count[c.decoy] > 0:
-		return core.Tell("the " + name + " have seen too much of their deck tonight to slip one in")
+		return core.Tell("the " + name + " have already seen too many of their clues tonight for a fake one to work")
 	case !ok:
 		if sent, err := forgedBy(ctx, m.db, guild, night, at); err != nil || sent {
 			if err == nil {
@@ -120,9 +120,9 @@ func (m *Module) forge(ctx context.Context, e *events.ComponentInteractionCreate
 			if err != nil {
 				return err
 			}
-			return core.Tell("your stall has forged one tonight")
+			return core.Tell("your team already planted one tonight")
 		}
-		return core.Tell("the " + name + " already took one tonight")
+		return core.Tell("the " + name + " already got one tonight")
 	}
 	if err := cost(); err != nil {
 		return err
@@ -133,12 +133,12 @@ func (m *Module) forge(ctx context.Context, e *events.ComponentInteractionCreate
 	m.hand(ctx, guild, night, at, user)
 	m.redraw(guild)
 	if ch := s.teams[at].channel; ch != 0 {
-		body := fmt.Sprintf("<@%s> slipped a forged clue into the **%s**'s case, for %d lights. if they name it they gain %d and learn it was you", user, name, forgeCost, boost(nameGain, night))
-		if err := m.send(ctx, guild, ch, brand.Card(brand.ColorNotice, Name, "a forgery", body)); err != nil {
+		body := fmt.Sprintf("<@%s> planted a fake clue in the **%s** mystery for %d lights. if they spot it they get %d lights and find out it was you", user, name, forgeCost, boost(nameGain, night))
+		if err := m.send(ctx, guild, ch, brand.Card(brand.ColorNotice, Name, "a fake clue", body)); err != nil {
 			m.log.Warn("fair: posting a forgery", "guild", guild, "err", err)
 		}
 	}
-	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorOK, Name, "forged", "✓ it's in the "+name+"'s deck"))
+	return m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorOK, Name, "planted", "✓ it's in the "+name+" clues now"))
 }
 
 // openNaming is the name a forgery button.
@@ -152,9 +152,9 @@ func (m *Module) openNaming(ctx context.Context, e *events.ComponentInteractionC
 	for n := range opts {
 		opts[n] = discord.NewStringSelectMenuOption(fmt.Sprintf("clue %d", n+1), strconv.Itoa(n+1))
 	}
-	body := fmt.Sprintf("if a rival slipped a forged clue into your deck tonight, name it: right, and your stall gains %d lights and learns who sent it. one guess a stall a night, and a forged clue is always one that doesn't fit with the rest", boost(nameGain, night))
-	row := discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:named:%d", id, night), "which clue (it can't be taken back)", opts...))
-	return e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "name a forgery", body, row)))
+	body := fmt.Sprintf("if a rival team planted a fake clue in your mystery tonight, pick it. if you're right your team gets %d lights and finds out who planted it. your team gets one guess a night, and a fake clue is always one that doesn't fit with the others", boost(nameGain, night))
+	row := discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:named:%d", id, night), "which clue (you can't undo this)", opts...))
+	return e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "spot a fake clue", body, row)))
 }
 
 // nameForgery is the choice of which clue.
@@ -174,7 +174,7 @@ func (m *Module) nameForgery(ctx context.Context, e *events.ComponentInteraction
 		return err
 	}
 	if now != night {
-		return core.Tell("that night's case is closed")
+		return core.Tell("that night's mystery is over")
 	}
 	if err := e.DeferUpdateMessage(); err != nil {
 		return err
@@ -206,7 +206,7 @@ func (m *Module) nameForgery(ctx context.Context, e *events.ComponentInteraction
 	// Given whenever a right one is pressed, so a gain that failed to
 	// land comes on the next.
 	pay := func() error {
-		_, err := award(ctx, m.db, guild, light{night: night, stall: at, user: user, kind: kindNamed, lights: gain, note: "named a forgery", key: fmt.Sprintf("named:%d:%d", night, at)}, math.MaxInt32)
+		_, err := award(ctx, m.db, guild, light{night: night, stall: at, user: user, kind: kindNamed, lights: gain, note: "spotted a fake clue", key: fmt.Sprintf("named:%d:%d", night, at)}, math.MaxInt32)
 		return err
 	}
 	if !ok {
@@ -215,21 +215,21 @@ func (m *Module) nameForgery(ctx context.Context, e *events.ComponentInteraction
 				return err
 			}
 		}
-		return core.Tell("your stall has already named one tonight")
+		return core.Tell("your team already made its guess tonight")
 	}
 	if err := addDeed(ctx, m.db, guild, night, at, user, deedName, 0); err != nil {
 		return err
 	}
 	m.hand(ctx, guild, night, at, user)
-	body := fmt.Sprintf("<@%s> named clue %d as forged. it wasn't", user, label)
-	title := "not forged"
+	body := fmt.Sprintf("<@%s> picked clue %d as the fake, but it was real", user, label)
+	title := "not a fake"
 	if n == c.forged {
 		if err := pay(); err != nil {
 			return err
 		}
 		m.redraw(guild)
-		title = "forged"
-		body = fmt.Sprintf("<@%s> named clue %d as forged, and it was: the **%s** slipped it in. %s", user, label, stalls[c.from].name, lit(gain))
+		title = "a fake clue"
+		body = fmt.Sprintf("<@%s> picked clue %d as the fake and was right. the **%s** planted it. %s", user, label, stalls[c.from].name, lit(gain))
 	}
 	if ch := s.teams[at].channel; ch != 0 {
 		if err := m.send(ctx, guild, ch, brand.Card(brand.ColorNotice, Name, title, body)); err != nil {

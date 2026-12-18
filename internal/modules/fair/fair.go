@@ -75,6 +75,9 @@ type Module struct {
 	// when it was put up.
 	stale map[snowflake.ID]bool
 	hung  map[snowflake.ID]hanging
+	// fresh are the servers whose greetings were brought up to date since
+	// boot.
+	fresh map[snowflake.ID]bool
 	// cases are the nights' cases as they're drawn, done the clock's
 	// steps taken.
 	cases  map[caseKey]theCase
@@ -95,7 +98,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, regulars 
 		log: log, guard: g, db: db, regulars: regulars, now: time.Now, Screen: filter.Default(),
 		on:      func(snowflake.ID) bool { return true },
 		trouble: map[snowflake.ID]string{}, next: map[snowflake.ID]time.Time{}, keeping: map[snowflake.ID]bool{},
-		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{},
+		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{}, fresh: map[snowflake.ID]bool{},
 		cases: map[caseKey]theCase{}, done: map[string]bool{}, wait: map[string]time.Time{},
 	}
 	var err error
@@ -129,14 +132,14 @@ func (*Module) Perms() discord.Permissions {
 func (*Module) Help() core.Help {
 	return core.Help{
 		Color: brand.ColorNotice,
-		Line:  "the midwinter fair: nine teams, ten nights and a new year",
-		About: "from the longest night to new year's morning the pot square holds a fair. each of its nine stalls is a team with a role and a channel, and she deals everyone who's been about on three of the last fourteen days a stall, at random and evenly. whoever an admin placed by hand stays put. a stall's score is its lights, and the ladder is the square: the more lights, the brighter the stall. talking and voice never earn any.\n\n" +
-			"**nights.** each opens at 17:00 utc. a stall gets a case: every member takes a clue only they can see, one files the answer and another countersigns it, three tries a night. from the third night there are six secret snow orders a stall (throw, wall or gift) that all land at the close. the bells ring at 21:00 and 01:00 utc in the fair channel, and a stall's answer is the middle of its members'. from the sixth night everything counts half again.\n\n" +
-			"**small games.** every night has three more, none of them a race. three carols ring in the fair channel, each open for hours: a stall's answer is the one most of its members give. a cracker holds a riddle for whoever pulls it and the answers for the stall-mate who pulls the other end. a parcel has three tags, one for each of three members, and together they say what's inside.\n\n" +
-			"**twists.** christmas eve is a truce. christmas night has no case: everyone opens a present, each stall writes its window to a theme, a moderator reads it, and the stalls vote on them without names. from the sixth night stalls have powers in the snow and skua carries notes between them. on the seventh one witness lies, from the eighth a stall can forge a rival's clue, and on the ninth the stalls share cases in threes.\n\n" +
-			"**new year.** once the last night closes the tenth stall's lock opens. each solved case told a stall one place of it, so stalls trade what they know. seven midnight rounds ring from 23:00 to 05:00 utc. then the fair ends: the film, the secret every draw came from, a livery for the winners, prize codes and pp's match of what the fair paid.\n\n" +
-			"**pay.** each night everyone who took part is paid pp from the contest fund, more for a stall that won more lights, at most a pot day a night and inside the season's grants. admins play for the lights alone.\n\n" +
-			"**/fair stall** is your team, **/fair ladder** the standings, and **/fair award** is an admin giving a stall up to 20 lights a night for a game of their own, posted with the reason and never to their own team",
+		Line:  "the midwinter fair: nine teams, ten nights and new year's eve",
+		About: "a team event from december 21 to new year's morning. nine teams each run a stall with their own role and channel. skua puts everyone who's been active on three of the last fourteen days on a team at random, keeping the teams even, and anyone an admin placed keeps their team. teams score lights, and the more lights a team has, the brighter its stall on the leaderboard. chatting and voice time don't score.\n\n" +
+			"**each night** runs from 17:00 to 16:00 utc. every team gets a mystery, and each member can take a clue that only they see. one person submits an answer and a teammate confirms it, with three tries a night. from night 3 each team gets six secret snowball orders (throw, wall or gift) that land when the night ends. the bells ring at 21:00 and 01:00 utc in the fair channel, and a team's answer is its middle guess. from night 6 everything is worth 50% more.\n\n" +
+			"**small games.** three more every night, none of them a race. three christmas trivia questions go up in the fair channel for hours each, and a team's answer is the one most of its members pick. a cracker gives one teammate a riddle and another the possible answers. a parcel has three tags for three teammates, and together they tell what's inside.\n\n" +
+			"**special nights.** christmas eve is a truce. on christmas night everyone opens a present and each team writes a few lines for its stall's window on a theme. a moderator checks them and everyone votes without names. from night 6 teams get powers in the snowball fight and can send each other notes. on night 7 one witness lies, from night 8 teams can plant fake clues in rivals' mysteries and on night 9 teams share mysteries in threes.\n\n" +
+			"**new year's eve.** the locked tenth stall opens after the last night. every mystery a team solved told it part of the lock, so teams trade what they know. seven quick rounds run hourly from 23:00 to 05:00 utc. then the fair ends with a short film, a livery and prize codes for the winners, pp's match of what the fair paid and the secret behind every draw so anyone can check it.\n\n" +
+			"**pay.** every night everyone who took part gets pp from the contest fund, more for teams that scored more lights. it's capped at one pot day per person per night and counts toward the season's limit. admins play for lights only.\n\n" +
+			"**/fair stall** shows your team and **/fair ladder** the leaderboard. **/fair award** lets an admin give a team up to 20 lights a night for a game they ran, posted with its reason. admins can't award their own team",
 	}
 }
 
@@ -152,12 +155,12 @@ func (m *Module) Commands() []core.Command {
 			Description: "the midwinter fair",
 			Contexts:    []discord.InteractionContextType{discord.InteractionContextTypeGuild},
 			Options: []discord.ApplicationCommandOption{
-				discord.ApplicationCommandOptionSubCommand{Name: "stall", Description: "your stall, and how it stands"},
-				discord.ApplicationCommandOptionSubCommand{Name: "ladder", Description: "every stall and its lights"},
-				discord.ApplicationCommandOptionSubCommand{Name: "award", Description: "give a stall lights for a game of your own (admins)", Options: []discord.ApplicationCommandOption{
-					discord.ApplicationCommandOptionInt{Name: "stall", Description: "which stall", Required: true, Choices: which},
-					discord.ApplicationCommandOptionInt{Name: "lights", Description: "how many, up to 20 a stall a night", Required: true, MinValue: &least, MaxValue: &most},
-					discord.ApplicationCommandOptionString{Name: "why", Description: "what for; it's posted with the award", Required: true, MaxLength: &words},
+				discord.ApplicationCommandOptionSubCommand{Name: "stall", Description: "your team and where it stands"},
+				discord.ApplicationCommandOptionSubCommand{Name: "ladder", Description: "the leaderboard"},
+				discord.ApplicationCommandOptionSubCommand{Name: "award", Description: "give a team lights for a game you ran (admins)", Options: []discord.ApplicationCommandOption{
+					discord.ApplicationCommandOptionInt{Name: "stall", Description: "which team", Required: true, Choices: which},
+					discord.ApplicationCommandOptionInt{Name: "lights", Description: "how many, up to 20 per team per night", Required: true, MinValue: &least, MaxValue: &most},
+					discord.ApplicationCommandOptionString{Name: "why", Description: "what it's for. it's posted with the award", Required: true, MaxLength: &words},
 				}},
 			},
 		},
@@ -174,10 +177,10 @@ func (m *Module) Modals() []core.Modal { return []core.Modal{{ID: id, Run: m.mod
 const id = "fair"
 
 var (
-	errShut    = core.Tell("the fair isn't open in this server yet")
-	errServer  = core.Tell("the fair is only held in a server")
-	errOld     = core.Tell("that control is from an older skua; open the page again")
-	errBooting = core.Tell("skua is still starting; try again in a moment")
+	errShut    = core.Tell("the fair isn't running in this server yet")
+	errServer  = core.Tell("the fair only runs in servers")
+	errOld     = core.Tell("that button is from an older version of skua. open the page again")
+	errBooting = core.Tell("skua is still starting up. try again in a moment")
 )
 
 func (m *Module) command(ctx context.Context, e *events.ApplicationCommandInteractionCreate) error {
@@ -392,7 +395,7 @@ func (m *Module) redraw(guild snowflake.ID) {
 func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.MessageCreate, error) {
 	s := m.server(guild)
 	if !s.dealt && s.channel != 0 {
-		return discord.MessageCreate{}, core.Tell("the stalls haven't been dealt yet. they will be before the fair opens")
+		return discord.MessageCreate{}, core.Tell("the teams haven't been picked yet. that happens before the fair opens")
 	}
 	if !s.dealt {
 		return discord.MessageCreate{}, errShut
@@ -402,11 +405,11 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 		return discord.MessageCreate{}, err
 	}
 	if !ok {
-		body := "you don't have a stall yet. be about on three days out of fourteen, in chat or in voice, and she finds you one when the third is over"
+		body := "you're not on a team yet. once you've been active on three of the last fourteen days, in chat or voice, skua puts you on one"
 		if s.over(m.now()) {
-			body = "the fair is over, and you didn't have a stall at it"
+			body = "the fair is over, and you weren't on a team"
 		}
-		return private(brand.Card(brand.ColorIdle, Name, "your stall", body)), nil
+		return private(brand.Card(brand.ColorIdle, Name, "your team", body)), nil
 	}
 	sum, err := totals(ctx, m.db, guild)
 	if err != nil {
@@ -422,11 +425,11 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 			rank = st.place
 		}
 	}
-	head := "you're with the **" + stalls[at].name + "**"
+	head := "you're on team **" + stalls[at].name + "**"
 	if e := brand.Mention("fair_" + stalls[at].key); e != "" {
 		head = e + " " + head
 	}
-	body := fmt.Sprintf("%s\n**channel** <#%s>\n**team** %d\n**lights** %d\n**place** %s\n-# the fair: %s",
+	body := fmt.Sprintf("%s\n**channel** <#%s>\n**members** %d\n**lights** %d\n**place** %s\n-# %s",
 		head, s.teams[at].channel, n[at], sum[at], ordinal(rank), s.when(m.now()))
 	var more []discord.ContainerSubComponent
 	if night := s.tonight(m.now()); night > 0 {
@@ -442,7 +445,7 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 	if s.over(m.now()) && len(s.won) > 0 {
 		body += "\n" + stallNames(s.won) + " won the fair"
 	}
-	return private(brand.Card(brand.ColorNotice, Name, "your stall", body, more...)), nil
+	return private(brand.Card(brand.ColorNotice, Name, "your team", body, more...)), nil
 }
 
 // awardMost is the most lights admins give a stall in one night.
@@ -451,21 +454,21 @@ const awardMost = 20
 // award is /fair award.
 func (m *Module) award(ctx context.Context, e *events.ApplicationCommandInteractionCreate) error {
 	if m.Admin == nil || !m.Admin(e) {
-		return core.Tell("only this server's admins give lights")
+		return core.Tell("only this server's admins can give lights")
 	}
 	guild := *e.GuildID()
 	s := m.server(guild)
 	night := s.night(m.now())
 	if !s.dealt || night == 0 {
-		return core.Tell("lights are only given while the fair is on")
+		return core.Tell("lights can only be given while the fair is running")
 	}
 	d := e.SlashCommandInteractionData()
 	at, n, why := d.Int("stall"), d.Int("lights"), strings.Join(strings.Fields(d.String("why")), " ")
 	switch {
 	case at < 0 || at >= Stalls:
-		return core.Tell("pick one of the nine stalls")
+		return core.Tell("pick one of the nine teams")
 	case n < 1 || n > awardMost:
-		return core.Tell(fmt.Sprintf("a stall gets 1 to %d lights a night from admins", awardMost))
+		return core.Tell(fmt.Sprintf("a team can get 1 to %d lights a night from admins", awardMost))
 	case why == "":
 		return core.Tell("say what it's for")
 	}
@@ -474,7 +477,7 @@ func (m *Module) award(ctx context.Context, e *events.ApplicationCommandInteract
 		return err
 	}
 	if ok && own == at {
-		return core.Tell("that's your own stall; another admin has to give it lights")
+		return core.Tell("that's your own team. another admin has to give it lights")
 	}
 	m.awards.Lock()
 	given, err := award(ctx, m.db, guild, light{night: night, stall: at, user: e.User().ID, kind: kindAward, lights: n, note: why, key: "award:" + e.ID().String()}, awardMost)
@@ -483,14 +486,14 @@ func (m *Module) award(ctx context.Context, e *events.ApplicationCommandInteract
 		return err
 	}
 	if !given {
-		return core.Tell(fmt.Sprintf("that would put the %s past %d lights from admins tonight", stalls[at].name, awardMost))
+		return core.Tell(fmt.Sprintf("that would give the %s more than %d lights from admins tonight", stalls[at].name, awardMost))
 	}
 	m.redraw(guild)
 	said := fmt.Sprintf("✓ %s to the %s, posted in <#%s>", lit(n), stalls[at].name, s.channel)
 	body := fmt.Sprintf("**%s** to the **%s** for %s\n-# from <@%s>", lit(n), stalls[at].name, why, e.User().ID)
 	if err := m.send(ctx, guild, s.channel, brand.Card(brand.ColorOK, Name, "lights", body)); err != nil {
 		m.log.Warn("fair: posting an award", "guild", guild, "err", err)
-		said = fmt.Sprintf("! %s to the %s, but she couldn't post it in <#%s>", lit(n), stalls[at].name, s.channel)
+		said = fmt.Sprintf("! %s to the %s, but skua couldn't post it in <#%s>", lit(n), stalls[at].name, s.channel)
 	}
 	return e.CreateMessage(discord.MessageCreate{Content: said, Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }

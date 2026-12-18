@@ -96,6 +96,14 @@ type fake struct {
 	onAdd     func(n int)
 	failPost  error
 	failEdit  error
+	// history is each channel's last messages, newest first.
+	history map[snowflake.ID][]discord.Message
+}
+
+func (f *fake) GetMessages(ch, _, _, _ snowflake.ID, _ int, _ ...rest.RequestOpt) ([]discord.Message, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.history[ch], nil
 }
 
 func (f *fake) GetMembers(_ snowflake.ID, limit int, after snowflake.ID, _ ...rest.RequestOpt) ([]discord.Member, error) {
@@ -377,7 +385,7 @@ func (fx *fixture) setUp(t *testing.T) {
 func (fx *fixture) dealt(t *testing.T) {
 	t.Helper()
 	fx.setUp(t)
-	if said, err := fx.press(t, "deal", admin); err != nil || !strings.Contains(said, "dealing") {
+	if said, err := fx.press(t, "deal", admin); err != nil || !strings.Contains(said, "picking the teams") {
 		t.Fatal(said, err)
 	}
 	fx.keep()
@@ -468,8 +476,8 @@ func TestCalendar(t *testing.T) {
 		night int
 		when  string
 	}{
-		{-time.Second, 0, "opens 21 dec"}, {0, 1, "night 1 of 10"}, {24*time.Hour - 1, 1, "night 1 of 10"}, {24 * time.Hour, 2, "night 2 of 10"},
-		{240*time.Hour - 1, 10, "night 10 of 10"}, {240 * time.Hour, 11, "new year's eve"}, {runs, 0, "closed"},
+		{-time.Second, 0, "starts dec 21"}, {0, 1, "night 1 of 10"}, {24*time.Hour - 1, 1, "night 1 of 10"}, {24 * time.Hour, 2, "night 2 of 10"},
+		{240*time.Hour - 1, 10, "night 10 of 10"}, {240 * time.Hour, 11, "new year's eve"}, {runs, 0, "over"},
 	} {
 		now := opening.Add(c.after)
 		if s.night(now) != c.night || s.when(now) != c.when {
@@ -515,7 +523,7 @@ func TestSetUpAndDeal(t *testing.T) {
 		t.Fatalf("%+v", s.teams)
 	}
 	said, err := fx.press(t, "check", admin)
-	if err != nil || !strings.Contains(said, "**to deal** 90") || !strings.Contains(said, "<@&107> in <#207>, 3 there already") {
+	if err != nil || !strings.Contains(said, "**to place** 90") || !strings.Contains(said, "<@&107> in <#207>, 3 there already") {
 		t.Fatal(said, err)
 	}
 	if fx.turn(); fx.r.adds != 0 {
@@ -553,14 +561,14 @@ func TestSetUpAndDeal(t *testing.T) {
 	if len(fx.r.posts[callsCh]) != 1 || len(fx.r.posts[fairCh]) != 1 || len(fx.r.posts[fairCh][0].Files) != 1 {
 		t.Fatalf("%d calls, %d ladders", len(fx.r.posts[callsCh]), len(fx.r.posts[fairCh]))
 	}
-	if said, err := fx.press(t, "deal", admin); err != nil || !strings.Contains(said, "already dealt") {
+	if said, err := fx.press(t, "deal", admin); err != nil || !strings.Contains(said, "already picked") {
 		t.Fatal(said, err)
 	}
 	teams := fx.m.server(guildID).teams
 	if _, err := fx.pick(t, "roles", 6); err != nil || fx.m.server(guildID).teams != teams {
 		t.Fatal("the teams changed under a dealt fair", err)
 	}
-	if said, err := fx.press(t, "check", admin); err != nil || !strings.Contains(said, "the teams are dealt") {
+	if said, err := fx.press(t, "check", admin); err != nil || !strings.Contains(said, "the teams are picked") {
 		t.Fatal(said, err)
 	}
 	// A restart greets nobody twice and edits the ladder it has.
@@ -571,8 +579,65 @@ func TestSetUpAndDeal(t *testing.T) {
 	adds := fx.r.adds
 	fx.wire(m)
 	fx.keep()
-	if len(fx.r.posts[callsCh]) != 1 || len(fx.r.posts[fairCh]) != 1 || fx.r.edits != 1 || fx.r.adds != adds {
+	// The ladder is drawn again, and the nine greetings and the server's are
+	// brought up to date.
+	if len(fx.r.posts[callsCh]) != 1 || len(fx.r.posts[fairCh]) != 1 || fx.r.edits != 1+Stalls+1 || fx.r.adds != adds {
 		t.Fatalf("after a restart: %d calls, %d ladders, %d edits, %d roles", len(fx.r.posts[callsCh]), len(fx.r.posts[fairCh]), fx.r.edits, fx.r.adds-adds)
+	}
+}
+
+// Greetings sent before they were kept are found in their channels after
+// a restart, kept and brought up to date; nobody else's message is taken.
+func TestOldGreetingsAreFound(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(1000, 9, 5)
+	fx.dealt(t)
+	if _, err := fx.db.Exec(context.Background(), `delete from fair_post where key like 'greet:%'`); err != nil {
+		t.Fatal(err)
+	}
+	old := func(id, author snowflake.ID, said string) discord.Message {
+		return discord.Message{ID: id, Author: discord.User{ID: author}, Components: []discord.LayoutComponent{discord.NewContainer(discord.NewTextDisplay(said))}}
+	}
+	fx.r.history = map[snowflake.ID][]discord.Message{
+		channelOf(0): {old(1, 77, "chat"), old(2, selfID, "this is the **candy canes** stall, and the 9 of you run it")},
+		channelOf(1): {old(3, 77, "this is the **gingerbread** stall")},
+	}
+	m, err := New(context.Background(), slog.New(slog.DiscardHandler), guard.New(), fx.db, fx.m.regulars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.wire(m)
+	edits, again, told := fx.r.edits, len(fx.r.posts[channelOf(1)]), len(fx.r.posts[callsCh])
+	fx.keep()
+	u := fx.r.edited[2]
+	if fx.r.edits != edits+2 || u.Components == nil || !strings.Contains(coretest.Text("", *u.Components), "welcome to team **candy canes**") {
+		t.Fatalf("%d edits: %+v", fx.r.edits-edits, u)
+	}
+	if _, ok := fx.r.edited[3]; ok {
+		t.Fatal("took someone else's message")
+	}
+	// A team whose greeting can't be found gets it again; the server's
+	// channel doesn't.
+	if len(fx.r.posts[channelOf(1)]) != again+1 || len(fx.r.posts[callsCh]) != told {
+		t.Fatal("greeted again:", len(fx.r.posts[channelOf(1)])-again, len(fx.r.posts[callsCh])-told)
+	}
+	if _, msg, err := loadPost(context.Background(), fx.db, guildID, greetKey(1)); err != nil || msg == 0 {
+		t.Fatal("a greeting sent again isn't kept", msg, err)
+	}
+	// Once the fair is over a restart leaves the greetings as they are.
+	fx.clock = opening.Add(runs)
+	m, err = New(context.Background(), slog.New(slog.DiscardHandler), guard.New(), fx.db, fx.m.regulars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.wire(m)
+	edits = fx.r.edits
+	m.regreet(context.Background(), m.server(guildID))
+	if fx.r.edits != edits {
+		t.Fatal("greetings edited after the fair:", fx.r.edits-edits)
+	}
+	if ch, msg, err := loadPost(context.Background(), fx.db, guildID, greetKey(0)); err != nil || ch != channelOf(0) || msg != 2 {
+		t.Fatal("not kept:", ch, msg, err)
 	}
 }
 
@@ -687,8 +752,8 @@ func TestFaults(t *testing.T) {
 		channels []discord.GuildChannel
 	}{
 		"needs manage roles":              {roles(func(r []discord.Role) { r[1].Permissions = 0 }), fx.r.channels},
-		"has to sit above":                {roles(func(r []discord.Role) { r[2].Position = 60 }), fx.r.channels},
-		"has permissions everyone":        {roles(func(r []discord.Role) { r[2].Permissions = discord.PermissionKickMembers }), fx.r.channels},
+		"has to be above":                 {roles(func(r []discord.Role) { r[2].Position = 60 }), fx.r.channels},
+		"has permissions that @everyone":  {roles(func(r []discord.Role) { r[2].Permissions = discord.PermissionKickMembers }), fx.r.channels},
 		"can't be given":                  {roles(func(r []discord.Role) { r[2].Managed = true }), fx.r.channels},
 		"no role for the candy canes":     {roles(func(r []discord.Role) { r[2].ID = 999 }), fx.r.channels},
 		"also changes what its team can":  {fx.r.roles, swapped(otherCh, channel(t, otherCh, 0, "staff", opens))},
@@ -730,7 +795,7 @@ func TestAward(t *testing.T) {
 	fx.people(1000, 9, 5)
 	fx.people(int(memberID), 1, 5, roleOf(0))
 	fx.dealt(t)
-	if _, err := fx.award(t, 1, 5, "x"); err == nil || !strings.Contains(err.Error(), "while the fair is on") {
+	if _, err := fx.award(t, 1, 5, "x"); err == nil || !strings.Contains(err.Error(), "while the fair is running") {
 		t.Fatal("before it opens:", err)
 	}
 	fx.clock = opening.Add(time.Hour)
@@ -740,7 +805,7 @@ func TestAward(t *testing.T) {
 	for want, c := range map[string]struct {
 		stall, n int
 		why      string
-	}{"your own stall": {0, 5, "x"}, "one of the nine": {9, 5, "x"}, "1 to 20": {1, 21, "x"}, "what it's for": {1, 5, "  "}} {
+	}{"your own team": {0, 5, "x"}, "one of the nine": {9, 5, "x"}, "1 to 20": {1, 21, "x"}, "what it's for": {1, 5, "  "}} {
 		if _, err := fx.award(t, c.stall, c.n, c.why); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
@@ -752,7 +817,7 @@ func TestAward(t *testing.T) {
 	if got := text([]discord.MessageCreate{last}); !strings.Contains(got, "for best gingerbread house") || last.AllowedMentions == nil || len(last.AllowedMentions.Parse) != 0 {
 		t.Fatalf("%q", got)
 	}
-	if _, err := fx.award(t, 1, 6, "more"); err == nil || !strings.Contains(err.Error(), "past 20") {
+	if _, err := fx.award(t, 1, 6, "more"); err == nil || !strings.Contains(err.Error(), "more than 20") {
 		t.Fatal("past the night's most:", err)
 	}
 	fx.r.failPost = answer(http.StatusForbidden)
@@ -848,7 +913,7 @@ func TestModule(t *testing.T) {
 		t.Errorf("%+v", rep)
 	}
 	fx.dealt(t)
-	if said, err := fx.run(t, "stall", nil); err != nil || !strings.Contains(said, "don't have a stall yet") {
+	if said, err := fx.run(t, "stall", nil); err != nil || !strings.Contains(said, "not on a team yet") {
 		t.Error(said, err)
 	}
 	fx.clock = opening.Add(runs)
@@ -1047,7 +1112,7 @@ func TestGreetingsAreOwed(t *testing.T) {
 	if _, err := fx.pick(t, "calls", 8); err != nil {
 		t.Fatal(err)
 	}
-	if said, err := fx.press(t, "check", admin); err != nil || !strings.Contains(said, "! no channel picked") {
+	if said, err := fx.press(t, "check", admin); err != nil || !strings.Contains(said, "! no announcement channel picked") {
 		t.Fatal(said, err)
 	}
 	fx.r.failCh = channelOf(3)
@@ -1121,7 +1186,7 @@ func TestCheckLooksAgain(t *testing.T) {
 		t.Fatal(said, err)
 	}
 	fx.r.channels, fx.r.roles[2].Name = good, names[0]
-	if said, err := fx.press(t, "check", admin); err != nil || !strings.Contains(said, "**to deal**") {
+	if said, err := fx.press(t, "check", admin); err != nil || !strings.Contains(said, "**to place**") {
 		t.Fatal(said, err)
 	}
 	// Once it's over there's nothing to deal.
@@ -1142,7 +1207,7 @@ func TestRefusalIsShown(t *testing.T) {
 	fx.people(1000, 9, 5)
 	fx.r.failAdd = answer(http.StatusForbidden)
 	fx.dealt(t)
-	if rep := fx.m.Report(guildID); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "won't let her") {
+	if rep := fx.m.Report(guildID); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "won't let skua") {
 		t.Fatal(rep.Notes)
 	}
 }

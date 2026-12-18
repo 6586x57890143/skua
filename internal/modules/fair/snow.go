@@ -77,15 +77,15 @@ const carried, frosts = 2, 2
 
 // powers are the stalls' powers in words.
 var powers = [Stalls]string{
-	"the hook: the first snowball your walls stop is turned onto the gingerbread",
+	"the hook: the first snowball your walls stop gets redirected at the gingerbread",
 	"gingerbread walls: each wall stops two snowballs",
-	"warm milk: every gift you send is worth one more",
-	"soft hooves: your snowballs are never named",
-	"the glass: an hour before the close you see one rival's orders",
-	"frost: an order freezes a rival's first two snowballs of the night, and each is a light to you",
-	"deep stockings: up to two orders you don't use carry to the next night",
-	"evergreen: every two orders you don't use make a wall",
-	"the pact: an order makes a pact with a stall: neither of you hits the other, and both gain a light",
+	"warm milk: every gift you send is worth one extra light",
+	"soft hooves: nobody finds out who threw your snowballs",
+	"the glass: an hour before the night ends you get to see one rival team's orders",
+	"frost: one order freezes a rival's first two snowballs of the night, and you get a light for each",
+	"deep stockings: up to two unused orders carry over to the next night",
+	"evergreen: every two unused orders turn into a wall",
+	"the pact: one order makes a pact with another team. neither of you can hit the other, and both teams get a light",
 }
 
 func hasPowers(night int) bool { return night >= powersFrom && hasSnow(night) }
@@ -173,7 +173,7 @@ func land(night int, all []order) landed {
 			l.throws = append(l.throws, o)
 			if walls[o.target] > 0 {
 				walls[o.target]--
-				note(o.target, "walled off a snowball from "+from)
+				note(o.target, "blocked a snowball from "+from)
 				continue
 			}
 			gain, loss := hitGain, hitLoss
@@ -232,24 +232,24 @@ func orderForm(s server, night, at int, user snowflake.ID, mine []order, now tim
 	}
 	left := most - len(mine)
 	lifted := !now.Before(s.closesAt(night).Add(-openOrders))
-	body := "your stall hasn't given an order tonight"
+	body := "your team hasn't given any orders tonight"
 	if len(lines) > 0 {
 		body = strings.Join(lines, "\n")
 	}
-	body += fmt.Sprintf("\n-# %s left for the stall tonight. they all land when the night closes, <t:%d:R>, and only your stall sees them till then", plural(left, "order", "orders"), s.closesAt(night).Unix())
+	body += fmt.Sprintf("\n-# %s left for your team tonight. they all land when the night ends, <t:%d:R>, and only your team can see them until then", plural(left, "order", "orders"), s.closesAt(night).Unix())
 	if night == truce {
-		body += ". it's the truce: gifts count double, and whoever throws gains a lot and is named for it"
+		body += ". it's the truce: gifts count double, and anyone who throws gets a lot of lights but is named for it"
 	}
 	if hasPowers(night) {
-		body += "\n-# your stall's power: " + powers[at]
+		body += "\n-# your team's power: " + powers[at]
 	}
 	var more []discord.ContainerSubComponent
 	switch {
 	case left <= 0:
 	case own >= eachOrders && !lifted:
-		body += fmt.Sprintf(". you've given your two; the limit lifts <t:%d:R>", s.closesAt(night).Add(-openOrders).Unix())
+		body += fmt.Sprintf(". you've given your two orders, and the limit goes away <t:%d:R>", s.closesAt(night).Add(-openOrders).Unix())
 	default:
-		opts := []discord.StringSelectMenuOption{discord.NewStringSelectMenuOption("build a wall", orderWall).WithDescription("stops one snowball thrown at your stall")}
+		opts := []discord.StringSelectMenuOption{discord.NewStringSelectMenuOption("build a wall", orderWall).WithDescription("blocks one snowball thrown at your team")}
 		for i, st := range stalls {
 			if i != at {
 				opts = append(opts, discord.NewStringSelectMenuOption("throw a snowball at the "+st.name, orderThrow+"."+strconv.Itoa(i)))
@@ -267,9 +267,9 @@ func orderForm(s server, night, at int, user snowflake.ID, mine []order, now tim
 				}
 			}
 		}
-		more = append(more, discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:order:%d", id, night), "give an order (it can't be taken back)", opts...)))
+		more = append(more, discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:order:%d", id, night), "give an order (you can't undo this)", opts...)))
 	}
-	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: the snow", night), body, more...)
+	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's snowball fight", night), body, more...)
 }
 
 // ownOrder is the kind of order only stall gives on night, or "".
@@ -317,9 +317,9 @@ func (m *Module) snowNight(ctx context.Context, guild, user snowflake.ID) (serve
 	}
 	if !hasSnow(night) {
 		if night < snowFrom {
-			return s, 0, 0, core.Tell(fmt.Sprintf("the snow starts on the third night, <t:%d:R>", s.opensAt(snowFrom).Unix()))
+			return s, 0, 0, core.Tell(fmt.Sprintf("the snowball fight starts on night 3, <t:%d:R>", s.opensAt(snowFrom).Unix()))
 		}
-		return s, 0, 0, core.Tell("there's no snow tonight")
+		return s, 0, 0, core.Tell("there's no snowball fight tonight")
 	}
 	return s, night, at, nil
 }
@@ -369,7 +369,7 @@ func (m *Module) giveOrder(ctx context.Context, e *events.ComponentInteractionCr
 	}
 	switch {
 	case now != night:
-		return core.Tell("that night's snow is over")
+		return core.Tell("that night's snowball fight is over")
 	case kind == orderWall && target != -1, kind != orderWall && (target < 0 || target >= Stalls || target == at),
 		kind != orderWall && kind != orderThrow && kind != orderGift && kind != ownOrder(night, at):
 		return errOld
@@ -384,12 +384,12 @@ func (m *Module) giveOrder(ctx context.Context, e *events.ComponentInteractionCr
 	t := m.now()
 	if !t.Before(s.closesAt(night)) {
 		m.signing.Unlock()
-		return core.Tell("that night's snow is over")
+		return core.Tell("that night's snowball fight is over")
 	}
 	if kind == orderPact {
 		given, err := loadOrders(ctx, m.db, s.id, night, at)
 		if err == nil && slices.ContainsFunc(given, func(o order) bool { return o.kind == orderPact }) {
-			err = core.Tell("your stall has made its pact tonight")
+			err = core.Tell("your team already made its pact tonight")
 		}
 		if err != nil {
 			m.signing.Unlock()
@@ -402,7 +402,7 @@ func (m *Module) giveOrder(ctx context.Context, e *events.ComponentInteractionCr
 		return err
 	}
 	if !given {
-		return core.Tell("your stall is out of orders tonight, or you've given your two")
+		return core.Tell("either your team is out of orders tonight or you've given your two")
 	}
 	if err := addDeed(ctx, m.db, guild, night, at, user, deedOrder, 0); err != nil {
 		return err
@@ -454,9 +454,9 @@ func (m *Module) snowResults(ctx context.Context, s server, night int) error {
 		return err
 	}
 	name := "snow.webp"
-	alt := fmt.Sprintf("the pot square as night %d's snowballs land", night)
+	alt := fmt.Sprintf("the fair as night %d's snowballs land", night)
 	gallery := discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
-	card := brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: the snow", night), strings.Join(lines, "\n"), gallery)
+	card := brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's snowball fight", night), strings.Join(lines, "\n"), gallery)
 	return m.sendFile(ctx, s.id, s.channel, card, discord.NewFile(name, alt, bytes.NewReader(pic)))
 }
 
@@ -586,6 +586,6 @@ func (m *Module) glass(ctx context.Context, s server, night int) error {
 			lines = append(lines, say(o))
 		}
 	}
-	body := fmt.Sprintf("the glass clears: the **%s** have given these orders tonight\n%s\n-# an hour till they land. what they order now, the glass doesn't show", stalls[rival].name, strings.Join(lines, "\n"))
+	body := fmt.Sprintf("here are the orders the **%s** have given so far tonight\n%s\n-# they land in an hour. anything they order after this won't show up here", stalls[rival].name, strings.Join(lines, "\n"))
 	return m.send(ctx, s.id, ch, brand.Card(brand.ColorNotice, Name, "the glass", body))
 }

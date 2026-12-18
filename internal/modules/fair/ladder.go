@@ -355,31 +355,31 @@ func (m *Module) ladderCard(ctx context.Context, s server, tab string) (discord.
 	for _, st := range standings(sum) {
 		say = append(say, fmt.Sprintf("%s %s %d", ordinal(st.place), stalls[st.stall].name, st.lights))
 	}
-	alt := "the pot square in the snow with its nine stalls: " + strings.Join(say, ", ")
+	alt := "the fair in the snow with its nine stalls: " + strings.Join(say, ", ")
 	const name = "ladder.webp"
 	pics := discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
 	news, _ := s.news(m.now())
 	if top := standings(sum)[0]; top.lights > 0 && !s.over(m.now()) {
-		news += fmt.Sprintf("\n**leading** the %s, %d lights", stalls[top.stall].name, top.lights)
+		news += fmt.Sprintf("\n**leading** the %s with %d lights", stalls[top.stall].name, top.lights)
 	}
-	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("my stall", id+":mine"), "fair_light"), withEmoji(discord.NewSecondaryButton("how it works", id+":rules"), "mod_help"))
+	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("my team", id+":mine"), "fair_light"), withEmoji(discord.NewSecondaryButton("how it works", id+":rules"), "mod_help"))
 	return brand.Card(brand.ColorNotice, Name, "the midwinter fair", news, pics, row),
 		discord.NewFile(name, alt, bytes.NewReader(pic)), nil
 }
 
 // nightSays is what each night holds, as the fair's card tells it.
 var nightSays = [finale + 1]string{
-	1:          "the longest night. an easy case, to learn how it goes",
-	2:          "the full case: who, where, with what and when",
-	snowFrom:   "the snow opens: throw, build walls or send gifts",
-	truce:      "the truce. gifts count double, and whoever throws is named",
-	christmas:  "christmas night. open your present and dress your stall's window",
-	6:          "every stall's power wakes, and envoys carry notes between them",
-	liarNight:  "one witness in every case is lying",
-	forgeFrom:  "forgeries: a stall can slip a false clue into a rival's case",
-	splitNight: "the split case. stalls work in threes, each holding a third",
+	1:          "the longest night. an easy mystery to learn how it works",
+	2:          "the full mystery: who, where, with what and when",
+	snowFrom:   "the snowball fight starts: throw snowballs, build walls or send gifts",
+	truce:      "the christmas eve truce. gifts count double and anyone who throws gets named",
+	christmas:  "christmas night. open your present and write your team's window",
+	6:          "teams get their special powers and can send each other notes",
+	liarNight:  "one witness in every mystery is lying",
+	forgeFrom:  "teams can plant a fake clue in a rival's mystery",
+	splitNight: "the split mystery. teams work in threes, each with a third of the clues",
 	Nights:     "everything at once",
-	finale:     "new year's eve. the tenth stall, and seven midnights",
+	finale:     "new year's eve. the tenth stall and seven midnight rounds",
 }
 
 // news is the fair's card's lines at now: what's on, when it closes, and
@@ -390,20 +390,20 @@ func (s server) news(now time.Time) (string, time.Time) {
 	switch {
 	case s.over(now):
 		if len(s.won) > 0 {
-			return "the fair is over. " + stallNames(s.won) + " won it", time.Time{}
+			return "the fair is over. " + stallNames(s.won) + " won", time.Time{}
 		}
 		return "the fair is over", time.Time{}
 	case n == 0:
 		// Up before the fair is: what's coming, and when.
-		body := fmt.Sprintf("nine stalls, ten nights and a new year's eve in the pot square. every night a team has a case to work out together, and the stall that thinks best wins, not the one that talks most\n**opens** <t:%d:F>, <t:%d:R>\n**teams** dealt from who's about, three days in fourteen in chat or voice", s.opens.Unix(), s.opens.Unix())
+		body := fmt.Sprintf("nine teams play over ten nights and new year's eve. every night each team gets a mystery to solve together plus a few smaller games. the team that thinks best wins, not the one that talks the most\n**starts** <t:%d:F>, <t:%d:R>\n**teams** everyone who's been active on three of the last fourteen days, in chat or voice", s.opens.Unix(), s.opens.Unix())
 		if s.dealt {
-			return body + "\n-# press my stall to see which stall is yours", time.Time{}
+			return body + "\n-# press my team to see which team you're on", time.Time{}
 		}
-		return body + "\n-# the stalls are dealt before it opens", time.Time{}
+		return body + "\n-# teams are picked before it starts", time.Time{}
 	case n <= Nights && !now.Before(s.closesAt(n)):
-		return fmt.Sprintf("night %d is closed and counted\n**night %d opens** <t:%d:R>", n, n+1, s.opensAt(n+1).Unix()), time.Time{}
+		return fmt.Sprintf("night %d is over and scored\n**night %d starts** <t:%d:R>", n, n+1, s.opensAt(n+1).Unix()), time.Time{}
 	}
-	head := fmt.Sprintf("**night %d of %d** %s\n**closes** <t:%d:R>", n, Nights, nightSays[n], s.closesAt(n).Unix())
+	head := fmt.Sprintf("**night %d of %d** %s\n**ends** <t:%d:R>", n, Nights, nightSays[n], s.closesAt(n).Unix())
 	if n == finale {
 		head = fmt.Sprintf("**%s**\n**ends** <t:%d:R>", nightSays[n], s.ends().Unix())
 	}
@@ -413,9 +413,9 @@ func (s server) news(now time.Time) (string, time.Time) {
 		start := s.opensAt(n).Add(d)
 		switch {
 		case now.Before(start):
-			return head + fmt.Sprintf("\n**bells** <t:%d:t>, <t:%d:R>", start.Unix(), start.Unix()), start
+			return head + fmt.Sprintf("\n**bells** at <t:%d:t>, <t:%d:R>", start.Unix(), start.Unix()), start
 		case now.Before(start.Add(long)):
-			return head + fmt.Sprintf("\n**bells** ringing now, until <t:%d:t>", start.Add(long).Unix()), start
+			return head + fmt.Sprintf("\n**bells** happening now, until <t:%d:t>", start.Add(long).Unix()), start
 		}
 	}
 	return head, time.Time{}

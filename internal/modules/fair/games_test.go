@@ -39,7 +39,7 @@ func TestSnowLands(t *testing.T) {
 	if l.lights != want {
 		t.Fatalf("%v, want %v", l.lights, want)
 	}
-	if len(l.throws) != 3 || len(l.named) != 0 || !strings.Contains(strings.Join(l.lines[2], ""), "walled off") {
+	if len(l.throws) != 3 || len(l.named) != 0 || !strings.Contains(strings.Join(l.lines[2], ""), "blocked") {
 		t.Fatalf("%+v", l)
 	}
 	l = land(truce, []order{throw(0, 1), gift(2, 3)})
@@ -68,7 +68,7 @@ func TestSnowOrders(t *testing.T) {
 	fx.dealt(t)
 	fx.clock = opening.Add(time.Minute)
 	fx.keep()
-	if _, err := fx.act(t, 10, "fair:orders"); err == nil || !strings.Contains(err.Error(), "third night") {
+	if _, err := fx.act(t, 10, "fair:orders"); err == nil || !strings.Contains(err.Error(), "night 3") {
 		t.Fatal(err)
 	}
 	fx.clock = opening.Add(2*24*time.Hour + time.Minute) // night 3
@@ -120,7 +120,7 @@ func TestSnowOrders(t *testing.T) {
 	fx.clock = fx.m.server(guildID).closesAt(3).Add(time.Minute)
 	fx.keep()
 	got := text(fx.r.posts[fairCh])
-	if !strings.Contains(got, "night 3: the snow") || !strings.Contains(got, "walled off a snowball from the candy canes") {
+	if !strings.Contains(got, "night 3's snowball fight") || !strings.Contains(got, "blocked a snowball from the candy canes") {
 		t.Fatal(got)
 	}
 	sum, _ := totals(context.Background(), fx.db, guildID)
@@ -175,7 +175,7 @@ func TestBells(t *testing.T) {
 	}
 	fx.keep()
 	got := text(fx.r.posts[fairCh])
-	if !strings.Contains(got, fmt.Sprintf("**%d geese**", n)) || !strings.Contains(got, "1st **candy canes** said") {
+	if !strings.Contains(got, fmt.Sprintf("**%d geese**", n)) || !strings.Contains(got, "1st **candy canes** guessed") {
 		t.Fatal(got)
 	}
 	sum, _ := totals(context.Background(), fx.db, guildID)

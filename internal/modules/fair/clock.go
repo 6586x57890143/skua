@@ -83,14 +83,14 @@ func (m *Module) clock(ctx context.Context, s server) {
 				}
 				m.step(ctx, s.id, fmt.Sprintf("answer:%d:%d", n, i), func() error {
 					c := m.caseFor(s, n, i)
-					body := fmt.Sprintf("the case is closed. it was **%s**", c.cast.answer(c.answer))
+					body := fmt.Sprintf("the mystery is over. the answer was **%s**", c.cast.answer(c.answer))
 					if c.lie >= 0 {
-						body += fmt.Sprintf("\nthe lying witness was clue %d: %s", c.label(c.lie), c.cast.tell(c.clues[c.lie]))
+						body += fmt.Sprintf("\nclue %d was the lying witness: %s", c.label(c.lie), c.cast.tell(c.clues[c.lie]))
 					}
 					if c.forged >= 0 {
-						body += fmt.Sprintf("\nclue %d was forged by the %s: %s", c.label(c.forged), stalls[c.from].name, c.cast.tell(c.clues[c.forged]))
+						body += fmt.Sprintf("\nclue %d was a fake planted by the %s: %s", c.label(c.forged), stalls[c.from].name, c.cast.tell(c.clues[c.forged]))
 					}
-					return m.send(ctx, s.id, t.channel, brand.Card(brand.ColorIdle, Name, fmt.Sprintf("night %d: the answer", n), body))
+					return m.send(ctx, s.id, t.channel, brand.Card(brand.ColorIdle, Name, fmt.Sprintf("night %d's answer", n), body))
 				})
 			}
 		}
@@ -103,7 +103,7 @@ func (m *Module) newYear(ctx context.Context, s server, now time.Time) {
 	if s.lockOpen(now) {
 		m.step(ctx, s.id, "tenth", func() error {
 			return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, "the tenth stall",
-				fmt.Sprintf("the last night is over, and the shuttered stall in the middle of the square has a lock on it. every stall knows a little of it, and each was told in its own channel. the first three in win %d, %d and %d", lockLights[0], lockLights[1], lockLights[2])))
+				fmt.Sprintf("the last night is over and the locked tenth stall in the middle of the fair can be opened. every team knows part of the lock, and each was told what it knows in its own channel. the first three teams to open it win %d, %d and %d lights", lockLights[0], lockLights[1], lockLights[2])))
 		})
 		for i, t := range s.teams {
 			if t.channel == 0 {
@@ -181,7 +181,7 @@ func (m *Module) step(ctx context.Context, guild snowflake.ID, name string, do f
 func (m *Module) seal(ctx context.Context, s server) error {
 	sum := sha256.Sum256(s.secret)
 	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, "the seal",
-		"every case at this fair, and every draw, comes from one secret. she shows it on new year's morning, and anyone can check it against this, its sha-256:\n```\n"+hex.EncodeToString(sum[:])+"\n```"))
+		"every mystery and every random draw at this fair comes from one secret. skua reveals it on new year's morning, and anyone can check it against this sha-256 hash:\n```\n"+hex.EncodeToString(sum[:])+"\n```"))
 }
 
 // results tells the fair channel how every stall did with night's case.
@@ -195,16 +195,16 @@ func (m *Module) results(ctx context.Context, s server, night int) error {
 		var how string
 		switch {
 		case solved:
-			how = fmt.Sprintf("solved it on the %s try, %s", ordinal(used), lit(boost(caseWorth(used), night)))
+			how = fmt.Sprintf("solved it on the %s try for %s", ordinal(used), lit(boost(caseWorth(used), night)))
 		case used > 0:
-			how = plural(used, "try", "tries") + ", not solved"
+			how = plural(used, "try", "tries") + " and didn't solve it"
 		default:
-			how = "didn't file"
+			how = "didn't answer"
 		}
 		lines = append(lines, "**"+stalls[i].name+"** "+how)
 	}
-	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: the cases", night),
-		strings.Join(lines, "\n")+"\n-# each stall's answer is in its own channel"))
+	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's mysteries", night),
+		strings.Join(lines, "\n")+"\n-# each team's answer is posted in its own channel"))
 }
 
 func claimStep(ctx context.Context, db DB, guild snowflake.ID, name string) (bool, error) {

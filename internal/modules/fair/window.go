@@ -62,8 +62,8 @@ var presents = []string{
 	"a sugared plum wrapped in a page of last year's almanac",
 	"a wooden goose on wheels",
 	"a pocket compass that points at the spire",
-	"a ribbon in the colours of a stall that closed long ago",
-	"a ledger with one line in it: owed, one favour",
+	"a ribbon in the colors of a stall that closed long ago",
+	"a ledger with one line in it: owed, one favor",
 	"a paper star folded from a shipping manifest",
 	"a thimble of the good salt",
 	"a lantern glass with a crack shaped like a river",
@@ -101,13 +101,13 @@ func (m *Module) christmasMember(ctx context.Context, guild, user snowflake.ID) 
 	s := m.server(guild)
 	if !s.isChristmas(m.now()) {
 		if !s.dealt || m.now().Before(s.opensAt(christmas)) {
-			return s, 0, core.Tell(fmt.Sprintf("that's for christmas night, <t:%d:R>", s.opensAt(christmas).Unix()))
+			return s, 0, core.Tell(fmt.Sprintf("that's for christmas night, which starts <t:%d:R>", s.opensAt(christmas).Unix()))
 		}
 		return s, 0, core.Tell("christmas night is over")
 	}
 	at, ok, err := place(ctx, m.db, guild, user)
 	if err == nil && !ok {
-		err = core.Tell("you need a stall for that. /fair stall says how to get one")
+		err = core.Tell("you need to be on a team for that. /fair stall explains how to join one")
 	}
 	return s, at, err
 }
@@ -116,7 +116,7 @@ func (m *Module) christmasMember(ctx context.Context, guild, user snowflake.ID) 
 func christmasRow(s server, now time.Time) discord.ActionRowComponent {
 	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("open your present", id+":present"), "fair_present"))
 	if now.Before(s.dressBy()) {
-		row = row.AddComponents(withEmoji(discord.NewSecondaryButton("dress the window", id+":dress"), "fair_window"))
+		row = row.AddComponents(withEmoji(discord.NewSecondaryButton("write the window", id+":dress"), "fair_window"))
 	}
 	return row
 }
@@ -140,7 +140,7 @@ func (m *Module) openPresent(ctx context.Context, e *events.ComponentInteraction
 	const name = "present.jpg"
 	alt := "your present: " + presents[n]
 	msg := private(brand.Card(brand.ColorOK, Name, "your present",
-		"you open it: "+presents[n]+"\n-# dress your stall's window or vote for another's, and it's a hand for your stall",
+		"you open it and find "+presents[n]+"\n-# writing your team's window or voting for another team's also counts as taking part tonight",
 		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})))
 	msg.Files = []*discord.File{discord.NewFile(name, alt, bytes.NewReader(pic))}
 	return e.CreateMessage(msg)
@@ -154,21 +154,21 @@ func (m *Module) dress(ctx context.Context, e *events.ComponentInteractionCreate
 		return err
 	}
 	if !m.now().Before(s.dressBy()) {
-		return core.Tell("the windows are dressed for tonight")
+		return core.Tell("writing time for the windows is over")
 	}
 	w, ok, err := windowOf(ctx, m.db, guild, at)
 	if err != nil {
 		return err
 	}
 	if ok && w.state == shown {
-		return core.Tell("a moderator has passed your stall's window, so it stays as it is")
+		return core.Tell("a moderator already approved your team's window, so it can't be changed")
 	}
 	return e.Modal(discord.ModalCreate{
 		CustomID: id + ":dress",
 		Title:    "the window",
 		Components: []discord.LayoutComponent{discord.NewLabel("tonight's theme: "+theme(s.secret), discord.TextInputComponent{
 			CustomID: "window", Style: discord.TextInputStyleParagraph, Required: true, MaxLength: windowLong, Value: w.body,
-			Placeholder: "a few lines for your stall's window, written together. it replaces what's there",
+			Placeholder: "a few lines for your team's window, written together. this replaces what's there now",
 		})},
 	})
 }
@@ -181,22 +181,22 @@ func (m *Module) dressed(ctx context.Context, e *events.ModalSubmitInteractionCr
 		return err
 	}
 	if !m.now().Before(s.dressBy()) {
-		return core.Tell("the windows are dressed for tonight")
+		return core.Tell("writing time for the windows is over")
 	}
 	text := strings.TrimSpace(e.Data.Text("window"))
 	if text == "" || len([]rune(text)) > windowLong {
-		return core.Tell(fmt.Sprintf("a window is up to %d characters", windowLong))
+		return core.Tell(fmt.Sprintf("a window can be up to %d characters", windowLong))
 	}
 	v := m.Screen.Check(text)
 	if v.Block != "" {
-		return core.Tell("she won't put that in a window")
+		return core.Tell("skua won't put that in a window")
 	}
 	ok, err := dressWindow(ctx, m.db, guild, at, user, v.Text)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return core.Tell("a moderator has passed your stall's window, so it stays as it is")
+		return core.Tell("a moderator already approved your team's window, so it can't be changed")
 	}
 	if err := addDeed(ctx, m.db, guild, christmas, at, user, deedWindow, 0); err != nil {
 		return err
@@ -204,14 +204,14 @@ func (m *Module) dressed(ctx context.Context, e *events.ModalSubmitInteractionCr
 	m.hand(ctx, guild, christmas, at, user)
 	// The reply first: the picture and its upload can take longer than an
 	// interaction waits.
-	if err := e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ it's in the window. a moderator reads it before it goes up, <t:%d:R>", s.showing().Unix()),
+	if err := e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ it's saved. a moderator checks it before the windows go up <t:%d:R>", s.showing().Unix()),
 		Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()}); err != nil {
 		return err
 	}
 	if ch := s.teams[at].channel; ch != 0 {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slow)
 		defer cancel()
-		card, pic, err := windowCard(fmt.Sprintf("<@%s> dressed the window", user), v.Text)
+		card, pic, err := windowCard(fmt.Sprintf("<@%s> wrote the window", user), v.Text)
 		if err == nil {
 			err = m.sendFile(ctx, guild, ch, card, pic)
 		}
@@ -241,19 +241,19 @@ func (m *Module) nextWindow(ctx context.Context, guild snowflake.ID) (discord.Co
 		}
 	}
 	if next == nil {
-		return brand.Card(brand.ColorIdle, Name, "the windows", "none is waiting"), nil
+		return brand.Card(brand.ColorIdle, Name, "the windows", "there are none waiting"), nil
 	}
 	row := discord.NewActionRow(
-		discord.NewSuccessButton("put it up", fmt.Sprintf("%s:winok:%d:%d", id, next.stall, next.at.UnixMilli())),
-		discord.NewDangerButton("turn it down", fmt.Sprintf("%s:winno:%d:%d", id, next.stall, next.at.UnixMilli())),
+		discord.NewSuccessButton("approve", fmt.Sprintf("%s:winok:%d:%d", id, next.stall, next.at.UnixMilli())),
+		discord.NewDangerButton("reject", fmt.Sprintf("%s:winno:%d:%d", id, next.stall, next.at.UnixMilli())),
 	)
-	return brand.Card(brand.ColorNotice, Name, "the windows", fmt.Sprintf("the **%s**' window, %d waiting\n>>> %s", stalls[next.stall].name, n, next.body), row), nil
+	return brand.Card(brand.ColorNotice, Name, "the windows", fmt.Sprintf("the **%s** window, %d waiting\n>>> %s", stalls[next.stall].name, n, next.body), row), nil
 }
 
 // windowQueue is the windows button on /help.
 func (m *Module) windowQueue(ctx context.Context, e *events.ComponentInteractionCreate) error {
 	if m.Admin == nil || !m.Admin(e) {
-		return core.Tell("only this server's admins read the windows first")
+		return core.Tell("only this server's admins can check the windows")
 	}
 	if err := m.windowsUp(*e.GuildID()); err != nil {
 		return err
@@ -269,7 +269,7 @@ func (m *Module) windowQueue(ctx context.Context, e *events.ComponentInteraction
 // its window was dressed, so a window changed since it was read waits.
 func (m *Module) judgeWindow(ctx context.Context, e *events.ComponentInteractionCreate, args []string, pass bool) error {
 	if m.Admin == nil || !m.Admin(e) {
-		return core.Tell("only this server's admins read the windows first")
+		return core.Tell("only this server's admins can check the windows")
 	}
 	if len(args) != 2 {
 		return errOld
@@ -293,9 +293,9 @@ func (m *Module) judgeWindow(ctx context.Context, e *events.ComponentInteraction
 	}
 	s := m.server(guild)
 	if ok && !pass && s.teams[stall].channel != 0 {
-		body := "a moderator turned your stall's window down"
+		body := "a moderator rejected your team's window"
 		if m.now().Before(s.dressBy()) {
-			body += fmt.Sprintf(". dress it again before <t:%d:t>", s.dressBy().Unix())
+			body += fmt.Sprintf(". write a new one before <t:%d:t>", s.dressBy().Unix())
 		}
 		if err := m.send(ctx, guild, s.teams[stall].channel, brand.Card(brand.ColorWarn, Name, "the window", body)); err != nil {
 			m.log.Warn("fair: telling a stall its window was turned down", "guild", guild, "err", err)
@@ -312,7 +312,7 @@ func (m *Module) judgeWindow(ctx context.Context, e *events.ComponentInteraction
 // later would change the numbers the vote was posted with.
 func (m *Module) windowsUp(guild snowflake.ID) error {
 	if s := m.server(guild); s.dealt && !m.now().Before(s.showing()) {
-		return core.Tell("the windows are up, so they're as they'll be")
+		return core.Tell("the windows are already up, so they can't be changed")
 	}
 	return nil
 }
@@ -340,7 +340,7 @@ func (m *Module) showWindows(ctx context.Context, s server) error {
 	}
 	up := gallery(s.secret, ws)
 	if len(up) < 2 {
-		return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorIdle, Name, "the windows", "too few stalls dressed a window tonight for a vote"))
+		return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorIdle, Name, "the windows", "not enough teams wrote a window tonight to hold a vote"))
 	}
 	var lines []string
 	var shots []discord.MediaGalleryItem
@@ -357,7 +357,7 @@ func (m *Module) showWindows(ctx context.Context, s server) error {
 		shots = append(shots, discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
 		files = append(files, discord.NewFile(name, alt, bytes.NewReader(pic)))
 	}
-	body := fmt.Sprintf("the stalls dressed their windows to **%s**. vote for the one you like best that isn't your stall's, until <t:%d:t>. a stall's vote is the window most of its members chose, and the three with the most stalls' votes win %d, %d and %d",
+	body := fmt.Sprintf("the teams wrote their windows on **%s**. vote for your favorite that isn't your own team's until <t:%d:t>. each team's vote goes to the window most of its members picked, and the three windows with the most team votes win %d, %d and %d lights",
 		theme(s.secret), s.closesAt(christmas).Unix(), windowLights[0], windowLights[1], windowLights[2])
 	cards := []discord.ContainerSubComponent{discord.NewMediaGallery(shots...)}
 	for part := range slices.Chunk(lines, 3) {
@@ -375,7 +375,7 @@ func windowCard(head, body string) (discord.ContainerComponent, *discord.File, e
 		return discord.ContainerComponent{}, nil, err
 	}
 	const name = "window.jpg"
-	alt := "the stall's window: " + body
+	alt := "a team's window: " + body
 	return brand.Card(brand.ColorNotice, Name, "the window", head+"\n>>> "+body,
 		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})), discord.NewFile(name, alt, bytes.NewReader(pic)), nil
 }
@@ -407,7 +407,7 @@ func (m *Module) vote(ctx context.Context, e *events.ComponentInteractionCreate)
 		return errOld
 	}
 	if up[pick-1].stall == at {
-		return core.Tell("that's your own stall's window")
+		return core.Tell("that's your own team's window")
 	}
 	if err := castVote(ctx, m.db, guild, user, at, up[pick-1].stall); err != nil {
 		return err
@@ -416,7 +416,7 @@ func (m *Module) vote(ctx context.Context, e *events.ComponentInteractionCreate)
 		return err
 	}
 	m.hand(ctx, guild, christmas, at, user)
-	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ your vote is for window %d. vote again to change it", pick),
+	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ you voted for window %d. vote again to change it", pick),
 		Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }
 
@@ -478,7 +478,7 @@ func (m *Module) windowResults(ctx context.Context, s server) error {
 				place++
 			}
 		}
-		line := fmt.Sprintf("**window %d** was the **%s**': %s", i+1, stalls[w.stall].name, plural(got[w.stall], "stall's vote", "stalls' votes"))
+		line := fmt.Sprintf("**window %d** was by the **%s**: %s", i+1, stalls[w.stall].name, plural(got[w.stall], "team vote", "team votes"))
 		if place <= len(windowLights) && got[w.stall] > 0 {
 			n := windowLights[place-1]
 			if _, err := award(ctx, m.db, s.id, light{night: christmas, stall: w.stall, kind: kindWindow, lights: n, note: "the window", key: fmt.Sprintf("window:%d", w.stall)}, n); err != nil {
@@ -497,7 +497,7 @@ func (m *Module) christmasClock(ctx context.Context, s server, now time.Time) {
 	if s.isChristmas(now) {
 		m.step(ctx, s.id, "christmas", func() error {
 			return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, "christmas night",
-				fmt.Sprintf("no case and no snow tonight. everyone has a present to open, and every stall a window to dress to **%s** until <t:%d:t>. the windows go up here without names <t:%d:R>", theme(s.secret), s.dressBy().Unix(), s.showing().Unix())))
+				fmt.Sprintf("no mystery or snowball fight tonight. everyone has a present to open, and every team writes a few lines for its window on the theme **%s** until <t:%d:t>. the windows get posted here without team names <t:%d:R>", theme(s.secret), s.dressBy().Unix(), s.showing().Unix())))
 		})
 	}
 	if show := s.showing(); !now.Before(show) && now.Before(s.closesAt(christmas)) {

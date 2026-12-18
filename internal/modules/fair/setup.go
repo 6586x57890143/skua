@@ -140,7 +140,7 @@ func faults(s server, all []discord.Role, channels []discord.GuildChannel, who s
 		out = append(out, "skua needs manage roles")
 	}
 	if ch := chans[s.channel]; ch == nil {
-		out = append(out, "pick the fair channel, where the ladder goes")
+		out = append(out, "pick the fair channel, where the leaderboard goes")
 	} else if !me.can(s.id, ch, posting|discord.PermissionAttachFiles) {
 		out = append(out, "skua can't post pictures in <#"+s.channel.String()+">")
 	}
@@ -158,13 +158,13 @@ func faults(s server, all []discord.Role, channels []discord.GuildChannel, who s
 			out = append(out, at+" can't be given to anyone")
 			continue
 		case role.Permissions&^everyone != 0:
-			out = append(out, at+" has permissions everyone doesn't, so she won't hand it out")
+			out = append(out, at+" has permissions that @everyone doesn't, so skua won't hand it out")
 		case me.top <= role.Position:
-			out = append(out, "skua's own role has to sit above "+at)
+			out = append(out, "skua's own role has to be above "+at)
 		}
 		own := chans[t.channel]
 		if own == nil {
-			out = append(out, "no channel for the "+name+": one in the category needs that in its name")
+			out = append(out, "no channel for the "+name+": a channel in the category needs that in its name")
 			continue
 		}
 		in := "<#" + t.channel.String() + ">"
@@ -319,7 +319,7 @@ func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCrea
 			s.category = ch
 		case "channel":
 			if s.dealt && ch == 0 {
-				return core.Tell("the ladder needs a channel while the fair is on")
+				return core.Tell("the leaderboard needs a channel while the fair is running")
 			}
 			s.channel = ch
 		case "calls":
@@ -348,14 +348,14 @@ func (m *Module) setting(ctx context.Context, e *events.ComponentInteractionCrea
 		nr, nc := s.matched()
 		said = fmt.Sprintf("✓ matched %d of %d roles and %d of %d channels by name", nr, Stalls, nc, Stalls)
 		if s.dealt {
-			said = "✓ saved. the teams are dealt, so a stall keeps its role and channel unless one was deleted"
+			said = "✓ saved. the teams are already picked, so each team keeps its role and channel unless one was deleted"
 		}
 	}
 	return e.CreateMessage(discord.MessageCreate{Content: said, Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }
 
 // closed is said to an admin who comes to deal a fair that has ended.
-const closed = "the fair is over, so there's nothing left to deal"
+const closed = "the fair is over, so there are no teams left to pick"
 
 // slow is how long a deferred answer has.
 const slow = time.Minute
@@ -376,7 +376,7 @@ func (m *Module) check(ctx context.Context, e *events.ComponentInteractionCreate
 }
 
 func (m *Module) checkCard(ctx context.Context, guild snowflake.ID) (discord.ContainerComponent, error) {
-	const what = "before the deal"
+	const what = "before picking teams"
 	if m.server(guild).over(m.now()) {
 		return brand.Card(brand.ColorIdle, Name, "the teams", closed), nil
 	}
@@ -399,20 +399,20 @@ func (m *Module) checkCard(ctx context.Context, guild snowflake.ID) (discord.Con
 	for i, t := range s.teams {
 		fmt.Fprintf(&b, "<@&%s> in <#%s>, %d there already\n", t.role, t.channel, p.standing[i])
 	}
-	fmt.Fprintf(&b, "**to deal** %d\n**a stall** about %d\n", len(p.fresh), (p.regulars+Stalls-1)/Stalls)
+	fmt.Fprintf(&b, "**to place** %d\n**per team** about %d\n", len(p.fresh), (p.regulars+Stalls-1)/Stalls)
 	if p.doubled > 0 {
-		fmt.Fprintf(&b, "-# %d have more than one team's role and keep one\n", p.doubled)
+		fmt.Fprintf(&b, "-# %d have more than one team's role and will keep one\n", p.doubled)
 	}
 	if s.calls == 0 {
-		b.WriteString("! no channel picked where the server hears of it, so only the teams will\n")
+		b.WriteString("! no announcement channel picked, so only the teams will be told\n")
 	}
 	if s.dealt {
-		b.WriteString("-# the teams are dealt. she looks again every ten minutes")
+		b.WriteString("-# the teams are picked. skua checks for new players every ten minutes")
 		return brand.Card(brand.ColorOK, Name, "the teams", b.String()), nil
 	}
-	b.WriteString("-# dealing gives everyone their role, tells each team in its channel and puts up the ladder. it can't be taken back from here")
+	b.WriteString("-# this gives everyone their team role, posts a welcome in each team channel and puts up the leaderboard. it can't be undone from here")
 	return brand.Card(brand.ColorInfo, Name, what, b.String(),
-		discord.NewActionRow(discord.NewPrimaryButton("deal the teams", id+":deal"))), nil
+		discord.NewActionRow(discord.NewPrimaryButton("pick the teams", id+":deal"))), nil
 }
 
 // startDealing is the press that deals the teams, once.
@@ -445,10 +445,10 @@ func (m *Module) startDealing(ctx context.Context, e *events.ComponentInteractio
 		return err
 	}
 	if !first {
-		return say(brand.ColorIdle, "they're already dealt")
+		return say(brand.ColorIdle, "the teams are already picked")
 	}
 	m.change(s.id, false, func(s *server) { s.dealt, s.secret = true, secret })
-	return say(brand.ColorOK, "✓ she's dealing the teams now. it takes a few minutes, and the ladder goes up in <#"+s.channel.String()+">")
+	return say(brand.ColorOK, "✓ skua is picking the teams now. it takes a few minutes, and the leaderboard goes up in <#"+s.channel.String()+">")
 }
 
 // Report is how this server's fair is set up and how it's going.
@@ -481,17 +481,17 @@ func controls(s server) []discord.ContainerSubComponent {
 	for _, r := range s.picked {
 		roles = roles.AddDefaultValue(r)
 	}
-	label := "check, then deal the teams"
+	label := "check, then pick the teams"
 	if s.dealt {
 		label = "look the teams over"
 	}
 	text := []discord.ChannelType{discord.ChannelTypeGuildText, discord.ChannelTypeGuildNews}
 	return []discord.ContainerSubComponent{
-		discord.NewTextDisplay("### the midwinter fair\n-# the category the teams' channels are in, their nine roles, the channel the ladder goes up in and the one where she tells the server"),
+		discord.NewTextDisplay("### the midwinter fair\n-# the category with the team channels, the nine team roles, the channel for the leaderboard and the channel for announcements"),
 		pick("category", "the teams' category", s.category, discord.ChannelTypeGuildCategory),
 		discord.NewActionRow(roles),
-		pick("channel", "the fair channel: the ladder and the results", s.channel, text...),
-		pick("calls", "where the server hears of it", s.calls, text...),
+		pick("channel", "the fair channel: the leaderboard and results", s.channel, text...),
+		pick("calls", "the announcement channel", s.calls, text...),
 		discord.NewActionRow(discord.NewSecondaryButton(label, id+":check"), discord.NewSecondaryButton("prize codes", id+":codes"), discord.NewSecondaryButton("the windows", id+":winq")),
 	}
 }

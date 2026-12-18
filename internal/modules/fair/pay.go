@@ -94,14 +94,14 @@ func (m *Module) payNight(ctx context.Context, s server, night int) error {
 			lines = append(lines, fmt.Sprintf("<@%s> %s pp", p.User, core.Grouped(p.PP)))
 		}
 		for part := range slices.Chunk(lines, receiptLines) {
-			if err := m.send(ctx, s.id, t.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d: the pay", night),
-				strings.Join(part, "\n")+"\n-# out of the contest fund, by the lights the stall won that night")); err != nil {
+			if err := m.send(ctx, s.id, t.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d's pay", night),
+				strings.Join(part, "\n")+"\n-# paid from the contest fund, based on the lights your team won that night")); err != nil {
 				m.log.Warn("fair: a receipt", "guild", s.id, "err", err)
 			}
 		}
 	}
-	if err := m.send(ctx, s.id, s.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d: the pay", night),
-		fmt.Sprintf("**%s pp** from the contest fund to %s who took part\n-# each stall's receipts are in its channel", core.Grouped(sum), plural(len(paid), "member", "members")))); err != nil {
+	if err := m.send(ctx, s.id, s.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d's pay", night),
+		fmt.Sprintf("**%s pp** from the contest fund went to %s who took part\n-# each team's payouts are posted in its own channel", core.Grouped(sum), plural(len(paid), "member", "members")))); err != nil {
 		m.log.Warn("fair: the pay", "guild", s.id, "err", err)
 	}
 	return nil

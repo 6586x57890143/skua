@@ -131,11 +131,11 @@ func (m *Module) smallNight(ctx context.Context, guild, user snowflake.ID) (s se
 	}
 	night = s.smallTonight(m.now())
 	if !hasSmall(night) {
-		return s, 0, 0, core.Tell("the small games run while a night of the fair is open")
+		return s, 0, 0, core.Tell("the small games only run while a night of the fair is on")
 	}
 	at, ok, err := place(ctx, m.db, guild, user)
 	if err == nil && !ok {
-		err = core.Tell("you need a stall for that. /fair stall says how to get one")
+		err = core.Tell("you need to be on a team for that. /fair stall explains how to join one")
 	}
 	return s, night, at, err
 }
@@ -172,7 +172,7 @@ func (m *Module) pull(ctx context.Context, e *events.ComponentInteractionCreate)
 	}
 	ch := s.teams[stall].channel
 	if ch == 0 {
-		return core.Tell("your stall has no channel to pull a cracker in")
+		return core.Tell("your team doesn't have a channel to pull a cracker in")
 	}
 	// Counted and pulled under one lock, so two at once can't both take
 	// the stall's last.
@@ -193,15 +193,15 @@ func (m *Module) pull(ctx context.Context, e *events.ComponentInteractionCreate)
 			m.log.Warn("fair: dropping a cracker", "guild", guild, "err", derr)
 		}
 		m.log.Warn("fair: telling a stall of a cracker", "guild", guild, "err", err)
-		return core.Tell("the cracker wouldn't pull. try again in a minute")
+		return core.Tell("the cracker didn't work. try again in a minute")
 	}
 	return e.CreateMessage(riddleCard(puzzle))
 }
 
 // riddleCard is the puller's end of a cracker.
 func riddleCard(puzzle int) discord.MessageCreate {
-	return private(brand.Card(brand.ColorNotice, Name, "your end of a cracker",
-		fmt.Sprintf("a riddle falls out of it:\n> %s\na stall-mate pulls the other end from your stall's channel and finds the answers, but not the riddle. tell them it, and they choose", crackerBank[puzzle].q)))
+	return private(brand.Card(brand.ColorNotice, Name, "your end of the cracker",
+		fmt.Sprintf("a riddle falls out:\n> %s\na teammate who pulls the other end in your team channel gets the possible answers but not the riddle. tell them the riddle and they pick the answer", crackerBank[puzzle].q)))
 }
 
 // pullOne writes user's pull of one of stall's crackers on night, while
@@ -213,7 +213,7 @@ func (m *Module) pullOne(ctx context.Context, s server, guild snowflake.ID, nigh
 		return 0, 0, err
 	}
 	if n >= crackersEach {
-		return 0, 0, core.Tell(fmt.Sprintf("you've been an end of %d crackers tonight, the most anyone can", crackersEach))
+		return 0, 0, core.Tell(fmt.Sprintf("you've already pulled %d crackers tonight, which is the most anyone can", crackersEach))
 	}
 	var seen, tonight int
 	if err := m.db.QueryRow(ctx, `select count(*), count(*) filter (where night = $3) from fair_cracker where guild_id = $1 and stall = $2`,
@@ -221,14 +221,14 @@ func (m *Module) pullOne(ctx context.Context, s server, guild snowflake.ID, nigh
 		return 0, 0, err
 	}
 	if tonight >= crackersAStall {
-		return 0, 0, core.Tell(fmt.Sprintf("your stall has pulled its %d crackers tonight", crackersAStall))
+		return 0, 0, core.Tell(fmt.Sprintf("your team has already pulled its %d crackers tonight", crackersAStall))
 	}
 	puzzle := crackerOrder(s.secret, stall)[seen%len(crackerBank)]
 	var cid int64
 	err = m.db.QueryRow(ctx, `insert into fair_cracker (guild_id, night, stall, puller, puzzle) values ($1, $2, $3, $4, $5)
 		on conflict do nothing returning id`, int64(guild), night, stall, int64(user), puzzle).Scan(&cid)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, 0, core.Tell("you have a cracker waiting for its other end already")
+		return 0, 0, core.Tell("you already have a cracker waiting for someone to pull the other end")
 	}
 	return cid, puzzle, err
 }
@@ -282,9 +282,9 @@ func (m *Module) otherEnd(ctx context.Context, e *events.ComponentInteractionCre
 	case c.night != night:
 		return core.Tell("that cracker was from a night that's over")
 	case c.stall != stall:
-		return core.Tell("that's another stall's cracker")
+		return core.Tell("that's another team's cracker")
 	case c.puller == user:
-		return core.Tell("it takes someone else to pull the other end")
+		return core.Tell("someone else has to pull the other end")
 	case c.other == user && c.state == pulled:
 		return e.CreateMessage(answersCard(c, s.secret)) // lost with a reload
 	case c.state != waiting2:
@@ -300,7 +300,7 @@ func (m *Module) otherEnd(ctx context.Context, e *events.ComponentInteractionCre
 	err = e.CreateMessage(answersCard(c, s.secret))
 	ctx = context.WithoutCancel(ctx)
 	if perr := m.editMessage(ctx, guild, c.channel, c.msg, brand.Card(brand.ColorIdle, Name, "a cracker",
-		fmt.Sprintf("<@%s> and <@%s> pulled a cracker. one has the riddle, the other the answers", c.puller, c.other))); perr != nil {
+		fmt.Sprintf("<@%s> and <@%s> pulled a cracker. one has the riddle and the other has the answers", c.puller, c.other))); perr != nil {
 		m.log.Warn("fair: a cracker's card", "guild", guild, "err", perr)
 	}
 	return err
@@ -309,12 +309,12 @@ func (m *Module) otherEnd(ctx context.Context, e *events.ComponentInteractionCre
 // answersCard is the other end of a cracker: its answers, and no riddle.
 func answersCard(c cracker, secret []byte) discord.MessageCreate {
 	shown, _ := c.answers(secret)
-	menu := discord.NewStringSelectMenu(fmt.Sprintf("%s:crack:%d", id, c.id), "which answer is it?")
+	menu := discord.NewStringSelectMenu(fmt.Sprintf("%s:crack:%d", id, c.id), "which answer is right?")
 	for i, a := range shown {
 		menu = menu.AddOptions(discord.NewStringSelectMenuOption(a, strconv.Itoa(i)))
 	}
 	return private(brand.Card(brand.ColorNotice, Name, "the other end",
-		fmt.Sprintf("four answers fall out, and no riddle. <@%s> has it: ask them, and choose. you have one try", c.puller),
+		fmt.Sprintf("four answers fall out but no riddle. <@%s> has the riddle, so ask them and pick one. you get one try", c.puller),
 		discord.NewActionRow(menu)))
 }
 
@@ -326,7 +326,7 @@ func (m *Module) takeEnd(ctx context.Context, guild snowflake.ID, night int, cid
 		return err
 	}
 	if n >= crackersEach {
-		return core.Tell(fmt.Sprintf("you've been an end of %d crackers tonight, the most anyone can", crackersEach))
+		return core.Tell(fmt.Sprintf("you've already pulled %d crackers tonight, which is the most anyone can", crackersEach))
 	}
 	tag, err := m.db.Exec(ctx, `update fair_cracker set other = $3, state = $4 where guild_id = $1 and id = $2 and state = $5`,
 		int64(guild), cid, int64(user), pulled, waiting2)
@@ -365,14 +365,14 @@ func (m *Module) crack(ctx context.Context, e *events.ComponentInteractionCreate
 	var said, told string
 	switch {
 	case state == missed:
-		said = fmt.Sprintf("it was **%s**. the cracker came apart with nothing in it", shown[right])
-		told = fmt.Sprintf("<@%s> and <@%s> pulled a cracker, and missed. it was **%s**", c.puller, c.other, shown[right])
+		said = fmt.Sprintf("not quite. the answer was **%s**", shown[right])
+		told = fmt.Sprintf("<@%s> and <@%s> pulled a cracker and missed. the answer was **%s**", c.puller, c.other, shown[right])
 	case won == 0:
-		said = fmt.Sprintf("✓ **%s**. but the stall's crackers have won all they can tonight", shown[right])
-		told = fmt.Sprintf("<@%s> and <@%s> cracked one: **%s**", c.puller, c.other, shown[right])
+		said = fmt.Sprintf("✓ **%s** is right, but your team's crackers have already won the most they can tonight", shown[right])
+		told = fmt.Sprintf("<@%s> and <@%s> got it right: **%s**", c.puller, c.other, shown[right])
 	default:
-		said = fmt.Sprintf("✓ **%s**. the %s win %d%s", shown[right], stalls[c.stall].name, won, why)
-		told = fmt.Sprintf("<@%s> and <@%s> cracked one: **%s**, and win %d%s", c.puller, c.other, shown[right], won, why)
+		said = fmt.Sprintf("✓ **%s** is right. the %s win %d lights%s", shown[right], stalls[c.stall].name, won, why)
+		told = fmt.Sprintf("<@%s> and <@%s> got it right with **%s** and win %d lights%s", c.puller, c.other, shown[right], won, why)
 	}
 	err = e.CreateMessage(discord.MessageCreate{Content: said, Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 	ctx = context.WithoutCancel(ctx)
@@ -400,7 +400,7 @@ func (m *Module) settleCracker(ctx context.Context, s server, cid int64, user sn
 	case c.other != user:
 		return c, 0, 0, "", core.Tell("that's not your cracker")
 	case c.state != pulled:
-		return c, 0, 0, "", core.Tell("that cracker's done")
+		return c, 0, 0, "", core.Tell("that cracker is already done")
 	case c.night != s.smallTonight(m.now()):
 		return c, 0, 0, "", core.Tell("that cracker was from a night that's over")
 	}
@@ -428,7 +428,7 @@ func (m *Module) crackerLights(ctx context.Context, s server, c cracker) (int, s
 	}
 	n, why := crackerLights, ""
 	if !before {
-		n, why = n+crackerBonus, ", with more for a first cracker together tonight"
+		n, why = n+crackerBonus, ", with a bonus for their first cracker together tonight"
 	}
 	n = boost(n, c.night)
 	m.awards.Lock()

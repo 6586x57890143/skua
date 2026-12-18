@@ -63,7 +63,7 @@ func TestChristmas(t *testing.T) {
 	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "christmas night") || !strings.Contains(got, theme(s.secret)) {
 		t.Fatal(got)
 	}
-	if said, err := fx.act(t, 10, "fair:present"); err != nil || !strings.Contains(said, "you open it: "+present(s.secret, 10)) {
+	if said, err := fx.act(t, 10, "fair:present"); err != nil || !strings.Contains(said, "you open it and find "+present(s.secret, 10)) {
 		t.Fatal(said, err)
 	}
 	if _, err := fx.act(t, 10, "fair:dress"); err != nil {
@@ -74,7 +74,7 @@ func TestChristmas(t *testing.T) {
 		u snowflake.ID
 		w string
 	}{{10, "a lantern in the snow"}, {20, "the gate, and who waits there"}, {30, "a goose, darn it"}} {
-		if said, err := fx.form(t, d.u, "fair:dress", map[string]string{"window": d.w}); err != nil || !strings.Contains(said, "✓ it's in the window") {
+		if said, err := fx.form(t, d.u, "fair:dress", map[string]string{"window": d.w}); err != nil || !strings.Contains(said, "✓ it's saved") {
 			t.Fatal(d.u, said, err)
 		}
 		time.Sleep(2 * time.Millisecond)
@@ -90,7 +90,7 @@ func TestChristmas(t *testing.T) {
 	if _, err := fx.act(t, 10, "fair:winq"); err == nil {
 		t.Fatal("a member read the windows")
 	}
-	if said, err := fx.asAdmin(t, 99, "fair:winq"); err != nil || !strings.Contains(said, "the **candy canes**' window, 3 waiting") {
+	if said, err := fx.asAdmin(t, 99, "fair:winq"); err != nil || !strings.Contains(said, "the **candy canes** window, 3 waiting") {
 		t.Fatal(said, err)
 	}
 	judgeAs := func(stall int, verb string) string {
@@ -108,13 +108,13 @@ func TestChristmas(t *testing.T) {
 		t.Fatal("showed a passed window again", said)
 	}
 	judgeAs(1, "winok")
-	if said := judgeAs(2, "winno"); !strings.Contains(said, "none is waiting") {
+	if said := judgeAs(2, "winno"); !strings.Contains(said, "there are none waiting") {
 		t.Fatal(said)
 	}
-	if got := text(fx.r.posts[channelOf(2)]); !strings.Contains(got, "turned your stall's window down") {
+	if got := text(fx.r.posts[channelOf(2)]); !strings.Contains(got, "rejected your team's window") {
 		t.Fatal(got)
 	}
-	if _, err := fx.form(t, 11, "fair:dress", map[string]string{"window": "again"}); err == nil || !strings.Contains(err.Error(), "passed") {
+	if _, err := fx.form(t, 11, "fair:dress", map[string]string{"window": "again"}); err == nil || !strings.Contains(err.Error(), "already approved") {
 		t.Fatal("changed a passed window", err)
 	}
 	if _, err := fx.act(t, 10, "fair:winok:0:1"); err == nil {
@@ -134,7 +134,7 @@ func TestChristmas(t *testing.T) {
 	if _, err := fx.act(t, 10, "fair:dress"); err == nil {
 		t.Fatal("dressed after the windows closed")
 	}
-	if _, err := fx.asAdmin(t, 99, "fair:winq"); err == nil || !strings.Contains(err.Error(), "the windows are up") {
+	if _, err := fx.asAdmin(t, 99, "fair:winq"); err == nil || !strings.Contains(err.Error(), "already up") {
 		t.Fatal("read windows after they went up", err)
 	}
 	ws, _ := loadWindows(ctx, fx.db, guildID)
@@ -149,7 +149,7 @@ func TestChristmas(t *testing.T) {
 		t.Fatal("voted for a window not up")
 	}
 	for u, stall := range map[snowflake.ID]int{10: 1, 11: 1, 20: 0, 21: 0, 30: 1, 31: 0} {
-		if said, err := fx.act(t, u, "fair:vote", of(stall)); err != nil || !strings.Contains(said, "✓ your vote") {
+		if said, err := fx.act(t, u, "fair:vote", of(stall)); err != nil || !strings.Contains(said, "✓ you voted") {
 			t.Fatal(u, said, err)
 		}
 	}
@@ -162,7 +162,7 @@ func TestChristmas(t *testing.T) {
 	fx.clock = s.closesAt(christmas).Add(time.Minute)
 	fx.keep()
 	got = text(fx.r.posts[fairCh])
-	if !strings.Contains(got, "the **gingerbread**': 2 stalls' votes, 30 lights") || !strings.Contains(got, "the **candy canes**': 1 stall's vote, 20 lights") {
+	if !strings.Contains(got, "was by the **gingerbread**: 2 team votes, 30 lights") || !strings.Contains(got, "was by the **candy canes**: 1 team vote, 20 lights") {
 		t.Fatal(got)
 	}
 	after, _ := totals(ctx, fx.db, guildID)

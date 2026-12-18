@@ -2,11 +2,13 @@ package fair
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/disgoorg/disgo/discord"
@@ -70,6 +72,7 @@ func (m *Module) keep(ctx context.Context, s server) {
 	ctx, cancel := context.WithTimeout(ctx, keepFor)
 	defer cancel()
 	now := m.now()
+	m.regreet(ctx, s)
 	m.mu.Lock()
 	due := s.dealt && !now.Before(m.next[s.id]) && !s.over(now)
 	m.mu.Unlock()
@@ -78,9 +81,9 @@ func (m *Module) keep(ctx context.Context, s server) {
 		wait := sweepEvery
 		switch {
 		case status(err, http.StatusForbidden):
-			trouble = "discord won't let her give out the teams' roles. she tries again every ten minutes"
+			trouble = "discord won't let skua give out the team roles. she tries again every ten minutes"
 		case err != nil:
-			trouble, wait = "something went wrong on the way to discord. she tries again in a minute", retryEvery
+			trouble, wait = "something went wrong talking to discord. she tries again in a minute", retryEvery
 		case owed > 0:
 			wait = retryEvery
 		}
@@ -363,37 +366,117 @@ func (m *Module) greet(ctx context.Context, guild snowflake.ID) (trouble string)
 		m.log.Warn("fair: counting the stalls", "guild", guild, "err", err)
 		return ""
 	}
-	open := fmt.Sprintf("the fair opens <t:%d:F>", s.opens.Unix())
-	if !m.now().Before(s.opens) {
-		open = "the fair is open"
-	}
-	tell := func(who int, ch snowflake.ID, card discord.ContainerComponent) {
+	for who := 0; who <= Stalls; who++ {
 		bit := 1 << who
+		ch, card := s.greeting(who, n, m.now())
 		if s.greeted&bit != 0 || ch == 0 || !m.live(guild) {
-			return
+			continue
 		}
-		if err := m.send(ctx, guild, ch, card); err != nil {
+		msg, err := m.sendID(ctx, guild, ch, card)
+		if err != nil {
 			m.log.Warn("fair: telling of the deal", "guild", guild, "channel", ch, "err", err)
 			trouble = "she couldn't post in <#" + ch.String() + ">. she tries again every ten minutes"
-			return
+			continue
 		}
 		m.change(guild, false, func(s *server) { s.greeted |= bit })
 		if err := greeted(ctx, m.db, guild, bit); err != nil {
 			m.log.Warn("fair: noting who was told", "guild", guild, "err", err)
 		}
+		if err := savePost(ctx, m.db, guild, greetKey(who), ch, msg); err != nil {
+			m.log.Warn("fair: keeping a greeting", "guild", guild, "err", err)
+		}
 	}
-	for i, t := range s.teams {
-		tell(i, t.channel, brand.Card(brand.ColorNotice, Name, stalls[i].name,
-			fmt.Sprintf("this is the **%s** stall, and the %d of you run it. %s. every night brings something a team has to work out together, and what you get right puts lights on the stall. nobody can do it alone, so talk to each other here\n-# the ladder is in <#%s>",
-				stalls[i].name, n[i], open, s.channel)))
-	}
-	tell(Stalls, s.calls, brand.Card(brand.ColorNotice, Name, "the teams are dealt",
-		"the midwinter fair comes to the pot square, with nine stalls and a team at each. she's dealt everyone who's been about lately a stall of their own. "+open+
-			"\n-# no stall yet? be about on three days out of fourteen and she finds you one when the third is over", mineRow(discord.NewPrimaryButton)))
 	return trouble
+}
+
+// greetKey is where the greeting of a stall, or of the server at Stalls,
+// is kept so it can be edited later.
+func greetKey(who int) string { return fmt.Sprintf("greet:%d", who) }
+
+// greeting is where the greeting of a stall, or of the server at Stalls,
+// goes and what it says. n is how many are at each stall.
+func (s server) greeting(who int, n [Stalls]int, now time.Time) (snowflake.ID, discord.ContainerComponent) {
+	open := fmt.Sprintf("the fair starts <t:%d:F>", s.opens.Unix())
+	if !now.Before(s.opens) {
+		open = "the fair is running now"
+	}
+	if who == Stalls {
+		return s.calls, brand.Card(brand.ColorNotice, Name, "the teams are picked",
+			"the midwinter fair is here: nine teams playing over ten nights and new year's eve. everyone who's been active lately is on a team now. "+open+
+				"\n-# not on a team? once you've been active on three of the last fourteen days, skua adds you to one", mineRow(discord.NewPrimaryButton))
+	}
+	return s.teams[who].channel, brand.Card(brand.ColorNotice, Name, "team "+stalls[who].name,
+		fmt.Sprintf("welcome to team **%s**. there are %d of you. %s. every night there's something your team has to work out together, and every right answer puts lights on your stall. nobody can do it alone, so talk it through here\n-# the leaderboard is in <#%s>",
+			stalls[who].name, n[who], open, s.channel))
+}
+
+// regreet edits the greetings already up to say what greeting says now,
+// once a boot, so new words reach cards that were posted before them. A
+// team's that can't be found is sent again.
+func (m *Module) regreet(ctx context.Context, s server) {
+	m.mu.Lock()
+	done := m.fresh[s.id]
+	m.fresh[s.id] = true
+	m.mu.Unlock()
+	if done || s.greeted == 0 || s.over(m.now()) {
+		return
+	}
+	n, err := heads(ctx, m.db, s.id)
+	if err != nil {
+		m.log.Warn("fair: counting the stalls", "guild", s.id, "err", err)
+		return
+	}
+	for who := 0; who <= Stalls; who++ {
+		if s.greeted&(1<<who) == 0 {
+			continue
+		}
+		to, card := s.greeting(who, n, m.now())
+		ch, msg, err := loadPost(ctx, m.db, s.id, greetKey(who))
+		if err == nil && msg == 0 {
+			ch, msg, err = m.adopt(ctx, s, who)
+		}
+		switch {
+		case err == nil && msg == 0 && who < Stalls && to != 0:
+			// Not found, or skua can't read the channel's history: the team
+			// gets the greeting again. The server's channel is left be.
+			if msg, err = m.sendID(ctx, s.id, to, card); err == nil {
+				err = savePost(ctx, m.db, s.id, greetKey(who), to, msg)
+			}
+		case err == nil:
+			err = m.editMessage(ctx, s.id, ch, msg, card)
+		}
+		if err != nil {
+			m.log.Warn("fair: refreshing a greeting", "guild", s.id, "who", who, "err", err)
+		}
+	}
+}
+
+// adopt finds a greeting sent before greetings were kept, among the last
+// hundred messages in its channel, and keeps it.
+// ponytail: only for the greetings of december 2026; drop it after the fair.
+func (m *Module) adopt(ctx context.Context, s server, who int) (snowflake.ID, snowflake.ID, error) {
+	r, self := m.client()
+	ch, _ := s.greeting(who, [Stalls]int{}, m.now())
+	if r == nil || ch == 0 {
+		return 0, 0, nil
+	}
+	mark := "the teams are dealt"
+	if who < Stalls {
+		mark = "this is the **" + stalls[who].name + "** stall"
+	}
+	msgs, err := r.GetMessages(ch, 0, 0, 0, 100, rest.WithCtx(ctx))
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, g := range msgs {
+		if b, _ := json.Marshal(g.Components); g.Author.ID == self && strings.Contains(string(b), mark) {
+			return ch, g.ID, savePost(ctx, m.db, s.id, greetKey(who), ch, g.ID)
+		}
+	}
+	return 0, 0, nil
 }
 
 // mineRow is the button that tells whoever presses it their stall.
 func mineRow(button func(label, customID string) discord.ButtonComponent) discord.ActionRowComponent {
-	return discord.NewActionRow(button("which stall is mine", id+":mine"))
+	return discord.NewActionRow(button("which team am i on", id+":mine"))
 }
