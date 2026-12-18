@@ -100,6 +100,50 @@ func (s server) tonight(now time.Time) int {
 type theCase struct {
 	puzzle
 	cast cast
+	// lie is the lying witness's clue, -1 for none.
+	lie int
+	// whole is every clue of a split case, the stall's third in clues;
+	// partners the stalls holding the rest.
+	whole    []clue
+	partners []int
+	// decoy is the true clue a forgery takes the place of, last in the
+	// deck so it's dealt last, -1 on a night without forgeries; labels
+	// the number each clue is shown by, so the deck's order says nothing.
+	decoy  int
+	labels []int
+	// forged is the clue a rival slipped in, -1 for none, and from whom.
+	forged, from int
+}
+
+// truth is the case as a team could know it whole: a split one's every
+// clue, no decoy. A forgery has to stay findable against it.
+func (c theCase) truth() puzzle {
+	p := c.puzzle
+	switch {
+	case c.whole != nil:
+		p.clues = c.whole
+	case c.decoy >= 0:
+		p.clues = c.clues[:c.decoy]
+	}
+	return p
+}
+
+// order is the deck in the order it's dealt: by the numbers its clues are
+// shown by, so a decoy last in the deck isn't dealt last.
+func (c theCase) order() []int {
+	out := make([]int, len(c.clues))
+	for n := range out {
+		out[c.label(n)-1] = n
+	}
+	return out
+}
+
+// label is the number clue n is shown by.
+func (c theCase) label(n int) int {
+	if n < len(c.labels) {
+		return c.labels[n]
+	}
+	return n + 1
 }
 
 type caseKey struct {
@@ -107,24 +151,110 @@ type caseKey struct {
 	night, stall int
 }
 
-// caseFor is the case s has at stall on night, drawn once and kept.
+// caseFor is the case s has at stall on night, drawn once and kept, with
+// the clue a rival forged into it.
 func (m *Module) caseFor(s server, night, stall int) theCase {
 	k := caseKey{s.id, night, stall}
 	m.mu.Lock()
 	c, ok := m.cases[k]
+	f, forged := m.forged[k]
 	m.mu.Unlock()
-	if ok {
-		return c
+	if !ok {
+		c = drawCase(s.secret, night, stall)
+		m.mu.Lock()
+		m.cases[k] = c
+		m.mu.Unlock()
 	}
-	l := levelOf(night)
-	c = theCase{
-		puzzle: newPuzzle(l, newSolver(l.size), draw(s.secret, "case", night, stall)),
-		cast:   newCast(l.size, draw(s.secret, "cast", night, stall)),
+	if forged && c.decoy >= 0 {
+		if !f.drawn {
+			f.clue, f.ok = forgery(s.secret, c, night, stall)
+			f.drawn = true
+			m.mu.Lock()
+			m.forged[k] = f
+			m.mu.Unlock()
+		}
+		if f.ok {
+			c.clues = slices.Clone(c.clues)
+			c.clues[c.decoy] = f.clue
+			c.forged, c.from = c.decoy, f.from
+		}
 	}
-	m.mu.Lock()
-	m.cases[k] = c
-	m.mu.Unlock()
 	return c
+}
+
+// forged is a clue a rival slipped into a stall's case, drawn when first
+// asked for.
+type forged struct {
+	from      int
+	clue      clue
+	drawn, ok bool
+}
+
+// drawCase is night's case at stall, from the fair's secret.
+func drawCase(secret []byte, night, stall int) theCase {
+	l := levelOf(night)
+	sv := newSolver(l.size)
+	c := theCase{lie: -1, forged: -1, decoy: -1}
+	switch night {
+	case splitNight:
+		g, pos := groupOf(secret, stall)
+		c.puzzle = split(l, sv, draw(secret, "split", night, g))
+		c.cast = newCast(l.size, draw(secret, "cast", night, g))
+		c.whole, c.clues = c.clues, third(c.clues, pos)
+		// Each of the three gets its own of the spare true clues.
+		c.more = c.more[min(pos, len(c.more)):]
+		for _, st := range groups(secret)[g] {
+			if st != stall {
+				c.partners = append(c.partners, st)
+			}
+		}
+	case liarNight:
+		c.puzzle, c.lie = withLiar(l, sv, draw(secret, "case", night, stall))
+	default:
+		c.puzzle = newPuzzle(l, sv, draw(secret, "case", night, stall))
+	}
+	if night != splitNight {
+		c.cast = newCast(l.size, draw(secret, "cast", night, stall))
+	}
+	if night >= forgeFrom {
+		c.addDecoy(sv)
+		labels := draw(secret, "labels", night, stall).Perm(len(c.clues))
+		for i := range labels {
+			labels[i]++
+		}
+		c.labels = labels
+	}
+	return c
+}
+
+// addDecoy puts a true clue the case doesn't need last in its deck, for a
+// forgery to take the place of: one that settles nothing with another.
+func (c *theCase) addDecoy(sv *solver) {
+	truth := c.truth()
+	for _, d := range c.more {
+		// On the split night the stall's own third with it still mustn't
+		// settle the case.
+		alone := c.whole == nil || sv.another(append(slices.Clone(c.clues), d), c.answer)
+		for _, a := range truth.clues {
+			if !alone {
+				break
+			}
+			if !sv.another([]clue{a, d}, c.answer) {
+				alone = false
+			}
+		}
+		if alone {
+			c.clues = append(slices.Clone(c.clues), d)
+			c.decoy = len(c.clues) - 1
+			return
+		}
+	}
+}
+
+// forgery is the clue a rival forges into c, the same whoever asks: false
+// when c can't take one a team could find.
+func forgery(secret []byte, c theCase, night, stall int) (clue, bool) {
+	return falseClue(c.truth(), newSolver(c.size), draw(secret, "forge", night, stall))
 }
 
 // member is who pressed, at their stall, for tonight's case: an error a
@@ -181,10 +311,11 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	case since >= secondAfter:
 		due = 2
 	}
-	mine, fresh, err := m.deal(ctx, guild, night, at, user, len(c.clues), due)
+	mine, fresh, err := m.deal(ctx, guild, night, at, user, c, due)
 	if err != nil {
 		return err
 	}
+	c = m.caseFor(s, night, at) // with a forgery that landed meanwhile
 	if len(fresh) > 0 {
 		m.hand(ctx, guild, night, at, user)
 	}
@@ -194,7 +325,7 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	}
 	var lines []string
 	for _, n := range mine {
-		lines = append(lines, fmt.Sprintf("**clue %d** %s", n+1, c.cast.tell(c.clues[n])))
+		lines = append(lines, fmt.Sprintf("**clue %d** %s", c.label(n), c.cast.tell(c.clues[n])))
 	}
 	body := strings.Join(lines, "\n") + "\n-# only you can see this. tell your team in <#" + s.teams[at].channel.String() + ">"
 	switch {
@@ -203,7 +334,7 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	case since < deckAfter:
 		body += fmt.Sprintf(". every clue opens <t:%d:R>", s.opensAt(night).Add(deckAfter).Unix())
 	}
-	pic, err := c.cast.ClueScreen(c.clues[show], show+1, len(c.clues), night, m.Portraits)
+	pic, err := c.cast.ClueScreen(c.clues[show], c.label(show), len(c.clues), night, m.Portraits)
 	if err != nil {
 		return err
 	}
@@ -217,9 +348,9 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	return m.answer(ctx, e.ApplicationID(), e.Token(), card, discord.NewFile(name, alt, bytes.NewReader(pic)))
 }
 
-// deal gives user the clues due to them of a deck of size: mine is every
-// one they hold, fresh those just given.
-func (m *Module) deal(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID, size, due int) (mine, fresh []int, err error) {
+// deal gives user the clues due to them of c's deck: mine is every one
+// they hold, fresh those just given.
+func (m *Module) deal(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID, c theCase, due int) (mine, fresh []int, err error) {
 	m.signing.Lock()
 	defer m.signing.Unlock()
 	mine, err = held(ctx, m.db, guild, night, at, user)
@@ -230,7 +361,7 @@ func (m *Module) deal(ctx context.Context, guild snowflake.ID, night, at int, us
 	if err != nil {
 		return mine, nil, err
 	}
-	fresh = next(size, mine, count, due-len(mine))
+	fresh = next(c.order(), mine, count, due-len(mine))
 	for _, n := range fresh {
 		if err := addDeed(ctx, m.db, guild, night, at, user, deedClue, n); err != nil {
 			return mine, nil, err
@@ -239,13 +370,14 @@ func (m *Module) deal(ctx context.Context, guild snowflake.ID, night, at int, us
 	return append(mine, fresh...), fresh, nil
 }
 
-// next is up to want clues of a deck of size for someone holding mine:
-// those the fewest of their team hold, the first of the deck among equals.
-func next(size int, mine []int, count map[int]int, want int) []int {
+// next is up to want clues of a deck dealt in order for someone holding
+// mine: those the fewest of their team hold, the first in order among
+// equals.
+func next(order []int, mine []int, count map[int]int, want int) []int {
 	var out []int
 	for range want {
 		best := -1
-		for n := range size {
+		for _, n := range order {
 			if slices.Contains(mine, n) || slices.Contains(out, n) {
 				continue
 			}
@@ -546,8 +678,8 @@ func (m *Module) hand(ctx context.Context, guild snowflake.ID, night, at int, us
 	}
 }
 
-// caseRow is tonight's buttons.
-func caseRow(night int) discord.ActionRowComponent {
+// caseRows is tonight's buttons.
+func caseRows(night int) []discord.ContainerSubComponent {
 	row := discord.NewActionRow(
 		discord.NewPrimaryButton("take a clue", id+":clue"),
 		discord.NewSecondaryButton("file an answer", id+":form"),
@@ -555,7 +687,39 @@ func caseRow(night int) discord.ActionRowComponent {
 	if hasSnow(night) {
 		row = row.AddComponents(discord.NewSecondaryButton("snow orders", id+":orders"))
 	}
-	return row
+	rows := []discord.ContainerSubComponent{row}
+	var more []discord.InteractiveComponent
+	if hasEnvoys(night) {
+		more = append(more, discord.NewSecondaryButton("send a note", id+":notes"))
+	}
+	if hasForgeries(night) {
+		more = append(more, discord.NewSecondaryButton("forge a clue", id+":forge"), discord.NewSecondaryButton("name a forgery", id+":name"))
+	}
+	if len(more) > 0 {
+		rows = append(rows, discord.NewActionRow(more...))
+	}
+	return rows
+}
+
+// twist is what's different about night's case, for its card.
+func twist(c theCase, night int) string {
+	var out []string
+	if c.lie >= 0 {
+		out = append(out, "one of tonight's witnesses is lying. their clue won't fit with the rest, so find it and leave it out")
+	}
+	if len(c.partners) == 2 {
+		out = append(out, fmt.Sprintf("tonight's case is split three ways: the **%s** and the **%s** have the same case, and each of you holds a third of its clues. send them notes", stalls[c.partners[0]].name, stalls[c.partners[1]].name))
+	}
+	if hasForgeries(night) {
+		out = append(out, fmt.Sprintf("a rival may slip a forged clue into your deck. it won't fit with the rest; name it for %s", lit(boost(nameGain, night))))
+	}
+	if hasEnvoys(night) {
+		out = append(out, fmt.Sprintf("skua's envoy carries %d notes a night from your stall to others", notes))
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return "\n" + strings.Join(out, "\n")
 }
 
 // caseCard is what a stall's channel is told when a night's case opens.
@@ -575,10 +739,10 @@ func caseCard(s server, night int, c theCase) discord.ContainerComponent {
 	body := fmt.Sprintf("something went missing from the fair tonight. one of these birds took it, and your team has to work out who, where they were, what they had with them and when\n"+
 		"**suspects** %s\n**places** %s\n**things** %s\n**hours** %s\n"+
 		"each of you can take a clue, and only you see yours, so share it here. there are %d, and nobody holds them all. a second clue each opens <t:%d:t>, every clue <t:%d:t>. "+
-		"one of you files an answer and another countersigns it: three tries, worth %s lights by the try\n-# the case closes <t:%d:R>",
+		"one of you files an answer and another countersigns it: three tries, worth %s lights by the try%s\n-# the case closes <t:%d:R>",
 		names(who), names(where), names(what), names(when), len(c.clues),
-		open.Add(secondAfter).Unix(), open.Add(deckAfter).Unix(), strings.Join(worth, ", "), s.closesAt(night).Unix())
-	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: the case", night), body, caseRow(night))
+		open.Add(secondAfter).Unix(), open.Add(deckAfter).Unix(), strings.Join(worth, ", "), twist(c, night), s.closesAt(night).Unix())
+	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: the case", night), body, caseRows(night)...)
 }
 
 // Storage.

@@ -78,6 +78,8 @@ type puzzle struct {
 	size   int
 	clues  []clue
 	answer [4]int // who, where, what, when
+	// more are true clues the case doesn't use.
+	more []clue
 }
 
 // right is how many parts of a filing are.
@@ -251,6 +253,7 @@ func try(l level, s *solver, r *rand.Rand) (puzzle, bool) {
 		return p, false
 	}
 	p.clues = append(kept, rest[:spare]...)
+	p.more = rest[spare:min(len(rest), spare+8)]
 	for a := range p.clues {
 		for b := range a {
 			if !s.another([]clue{p.clues[a], p.clues[b]}, p.answer) {

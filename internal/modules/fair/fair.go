@@ -27,6 +27,7 @@ import (
 
 	"github.com/6586x57890143/skua/internal/brand"
 	"github.com/6586x57890143/skua/internal/core"
+	"github.com/6586x57890143/skua/internal/filter"
 	"github.com/6586x57890143/skua/internal/guard"
 	"github.com/6586x57890143/skua/internal/intents"
 )
@@ -55,6 +56,8 @@ type Module struct {
 	Pay Pay
 	// Operators are skua's bootstrap admins, admins everywhere: never paid.
 	Operators func(snowflake.ID) bool
+	// Screen reads what the envoys carry.
+	Screen Screen
 
 	mu      sync.Mutex
 	on      func(snowflake.ID) bool
@@ -72,8 +75,9 @@ type Module struct {
 	hung  map[snowflake.ID]hanging
 	// cases are the nights' cases as they're drawn, done the clock's
 	// steps taken.
-	cases map[caseKey]theCase
-	done  map[string]bool
+	cases  map[caseKey]theCase
+	forged map[caseKey]forged
+	done   map[string]bool
 	// wait is when a step that failed is tried again.
 	wait map[string]time.Time
 	// setup is one settings change at a time; awards one award at a time,
@@ -86,14 +90,17 @@ type Module struct {
 // New loads every server's fair; the clock starts when skua is up.
 func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, regulars Regulars) (*Module, error) {
 	m := &Module{
-		log: log, guard: g, db: db, regulars: regulars, now: time.Now,
+		log: log, guard: g, db: db, regulars: regulars, now: time.Now, Screen: filter.Default(),
 		on:      func(snowflake.ID) bool { return true },
 		trouble: map[snowflake.ID]string{}, next: map[snowflake.ID]time.Time{}, keeping: map[snowflake.ID]bool{},
 		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{},
 		cases: map[caseKey]theCase{}, done: map[string]bool{}, wait: map[string]time.Time{},
 	}
 	var err error
-	m.servers, err = loadServers(ctx, db)
+	if m.servers, err = loadServers(ctx, db); err != nil {
+		return m, err
+	}
+	m.forged, err = loadForgeries(ctx, db)
 	return m, err
 }
 
@@ -125,6 +132,7 @@ func (*Module) Help() core.Help {
 			"a stall's score is its lights, and the ladder is the square itself: the more lights a team has, the brighter its stall. talking and sitting in voice never earn any. they come from what a team does together.\n\n" +
 			"every night but christmas each stall gets a case of its own: something went missing, and one of a few birds took it. each member takes a clue only they can see, so the team has to pool them. one files an answer and another countersigns it, with three tries a night, and the first right one is worth the most. a second clue each opens after six hours and the whole deck after eighteen, so a small team gets there too. from the sixth night everything counts half again.\n\n" +
 			"from the third night each stall also has six snow orders, two a member until the last four hours: throw a snowball at another stall, build a wall or send a gift. they're secret until the night closes and all land at once. a throw that hits takes lights off its target and puts some on the thrower, a gift answered with a gift is worth twice, and a stall that sends gifts is hit harder. on christmas eve there's a truce: gifts count double, and whoever throws gains a lot and is named. twice a night, at 21:00 and 01:00 utc, the bells ring in the fair channel: count the geese, and a stall's answer is the middle of its members'.\n\n" +
+			"from the sixth night each stall has a power of its own in the snow, and skua's envoy carries three notes a night from a stall to others, signed or not. on the seventh one witness in every case lies. from the eighth a stall can pay 5 lights to slip a forged clue into a rival's case, and the stall that names it gains 10 and learns who sent it. on the ninth the stalls are drawn in threes, and each three shares a case with a third of the clues apiece.\n\n" +
 			"when a night closes, everyone who took part is paid pp out of the contest fund, more for a stall that won more lights that night, until the fund runs out on the last night. it's at most a pot day a night, it counts toward the season's grants, and admins play for the lights alone.\n\n" +
 			"**/fair stall** is your team, **/fair ladder** is how the stalls stand. an admin running a game of their own gives a team lights with **/fair award**, up to 20 a stall a night, posted with the reason and never to their own team",
 	}
@@ -225,6 +233,20 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.giveOrder(ctx, e, args)
 	case "bell":
 		return m.askBell(ctx, e, args)
+	case "notes":
+		return m.openNotes(ctx, e)
+	case "noteto":
+		return m.noteTo(ctx, e, args)
+	case "wrote":
+		return m.wrote(ctx, e, args)
+	case "forge":
+		return m.openForge(ctx, e)
+	case "forgeat":
+		return m.forge(ctx, e, args)
+	case "name":
+		return m.openNaming(ctx, e)
+	case "named":
+		return m.nameForgery(ctx, e, args)
 	}
 	if m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only this server's admins set up the fair")
@@ -261,6 +283,11 @@ func (m *Module) OnEvent(ev bot.Event) {
 		for k := range m.cases {
 			if k.guild == e.GuildID {
 				delete(m.cases, k)
+			}
+		}
+		for k := range m.forged {
+			if k.guild == e.GuildID {
+				delete(m.forged, k)
 			}
 		}
 		m.mu.Unlock()
@@ -362,7 +389,7 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 		head, s.teams[at].channel, n[at], sum[at], ordinal(rank), s.when(m.now()))
 	var more []discord.ContainerSubComponent
 	if night := s.tonight(m.now()); night > 0 {
-		more = append(more, caseRow(night))
+		more = append(more, caseRows(night)...)
 	}
 	return private(brand.Card(brand.ColorNotice, Name, "your stall", body, more...)), nil
 }

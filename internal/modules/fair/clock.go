@@ -58,6 +58,9 @@ func (m *Module) clock(ctx context.Context, s server) {
 				})
 			}
 		}
+		if glass := shut.Add(-time.Hour); hasPowers(n) && !now.Before(glass) && now.Before(shut) {
+			m.step(ctx, s.id, fmt.Sprintf("globe:%d", n), func() error { return m.glass(ctx, s, n) })
+		}
 		if !now.Before(shut) && now.Sub(shut) < resultsFor {
 			if hasSnow(n) {
 				m.step(ctx, s.id, fmt.Sprintf("snow:%d", n), func() error { return m.snowResults(ctx, s, n) })
@@ -69,8 +72,14 @@ func (m *Module) clock(ctx context.Context, s server) {
 				}
 				m.step(ctx, s.id, fmt.Sprintf("answer:%d:%d", n, i), func() error {
 					c := m.caseFor(s, n, i)
-					return m.send(ctx, s.id, t.channel, brand.Card(brand.ColorIdle, Name, fmt.Sprintf("night %d: the answer", n),
-						fmt.Sprintf("the case is closed. it was **%s**", c.cast.answer(c.answer))))
+					body := fmt.Sprintf("the case is closed. it was **%s**", c.cast.answer(c.answer))
+					if c.lie >= 0 {
+						body += fmt.Sprintf("\nthe lying witness was clue %d: %s", c.label(c.lie), c.cast.tell(c.clues[c.lie]))
+					}
+					if c.forged >= 0 {
+						body += fmt.Sprintf("\nclue %d was forged by the %s: %s", c.label(c.forged), stalls[c.from].name, c.cast.tell(c.clues[c.forged]))
+					}
+					return m.send(ctx, s.id, t.channel, brand.Card(brand.ColorIdle, Name, fmt.Sprintf("night %d: the answer", n), body))
 				})
 			}
 		}
