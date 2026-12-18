@@ -156,7 +156,7 @@ func (m *Module) openPrank(ctx context.Context, e *events.ComponentInteractionCr
 // prankAt is the team picked: what to do to them.
 func (m *Module) prankAt(e *events.ComponentInteractionCreate, args []string) error {
 	vals := e.StringSelectMenuInteractionData().Values
-	if len(vals) != 1 || len(args) != 1 {
+	if len(vals) != 1 {
 		return errOld
 	}
 	to, err := strconv.Atoi(vals[0])
@@ -166,13 +166,23 @@ func (m *Module) prankAt(e *events.ComponentInteractionCreate, args []string) er
 	// A modal has to open within Discord's three seconds and can't wait, so
 	// nothing is read here: the team it previews comes from the menu, and
 	// sending checks everything again.
-	at, err := strconv.Atoi(args[0])
-	if err != nil || at < 0 || at >= Stalls || to == at {
-		return errOld
+	// A menu from before it carried the team still works, just without the
+	// previews.
+	at := -1
+	if len(args) == 1 {
+		n, err := strconv.Atoi(args[0])
+		if err != nil || n < 0 || n >= Stalls || to == n {
+			return errOld
+		}
+		at = n
 	}
 	var opts []discord.StringSelectMenuOption
 	for i, p := range pranks {
-		opts = append(opts, discord.NewStringSelectMenuOption(p.label, strconv.Itoa(i)).WithDescription(clip(did(i, at, to, false), 100)))
+		o := discord.NewStringSelectMenuOption(p.label, strconv.Itoa(i))
+		if at >= 0 {
+			o = o.WithDescription(clip(did(i, at, to, false), 100))
+		}
+		opts = append(opts, o)
 	}
 	return e.Modal(discord.ModalCreate{
 		CustomID: fmt.Sprintf("%s:prank:%d", id, to),
