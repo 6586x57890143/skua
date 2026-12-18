@@ -17,6 +17,7 @@ Written 2026-10-02. Read this with `CLAUDE.md` and `SPEC.md`.
 | `feat/fair-case` | Milestone 18, PR 2: the nightly case (generator and solver, clue pictures, filing and countersigning, results, hands), migration 063. Builds on PR 1. Clue art is stand-ins from pp's portraits and icons. Not run against Discord yet. |
 | `feat/fair-pay` | Milestone 18, PR 3: charter v8 (`FairNight`, `FairMatch`), `pp.PayFair` with ledger reason `fair`, the fair's nightly pay and receipts. Builds on PR 2. The match itself is PR 5. |
 | `feat/fair-snow` | Milestone 18, PR 4: the snow and the truce, the bells, migration 064. Builds on PR 3. Powers, envoys, liars, forgeries and the split case are PR 5; the finale PR 6. |
+| `feat/fair-powers` | Milestone 18, PR 5: nights 6 to 10. Powers, envoys, the lying witness, forgeries, the split case, migration 065. Builds on PR 4. Christmas night's presents and the window are cut to a PR after the finale (the plan's first cut); the snowglobes see one drawn rival, not one they pick. |
 | `feat/notify` | Milestone 8, `/notify`: creator alerts for youtube, x, tiktok, twitch and kick. Not yet run against Discord. |
 
 ## What M0 did

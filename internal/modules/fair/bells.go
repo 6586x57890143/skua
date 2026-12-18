@@ -174,6 +174,9 @@ func (m *Module) modal(ctx context.Context, e *events.ModalSubmitInteractionCrea
 		return errServer
 	}
 	parts := strings.Split(e.Data.CustomID, ":")
+	if len(parts) == 4 && parts[1] == "note" {
+		return m.sendNote(ctx, e, parts[2:])
+	}
 	if len(parts) != 4 || parts[1] != "bell" {
 		return errOld
 	}
