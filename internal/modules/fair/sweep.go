@@ -403,7 +403,7 @@ func (s server) greeting(who int, n [Stalls]int, now time.Time) (snowflake.ID, d
 	if who == Stalls {
 		return s.calls, brand.Card(brand.ColorNotice, Name, "the teams are picked",
 			"the midwinter fair is here: nine teams playing over ten nights and new year's eve. everyone who's been active lately is on a team now. "+open+
-				"\n-# not on a team? once you've been active on three of the last fourteen days, skua adds you to one", mineRow(discord.NewPrimaryButton))
+				"\n-# not on a team? press the button and you can join one", mineRow(discord.NewPrimaryButton))
 	}
 	return s.teams[who].channel, brand.Card(brand.ColorNotice, Name, "team "+stalls[who].name,
 		fmt.Sprintf("welcome to team **%s**. there are %d of you. %s. every night there's something your team has to work out together, and every right answer puts lights on your stall. nobody can do it alone, so talk it through here\n-# the leaderboard is in <#%s>",

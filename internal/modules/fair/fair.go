@@ -133,7 +133,7 @@ func (*Module) Help() core.Help {
 	return core.Help{
 		Color: brand.ColorNotice,
 		Line:  "the midwinter fair: nine teams, ten nights and new year's eve",
-		About: "a team event from december 21 to new year's morning. nine teams each run a stall with their own role and channel. skua puts everyone who's been active on three of the last fourteen days on a team at random, keeping the teams even, and anyone an admin placed keeps their team. teams score lights, and the more lights a team has, the brighter its stall on the leaderboard. chatting and voice time don't score.\n\n" +
+		About: "a team event from december 21 to new year's morning. nine teams each run a stall with their own role and channel. skua puts everyone active on three of the last fourteen days on a team at random, keeping the teams even, and anyone else can join from the fair card. admins can place people by hand. teams score lights, and the more lights a team has, the brighter its stall on the leaderboard. chatting doesn't score.\n\n" +
 			"**each night** runs from 17:00 to 16:00 utc. every team gets a mystery, and each member can take a clue that only they see. one person submits an answer and a teammate confirms it, with three tries a night. from night 3 each team gets six secret snowball orders (throw, wall or gift) that land when the night ends. the bells ring at 21:00 and 01:00 utc in the fair channel, and a team's answer is its middle guess. from night 6 everything is worth 50% more.\n\n" +
 			"**small games.** three more every night, none of them a race. three christmas trivia questions go up in the fair channel for hours each, and a team's answer is the one most of its members pick. a cracker gives one teammate a riddle and another the possible answers. a parcel has three tags for three teammates, and together they tell what's inside.\n\n" +
 			"**special nights.** christmas eve is a truce. on christmas night everyone opens a present and each team writes a few lines for its stall's window on a theme. a moderator checks them and everyone votes without names. from night 6 teams get powers in the snowball fight and can send each other notes. on night 7 one witness lies, from night 8 teams can plant fake clues in rivals' mysteries and on night 9 teams share mysteries in threes.\n\n" +
@@ -216,6 +216,8 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 	}
 	verb, args := parts[1], parts[2:]
 	switch verb {
+	case "join":
+		return m.join(ctx, e)
 	case "mine":
 		msg, err := m.mine(ctx, *e.GuildID(), e.User().ID)
 		if err != nil {
@@ -405,11 +407,10 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 		return discord.MessageCreate{}, err
 	}
 	if !ok {
-		body := "you're not on a team yet. once you've been active on three of the last fourteen days, in chat or voice, skua puts you on one"
 		if s.over(m.now()) {
-			body = "the fair is over, and you weren't on a team"
+			return private(brand.Card(brand.ColorIdle, Name, "your team", "the fair is over, and you weren't on a team")), nil
 		}
-		return private(brand.Card(brand.ColorIdle, Name, "your team", body)), nil
+		return private(brand.Card(brand.ColorIdle, Name, "your team", "you're not on a team yet. press join a team and skua puts you on the one that needs people most", joinRow())), nil
 	}
 	sum, err := totals(ctx, m.db, guild)
 	if err != nil {

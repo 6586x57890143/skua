@@ -1211,3 +1211,51 @@ func TestRefusalIsShown(t *testing.T) {
 		t.Fatal(rep.Notes)
 	}
 }
+
+// Someone with no team joins the shortest one from a button, keeps it
+// through the sweep, and can't join twice or after an admin took them off.
+func TestJoin(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(1000, 9, 5)
+	fx.people(2000, 4, 0)
+	if _, err := fx.act(t, 2000, "fair:join"); err == nil || !strings.Contains(err.Error(), "haven't been picked") {
+		t.Fatal("joined before the deal", err)
+	}
+	fx.dealt(t)
+	seen := map[int]bool{}
+	for u := snowflake.ID(2000); u < 2003; u++ {
+		said, err := fx.act(t, u, "fair:join")
+		if err != nil || !strings.Contains(said, "you're on team") {
+			t.Fatal(u, said, err)
+		}
+		at := fx.team(u)
+		if len(at) != 1 || seen[at[0]] {
+			t.Fatalf("%d went to %v, after %v", u, at, seen)
+		}
+		seen[at[0]] = true
+		if !strings.Contains(text(fx.r.posts[channelOf(at[0])]), "<@"+u.String()+"> joined the team") {
+			t.Fatal("the team wasn't told of", u)
+		}
+	}
+	if _, err := fx.act(t, 2000, "fair:join"); err == nil || !strings.Contains(err.Error(), "already on team") {
+		t.Fatal("joined twice", err)
+	}
+	before := fx.team(2000)
+	fx.later(sweepEvery)
+	if got := fx.team(2000); !slices.Equal(got, before) {
+		t.Fatal("the sweep moved a joiner:", before, got)
+	}
+	if err := savePlaced(context.Background(), fx.db, guildID, []placed{{user: 2003, stall: 0, out: true, at: fx.clock}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.act(t, 2003, "fair:join"); err == nil || !strings.Contains(err.Error(), "admin took you off") {
+		t.Fatal("joined after being taken off", err)
+	}
+	if said, err := fx.act(t, 2003, "fair:mine"); err != nil || !strings.Contains(said, "not on a team") {
+		t.Fatal(said, err)
+	}
+	fx.clock = opening.Add(runs)
+	if _, err := fx.act(t, 2003, "fair:join"); err == nil || !strings.Contains(err.Error(), "over") {
+		t.Fatal("joined after the fair", err)
+	}
+}

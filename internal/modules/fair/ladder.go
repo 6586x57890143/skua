@@ -366,6 +366,9 @@ func (m *Module) ladderCard(ctx context.Context, s server, tab string) (discord.
 		news += fmt.Sprintf("\n**leading** the %s with %d lights", stalls[top.stall].name, top.lights)
 	}
 	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("my team", id+":mine"), "fair_light"), withEmoji(discord.NewSecondaryButton("how it works", id+":rules"), "mod_help"))
+	if s.canJoin(m.now()) {
+		row = row.AddComponents(withEmoji(discord.NewSecondaryButton("join a team", id+":join"), "fair_present"))
+	}
 	return brand.Card(brand.ColorNotice, Name, "the midwinter fair", news, pics, row),
 		discord.NewFile(name, alt, bytes.NewReader(pic)), nil
 }
