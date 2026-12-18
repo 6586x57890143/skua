@@ -15,7 +15,16 @@ const (
 	// runs is from the first night's opening to the last midnight, new
 	// york's, on new year's morning.
 	runs = Nights*24*time.Hour + 12*time.Hour
+	// finale is new year's eve as a night: the tenth stall from the last
+	// night's close, the seven midnights, and the end a quarter of an hour
+	// after the last of them.
+	finale  = Nights + 1
+	endsLag = 15 * time.Minute
 )
+
+// lockOpens is when the tenth stall opens, and ends when the fair does.
+func (s server) lockOpens() time.Time { return s.closesAt(Nights) }
+func (s server) ends() time.Time      { return s.opens.Add(runs + endsLag) }
 
 // opening is when the fair of 2026 opens.
 // ponytail: this year's only. Next year's fair sets its own.

@@ -58,6 +58,8 @@ type Module struct {
 	Operators func(snowflake.ID) bool
 	// Screen reads what the envoys carry.
 	Screen Screen
+	// Match is pp's match on new year's morning; nil matches nothing.
+	Match Match
 
 	mu      sync.Mutex
 	on      func(snowflake.ID) bool
@@ -133,6 +135,7 @@ func (*Module) Help() core.Help {
 			"every night but christmas each stall gets a case of its own: something went missing, and one of a few birds took it. each member takes a clue only they can see, so the team has to pool them. one files an answer and another countersigns it, with three tries a night, and the first right one is worth the most. a second clue each opens after six hours and the whole deck after eighteen, so a small team gets there too. from the sixth night everything counts half again.\n\n" +
 			"from the third night each stall also has six snow orders, two a member until the last four hours: throw a snowball at another stall, build a wall or send a gift. they're secret until the night closes and all land at once. a throw that hits takes lights off its target and puts some on the thrower, a gift answered with a gift is worth twice, and a stall that sends gifts is hit harder. on christmas eve there's a truce: gifts count double, and whoever throws gains a lot and is named. twice a night, at 21:00 and 01:00 utc, the bells ring in the fair channel: count the geese, and a stall's answer is the middle of its members'.\n\n" +
 			"from the sixth night each stall has a power of its own in the snow, and skua's envoy carries three notes a night from a stall to others, signed or not. on the seventh one witness in every case lies. from the eighth a stall can pay 5 lights to slip a forged clue into a rival's case, and the stall that names it gains 10 and learns who sent it. on the ninth the stalls are drawn in threes, and each three shares a case with a third of the clues apiece.\n\n" +
+			"when the last night closes the tenth stall opens: its lock is nine emblems in an order nobody has whole, and each case a stall solved told it one place, so stalls have to trade what they know, and they may lie. a wrong try costs 5 lights; the first three stalls in win 50, 30 and 20. on new year's eve a round rings at every midnight from berlin's to new york's, 23:00 to 05:00 utc, worth 20, 12 and 8. then the fair ends: the film of it, the secret every draw came from, a livery for the winners and pp's match of everything the fair paid, by final place and nights played. prize codes an admin loads are drawn among the winners who played five nights or more.\n\n" +
 			"when a night closes, everyone who took part is paid pp out of the contest fund, more for a stall that won more lights that night, until the fund runs out on the last night. it's at most a pot day a night, it counts toward the season's grants, and admins play for the lights alone.\n\n" +
 			"**/fair stall** is your team, **/fair ladder** is how the stalls stand. an admin running a game of their own gives a team lights with **/fair award**, up to 20 a stall a night, posted with the reason and never to their own team",
 	}
@@ -247,6 +250,14 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.openNaming(ctx, e)
 	case "named":
 		return m.nameForgery(ctx, e, args)
+	case "lock":
+		return m.openLockForm(ctx, e)
+	case "lockpick":
+		return m.lockPick(ctx, e, args)
+	case "lockgo":
+		return m.tryLock(ctx, e, args)
+	case "prize":
+		return m.prize(ctx, e)
 	}
 	if m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only this server's admins set up the fair")
@@ -258,6 +269,8 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.check(ctx, e)
 	case "deal":
 		return m.startDealing(ctx, e)
+	case "codes":
+		return m.askCodes(e)
 	}
 	return errOld
 }
@@ -390,6 +403,11 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 	var more []discord.ContainerSubComponent
 	if night := s.tonight(m.now()); night > 0 {
 		more = append(more, caseRows(night)...)
+	} else if s.lockOpen(m.now()) {
+		more = append(more, lockRow())
+	}
+	if s.over(m.now()) && len(s.won) > 0 {
+		body += "\n" + stallNames(s.won) + " won the fair"
 	}
 	return private(brand.Card(brand.ColorNotice, Name, "your stall", body, more...)), nil
 }

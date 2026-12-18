@@ -28,7 +28,7 @@ const (
 	deedNote = "note"
 )
 
-func hasEnvoys(night int) bool { return night >= powersFrom && hasCase(night) }
+func hasEnvoys(night int) bool { return night >= powersFrom && (hasCase(night) || night == finale) }
 
 // Screen is the slice of filter.Filter the envoys read notes with.
 type Screen interface {
@@ -37,6 +37,10 @@ type Screen interface {
 
 // envoyNight is tonight, when the envoys run, for whoever pressed.
 func (m *Module) envoyNight(ctx context.Context, guild, user snowflake.ID) (server, int, int, error) {
+	if s := m.server(guild); s.lockOpen(m.now()) {
+		s, at, err := m.lockMember(ctx, guild, user)
+		return s, finale, at, err
+	}
 	s, night, at, err := m.member(ctx, guild, user)
 	if err == nil && !hasEnvoys(night) {
 		err = core.Tell(fmt.Sprintf("the envoys start on the sixth night, <t:%d:R>", s.opensAt(powersFrom).Unix()))

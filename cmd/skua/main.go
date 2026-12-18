@@ -454,6 +454,18 @@ func run(log *slog.Logger) error {
 					}
 					return out, done, err
 				}
+				fairs.Match = func(ctx context.Context, guild snowflake.ID, edition int64, shares []fair.Share) ([]fair.Paid, bool, error) {
+					in := make([]pp.FairShare, len(shares))
+					for i, sh := range shares {
+						in[i] = pp.FairShare{User: sh.User, Weight: sh.Weight}
+					}
+					got, done, err := pot.MatchFair(ctx, guild, edition, in)
+					out := make([]fair.Paid, len(got))
+					for i, p := range got {
+						out[i] = fair.Paid{User: p.User, PP: p.PP}
+					}
+					return out, done, err
+				}
 			}
 			// A redeemed beta key asks merlin for the beta role over the link;
 			// merlin decides whether skua may ask for it.

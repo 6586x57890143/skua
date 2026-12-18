@@ -34,23 +34,30 @@ type server struct {
 	teams  [Stalls]team
 	// secret is what every draw at the fair comes from, made at the deal.
 	secret []byte
+	// won is the stalls that won, once it's over, and livery their role.
+	won    []int
+	livery snowflake.ID
 }
 
 func loadServers(ctx context.Context, db DB) (map[snowflake.ID]server, error) {
-	rows, err := db.Query(ctx, `select guild_id, category_id, channel_id, calls_id, ladder_id, opens_at, dealt, greeted, picked, secret from fair_guild`)
+	rows, err := db.Query(ctx, `select guild_id, category_id, channel_id, calls_id, ladder_id, opens_at, dealt, greeted, picked, secret, won, livery_id from fair_guild`)
 	if err != nil {
 		return nil, err
 	}
 	out := map[snowflake.ID]server{}
 	for rows.Next() {
-		var g, cat, ch, calls, ladder int64
+		var g, cat, ch, calls, ladder, livery int64
 		var s server
 		var picked []int64
-		if err := rows.Scan(&g, &cat, &ch, &calls, &ladder, &s.opens, &s.dealt, &s.greeted, &picked, &s.secret); err != nil {
+		var won []int16
+		if err := rows.Scan(&g, &cat, &ch, &calls, &ladder, &s.opens, &s.dealt, &s.greeted, &picked, &s.secret, &won, &livery); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		s.id, s.category, s.channel, s.calls, s.ladder = snowflake.ID(g), snowflake.ID(cat), snowflake.ID(ch), snowflake.ID(calls), snowflake.ID(ladder)
+		s.id, s.category, s.channel, s.calls, s.ladder, s.livery = snowflake.ID(g), snowflake.ID(cat), snowflake.ID(ch), snowflake.ID(calls), snowflake.ID(ladder), snowflake.ID(livery)
+		for _, w := range won {
+			s.won = append(s.won, int(w))
+		}
 		for _, r := range picked {
 			s.picked = append(s.picked, snowflake.ID(r))
 		}
@@ -123,7 +130,7 @@ func saveLadder(ctx context.Context, db DB, guild, message snowflake.ID) error {
 }
 
 func dropServer(ctx context.Context, db DB, guild snowflake.ID) error {
-	for _, t := range []string{"fair_note", "fair_forgery", "fair_naming", "fair_order", "fair_bell", "fair_deed", "fair_filing", "fair_step", "fair_light", "fair_member", "fair_team", "fair_guild"} {
+	for _, t := range []string{"fair_lock", "fair_code", "fair_note", "fair_forgery", "fair_naming", "fair_order", "fair_bell", "fair_deed", "fair_filing", "fair_step", "fair_light", "fair_member", "fair_team", "fair_guild"} {
 		if _, err := db.Exec(ctx, "delete from "+t+" where guild_id = $1", int64(guild)); err != nil {
 			return err
 		}

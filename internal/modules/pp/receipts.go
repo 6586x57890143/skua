@@ -63,6 +63,8 @@ func journalLine(reason string, inputs []int64) (icon, what string) {
 			return "candle", fmt.Sprintf("the midwinter fair, night %d", inputs[1])
 		}
 		return "candle", "the midwinter fair"
+	case reasonMatch:
+		return "candle", "the midwinter fair's match"
 	case reasonCorrect:
 		return "scales", "a correction"
 	}

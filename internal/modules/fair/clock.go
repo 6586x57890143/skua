@@ -28,13 +28,14 @@ func (m *Module) clock(ctx context.Context, s server) {
 		return
 	}
 	now := m.now()
-	for n := 1; n <= Nights; n++ {
-		for k, after := range bellAt {
+	for n := 1; n <= finale; n++ {
+		at, long, _ := rounds(n)
+		for k, after := range at {
 			start := s.opensAt(n).Add(after)
-			if !now.Before(start) && now.Before(start.Add(bellLong)) {
+			if !now.Before(start) && now.Before(start.Add(long)) {
 				m.step(ctx, s.id, fmt.Sprintf("bell:%d:%d", n, k), func() error { return m.ring(ctx, s, n, k) })
 			}
-			if end := start.Add(bellLong); !now.Before(end) && now.Sub(end) < resultsFor {
+			if end := start.Add(long); !now.Before(end) && now.Sub(end) < resultsFor {
 				m.step(ctx, s.id, fmt.Sprintf("bellend:%d:%d", n, k), func() error { return m.bellEnd(ctx, s, n, k) })
 			}
 		}
@@ -87,6 +88,41 @@ func (m *Module) clock(ctx context.Context, s server) {
 			m.step(ctx, s.id, fmt.Sprintf("pay:%d", n), func() error { return m.payNight(ctx, s, n) })
 		}
 	}
+	m.newYear(ctx, s, now)
+}
+
+// newYear is the tenth stall and the end.
+func (m *Module) newYear(ctx context.Context, s server, now time.Time) {
+	if s.lockOpen(now) {
+		m.step(ctx, s.id, "tenth", func() error {
+			return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, "the tenth stall",
+				fmt.Sprintf("the last night is over, and the shuttered stall in the middle of the square has a lock on it. every stall knows a little of it, and each was told in its own channel. the first three in win %d, %d and %d", lockLights[0], lockLights[1], lockLights[2])))
+		})
+		for i, t := range s.teams {
+			if t.channel == 0 {
+				continue
+			}
+			m.step(ctx, s.id, fmt.Sprintf("lock:%d", i), func() error {
+				card, pic, err := m.lockCard(ctx, s, i)
+				if err != nil {
+					return err
+				}
+				return m.sendFile(ctx, s.id, t.channel, card, pic)
+			})
+		}
+	}
+	if end := s.ends(); now.Before(end) || now.Sub(end) >= resultsFor {
+		return
+	}
+	m.step(ctx, s.id, "morning", func() error { return m.morning(ctx, s) })
+	if s = m.server(s.id); len(s.won) == 0 {
+		return // the morning failed; the rest wait for it
+	}
+	if m.Match != nil {
+		m.step(ctx, s.id, "match", func() error { return m.match(ctx, s) })
+	}
+	m.step(ctx, s.id, "livery", func() error { return m.livery(ctx, s) })
+	m.step(ctx, s.id, "codes", func() error { return m.drawCodes(ctx, s) })
 }
 
 // step does name once for guild.

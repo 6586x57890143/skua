@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -34,13 +35,46 @@ const (
 // and 01:00 utc, when europe's evening and the americas' are both up.
 var bellAt = [...]time.Duration{4 * time.Hour, 8 * time.Hour}
 
-// bellLights is what the nearest stalls win a round, by place.
-var bellLights = [...]int{10, 6, 3}
+// bellLights is what the nearest stalls win a round, by place, and
+// midnightLights a round on new year's eve.
+var (
+	bellLights     = [...]int{10, 6, 3}
+	midnightLights = [...]int{20, 12, 8}
+)
 
-// flight is a round's geese: how many, and where each flies.
+// midnights is how many rounds new year's eve has: one each midnight, from
+// berlin's at 23:00 utc to new york's at 05:00.
+const midnights = 7
+
+// rounds is night's rounds of the bells: how long after the night opens
+// each rings, how long it runs and what the nearest stalls win.
+func rounds(night int) (at []time.Duration, long time.Duration, worth []int) {
+	if night == finale {
+		for h := range midnights {
+			at = append(at, time.Duration(6+h)*time.Hour)
+		}
+		return at, 10 * time.Minute, midnightLights[:]
+	}
+	for _, n := range bellLights {
+		worth = append(worth, boost(n, night))
+	}
+	return bellAt[:], bellLong, worth
+}
+
+// question is what a round asks.
+func question(night int) string {
+	if night == finale {
+		return "how many fireworks burst over the spire?"
+	}
+	return "how many geese cross the square?"
+}
+
+// flight is a round's geese, or on new year's eve its fireworks: how
+// many, and where each flies or bursts.
 type flight struct {
-	n     int
-	geese []goose
+	n         int
+	geese     []goose
+	fireworks bool
 }
 
 type goose struct{ x, y, v int }
@@ -59,7 +93,23 @@ func newFlight(r *rand.Rand) flight {
 }
 
 func (m *Module) flightOf(s server, night, round int) flight {
-	return newFlight(draw(s.secret, "bell", night, round))
+	f := newFlight(draw(s.secret, "bell", night, round))
+	f.fireworks = night == finale
+	return f
+}
+
+// burst is a firework age frames after it went up, round p.
+func burst(c *pixel.Canvas, p image.Point, age int, ink uint8) {
+	if age == 0 {
+		c.Fill(image.Rect(p.X-1, p.Y-1, p.X+2, p.Y+2), ink)
+		return
+	}
+	r := 2 + age*3
+	for k := range 12 {
+		a := float64(k) * math.Pi / 6
+		x, y := p.X+int(math.Round(float64(r)*math.Cos(a))), p.Y+int(math.Round(float64(r)*math.Sin(a)))
+		c.Fill(image.Rect(x, y, x+2, y+2), ink)
+	}
 }
 
 // gooseGrid is a goose in flight, its wings up and down.
@@ -91,13 +141,26 @@ func (f flight) frames(tab string) []*pixel.Canvas {
 	}
 	drawShutter(base, shutter)
 	base.Window(image.Rect(0, sceneH, screenW, screenH))
-	base.Print(pixel.Bold, 12, sceneH+14, "how many geese cross the square?", pixel.Ink)
+	asks := question(0)
+	if f.fireworks {
+		asks = question(finale)
+	}
+	base.Print(pixel.Bold, 12, sceneH+14, asks, pixel.Ink)
 	base.Print(pixel.Regular, 12, sceneH+34, "every one of you answers. your stall's", pixel.Dim)
 	base.Print(pixel.Regular, 12, sceneH+34+pixel.LineHeight, "answer is the middle of yours.", pixel.Dim)
 	fs := make([]*pixel.Canvas, frames)
 	for fr := range fs {
 		c := base.Copy()
-		for _, g := range f.geese {
+		for k, g := range f.geese {
+			if f.fireworks {
+				// Each bursts once a loop, at a frame of its own, and
+				// fades over four.
+				if age := (fr - g.x%frames + frames) % frames; age < 4 {
+					inks := []uint8{pixel.Gilt, pixel.Crimson, pixel.Glass, pixel.Yellow}
+					burst(c, image.Pt(16+g.x%(screenW-32), g.y), age, inks[k%len(inks)])
+				}
+				continue
+			}
 			x := (g.x+fr*g.v*gap/frames)%gap - 11
 			c.Grid(gooseGrid[(fr+g.x)%2], image.Pt(x, g.y))
 		}
@@ -111,20 +174,23 @@ func (f flight) frames(tab string) []*pixel.Canvas {
 // ring posts a round in the fair channel.
 func (m *Module) ring(ctx context.Context, s server, night, round int) error {
 	f := m.flightOf(s, night, round)
-	tab := fmt.Sprintf("night %d", night)
+	tab, alt, title := fmt.Sprintf("night %d", night), "a flight of geese crossing the pot square at night", "the bells"
+	if night == finale {
+		tab, alt, title = "new year's eve", "fireworks bursting over the spire", fmt.Sprintf("midnight, %d of %d", round+1, midnights)
+	}
 	pic, err := f.BellScreen(tab)
 	if err != nil {
 		return err
 	}
-	end := s.opensAt(night).Add(bellAt[round] + bellLong)
+	at, long, lights := rounds(night)
+	end := s.opensAt(night).Add(at[round] + long)
 	name := "bells.webp"
-	alt := "a flight of geese crossing the pot square at night"
 	gallery := discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
-	worth := make([]string, len(bellLights))
-	for i, n := range bellLights {
-		worth[i] = strconv.Itoa(boost(n, night))
+	worth := make([]string, len(lights))
+	for i, n := range lights {
+		worth[i] = strconv.Itoa(n)
 	}
-	card := brand.Card(brand.ColorNotice, Name, "the bells", fmt.Sprintf("how many geese cross the square? everyone at a stall answers, and the stall's answer is the middle of theirs. the three nearest win %s lights\n-# it closes <t:%d:R>", strings.Join(worth, ", "), end.Unix()),
+	card := brand.Card(brand.ColorNotice, Name, title, fmt.Sprintf("%s everyone at a stall answers, and the stall's answer is the middle of theirs. the three nearest win %s lights\n-# it closes <t:%d:R>", question(night), strings.Join(worth, ", "), end.Unix()),
 		gallery, discord.NewActionRow(discord.NewPrimaryButton("answer", fmt.Sprintf("%s:bell:%d:%d", id, night, round))))
 	return m.sendFile(ctx, s.id, s.channel, card, discord.NewFile(name, alt, bytes.NewReader(pic)))
 }
@@ -136,11 +202,15 @@ func (m *Module) bellRound(s server, args []string) (night, round int, err error
 	}
 	night, err1 := strconv.Atoi(args[0])
 	round, err2 := strconv.Atoi(args[1])
-	if err1 != nil || err2 != nil || night < 1 || night > Nights || round < 0 || round >= len(bellAt) {
+	if err1 != nil || err2 != nil || night < 1 || night > finale {
 		return 0, 0, errOld
 	}
-	start := s.opensAt(night).Add(bellAt[round])
-	if now := m.now(); now.Before(start) || !now.Before(start.Add(bellLong)) {
+	at, long, _ := rounds(night)
+	if round < 0 || round >= len(at) {
+		return 0, 0, errOld
+	}
+	start := s.opensAt(night).Add(at[round])
+	if now := m.now(); now.Before(start) || !now.Before(start.Add(long)) {
 		return 0, 0, core.Tell("that round of the bells is over")
 	}
 	return night, round, nil
@@ -162,7 +232,7 @@ func (m *Module) askBell(ctx context.Context, e *events.ComponentInteractionCrea
 	return e.Modal(discord.ModalCreate{
 		CustomID: fmt.Sprintf("%s:bell:%d:%d", id, night, round),
 		Title:    "the bells",
-		Components: []discord.LayoutComponent{discord.NewLabel("how many geese cross the square?", discord.TextInputComponent{
+		Components: []discord.LayoutComponent{discord.NewLabel(question(night), discord.TextInputComponent{
 			CustomID: "count", Style: discord.TextInputStyleShort, Required: true, MaxLength: 3, Placeholder: "a number",
 		})},
 	})
@@ -176,6 +246,9 @@ func (m *Module) modal(ctx context.Context, e *events.ModalSubmitInteractionCrea
 	parts := strings.Split(e.Data.CustomID, ":")
 	if len(parts) == 4 && parts[1] == "note" {
 		return m.sendNote(ctx, e, parts[2:])
+	}
+	if len(parts) == 2 && parts[1] == "codes" {
+		return m.loadCodes(ctx, e)
 	}
 	if len(parts) != 4 || parts[1] != "bell" {
 		return errOld
@@ -259,12 +332,13 @@ func (m *Module) bellEnd(ctx context.Context, s server, night, round int) error 
 		return err
 	}
 	f := m.flightOf(s, night, round)
+	_, _, worth := rounds(night)
 	places, said := bellPlaces(f.n, answers)
 	var lines []string
 	for _, i := range byPlace(places) {
 		line := fmt.Sprintf("%s **%s** said %d", ordinal(places[i]), stalls[i].name, said[i])
-		if p := places[i]; p <= len(bellLights) {
-			n := boost(bellLights[p-1], night)
+		if p := places[i]; p <= len(worth) {
+			n := worth[p-1]
 			if _, err := award(ctx, m.db, s.id, light{night: night, stall: i, kind: kindBell, lights: n, key: fmt.Sprintf("bell:%d:%d:%d", night, round, i)}, 1<<30); err != nil {
 				return err
 			}
@@ -273,13 +347,16 @@ func (m *Module) bellEnd(ctx context.Context, s server, night, round int) error 
 		lines = append(lines, line)
 	}
 	m.redraw(s.id)
-	body := fmt.Sprintf("**%d geese** crossed the square", f.n)
+	body, title := fmt.Sprintf("**%d geese** crossed the square", f.n), "the bells"
+	if night == finale {
+		body, title = fmt.Sprintf("**%d fireworks** burst over the spire", f.n), fmt.Sprintf("midnight, %d of %d", round+1, midnights)
+	}
 	if len(lines) == 0 {
 		body += "\n-# no stall answered"
 	} else {
 		body += "\n" + strings.Join(lines, "\n")
 	}
-	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, "the bells", body))
+	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, title, body))
 }
 
 // byPlace is the stalls that answered, nearest first.
