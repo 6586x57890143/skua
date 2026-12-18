@@ -1259,6 +1259,20 @@ func TestRun(t *testing.T) {
 	}
 	cancel()
 	<-done
+	// The night's step runs on past the clock: let it end before the test
+	// changes what it reads and the cleanup puts back the URLs.
+	for {
+		tb.m.mu.Lock()
+		n := len(tb.m.busy) + len(tb.m.reminding)
+		tb.m.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the night's step never ended")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	// Not connected yet: a step waits.
 	tb.m.rest = nil
 	if err := tb.m.step(context.Background(), night{state: scheduled}); err != nil {
