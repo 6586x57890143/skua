@@ -463,6 +463,9 @@ func (m *Module) snowResults(ctx context.Context, s server, night int) error {
 // SnowScreen is the square as a night's snowballs fly: each throw an arc
 // from the stall that threw it, landing on its target or a wall.
 func SnowScreen(l landed, tab string) ([]byte, error) {
+	if pixel.Draft.Load() {
+		return pixel.Animate(nil, nil, screenScale) // the placeholder, before anything is drawn
+	}
 	fs := snowFrames(l, tab)
 	return pixel.Animate(fs, slices.Repeat([]int{beat}, len(fs)), screenScale)
 }

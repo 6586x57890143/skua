@@ -166,6 +166,9 @@ var gooseGrid = [2][]string{{
 
 // BellScreen is a round's geese crossing the square at night.
 func (f flight) BellScreen(tab string) ([]byte, error) {
+	if pixel.Draft.Load() {
+		return pixel.Animate(nil, nil, screenScale) // the placeholder, before anything is drawn
+	}
 	fs := f.frames(tab)
 	return pixel.Animate(fs, slices.Repeat([]int{beat}, len(fs)), screenScale)
 }

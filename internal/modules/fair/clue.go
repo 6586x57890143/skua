@@ -20,6 +20,9 @@ var ties = [...]string{same: "with", apart: "not with", before: "before", beside
 
 // ClueScreen is clue k, number n of a deck of deck, for night.
 func (c cast) ClueScreen(k clue, n, deck, night int, faces Portraits) ([]byte, error) {
+	if pixel.Draft.Load() {
+		return pixel.Animate(nil, nil, screenScale) // the placeholder, before anything is drawn
+	}
 	return c.clueCanvas(k, n, deck, night, faces).Screen(screenScale)
 }
 

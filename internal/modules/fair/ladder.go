@@ -94,6 +94,9 @@ var square = sync.OnceValue(func() image.Image {
 
 // LadderScreen is the ladder as a moving picture; tab is the night.
 func LadderScreen(sum [Stalls]int, tab string) ([]byte, error) {
+	if pixel.Draft.Load() {
+		return pixel.Animate(nil, nil, screenScale) // the placeholder, before anything is drawn
+	}
 	fs := ladderFrames(sum, tab)
 	return pixel.Animate(fs, slices.Repeat([]int{beat}, len(fs)), screenScale)
 }
