@@ -189,6 +189,10 @@ func (m *Module) openPrank(ctx context.Context, e *events.ComponentInteractionCr
 	if err != nil {
 		return err
 	}
+	// Said here, before the menu and the form, not after them.
+	if err := cooling(ctx, m.db, *e.GuildID(), e.User().ID, m.now()); err != nil {
+		return err
+	}
 	menu := discord.NewStringSelectMenu(fmt.Sprintf("%s:prankat:%d", id, at), "which team?")
 	for i, st := range stalls {
 		if i != at {
@@ -509,15 +513,29 @@ func (m *Module) mischiefEnd(ctx context.Context, s server) error {
 
 // addPrank keeps a prank, or tells why it can't be: user pulled one too
 // recently, or the victims have taken their fill this hour.
+// cooling is a Tell with a countdown when user pulled a prank less than
+// prankEvery ago.
+func cooling(ctx context.Context, db DB, guild, user snowflake.ID, now time.Time) error {
+	var last *time.Time
+	if err := db.QueryRow(ctx, `select max(at) from fair_prank where guild_id = $1 and user_id = $2`, int64(guild), int64(user)).Scan(&last); err != nil {
+		return err
+	}
+	if last != nil && now.Before(last.Add(prankEvery)) {
+		return core.Tell(fmt.Sprintf("you pulled one not long ago. your next prank is ready <t:%d:R>", last.Add(prankEvery).Unix()))
+	}
+	return nil
+}
+
 func addPrank(ctx context.Context, db DB, guild snowflake.ID, from int, user snowflake.ID, to, kind int, note string, now time.Time) (int64, error) {
-	var mine, taken int
-	if err := db.QueryRow(ctx, `select count(*) filter (where user_id = $2 and at > $3), count(*) filter (where to_stall = $4 and at > $5)
-		from fair_prank where guild_id = $1`, int64(guild), int64(user), now.Add(-prankEvery), to, now.Add(-time.Hour)).Scan(&mine, &taken); err != nil {
+	if err := cooling(ctx, db, guild, user, now); err != nil {
+		return 0, err
+	}
+	var taken int
+	if err := db.QueryRow(ctx, `select count(*) from fair_prank where guild_id = $1 and to_stall = $2 and at > $3`,
+		int64(guild), to, now.Add(-time.Hour)).Scan(&taken); err != nil {
 		return 0, err
 	}
 	switch {
-	case mine > 0:
-		return 0, core.Tell("you pulled one not long ago. you can pull another two hours after it")
 	case taken >= prankCap:
 		return 0, core.Tell(fmt.Sprintf("%s stall is already a mess. try again later", theirs(to)))
 	}
