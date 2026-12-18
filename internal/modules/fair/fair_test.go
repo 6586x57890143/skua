@@ -124,6 +124,15 @@ func (f *fake) GetGuildChannels(snowflake.ID, ...rest.RequestOpt) ([]discord.Gui
 	return f.channels, nil
 }
 
+// CreateRole makes a role, given an id after every other.
+func (f *fake) CreateRole(_ snowflake.ID, c discord.RoleCreate, _ ...rest.RequestOpt) (*discord.Role, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := discord.Role{ID: snowflake.ID(900 + len(f.roles)), Name: c.Name, Color: c.Color}
+	f.roles = append(f.roles, r)
+	return &r, nil
+}
+
 func (f *fake) AddMemberRole(_, user, role snowflake.ID, _ ...rest.RequestOpt) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

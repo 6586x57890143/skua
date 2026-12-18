@@ -492,6 +492,6 @@ func controls(s server) []discord.ContainerSubComponent {
 		discord.NewActionRow(roles),
 		pick("channel", "the fair channel: the ladder and the results", s.channel, text...),
 		pick("calls", "where the server hears of it", s.calls, text...),
-		discord.NewActionRow(discord.NewSecondaryButton(label, id+":check")),
+		discord.NewActionRow(discord.NewSecondaryButton(label, id+":check"), discord.NewSecondaryButton("prize codes", id+":codes")),
 	}
 }

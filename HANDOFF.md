@@ -18,6 +18,7 @@ Written 2026-10-02. Read this with `CLAUDE.md` and `SPEC.md`.
 | `feat/fair-pay` | Milestone 18, PR 3: charter v8 (`FairNight`, `FairMatch`), `pp.PayFair` with ledger reason `fair`, the fair's nightly pay and receipts. Builds on PR 2. The match itself is PR 5. |
 | `feat/fair-snow` | Milestone 18, PR 4: the snow and the truce, the bells, migration 064. Builds on PR 3. Powers, envoys, liars, forgeries and the split case are PR 5; the finale PR 6. |
 | `feat/fair-powers` | Milestone 18, PR 5: nights 6 to 10. Powers, envoys, the lying witness, forgeries, the split case, migration 065. Builds on PR 4. Christmas night's presents and the window are cut to a PR after the finale (the plan's first cut); the snowglobes see one drawn rival, not one they pick. |
+| `feat/fair-finale` | Milestone 18, PR 6: new year's. The tenth stall's lock, the seven midnights, the end (film, secret, winners), `pp.MatchFair`, the winners' livery and prize codes, migration 066. Builds on PR 5. The film shows every other night to stay under Discord's size; lock and film art are stand-ins. Next: Christmas night's presents and the window. |
 | `feat/notify` | Milestone 8, `/notify`: creator alerts for youtube, x, tiktok, twitch and kick. Not yet run against Discord. |
 
 ## What M0 did
