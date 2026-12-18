@@ -87,6 +87,10 @@ func TestPranks(t *testing.T) {
 	if said, err := fx.pull(t, 10, 1, 1, ""); err == nil && !strings.Contains(said, "not long ago") {
 		t.Fatal("two pranks in two hours", said, err)
 	}
+	// The button says when, before any menu.
+	if _, err := fx.act(t, 10, "fair:prank"); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("your next prank is ready <t:%d:R>", fx.clock.Add(prankEvery).Unix())) {
+		t.Fatal("the button didn't say when", err)
+	}
 	// Six an hour at most on one team.
 	for u := snowflake.ID(11); u < 16; u++ {
 		if said, err := fx.pull(t, u, 1, int(u)%len(pranks), ""); err != nil || !strings.Contains(said, "have been pranked") {
