@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/disgoorg/disgo/discord"
@@ -266,9 +267,15 @@ func (m *Module) askCodes(e *events.ComponentInteractionCreate) error {
 	return e.Modal(discord.ModalCreate{
 		CustomID: id + ":codes",
 		Title:    "the fair's prize codes",
-		Components: []discord.LayoutComponent{discord.NewLabel("one per line. they're drawn among the winners", discord.TextInputComponent{
-			CustomID: "codes", Style: discord.TextInputStyleParagraph, Required: true, MaxLength: 4000,
-		})},
+		Components: []discord.LayoutComponent{
+			discord.NewLabel("the codes, one per line", discord.TextInputComponent{
+				CustomID: "codes", Style: discord.TextInputStyleParagraph, Required: true, MaxLength: 4000,
+			}),
+			discord.NewLabel("which night they're for, 1 to 10", discord.TextInputComponent{
+				CustomID: "night", Style: discord.TextInputStyleShort, MaxLength: 2,
+				Placeholder: "leave empty for new year's morning",
+			}).WithDescription("a night's codes go to its top team when it's paid. any left over go to the winners on new year's morning"),
+		},
 	})
 }
 
@@ -277,13 +284,21 @@ func (m *Module) loadCodes(ctx context.Context, e *events.ModalSubmitInteraction
 	if m.Admin == nil || !m.Admin(e) {
 		return core.Tell("only this server's admins can add prize codes")
 	}
+	night := 0
+	if t := strings.TrimSpace(e.Data.Text("night")); t != "" {
+		n, err := strconv.Atoi(t)
+		if err != nil || n < 1 || n > Nights {
+			return core.Tell("the night is a number from 1 to 10, or empty for new year's morning")
+		}
+		night = n
+	}
 	n := 0
 	for line := range strings.Lines(e.Data.Text("codes")) {
 		code := strings.TrimSpace(line)
 		if code == "" || len(code) > 200 {
 			continue
 		}
-		added, err := addCode(ctx, m.db, *e.GuildID(), code)
+		added, err := addCode(ctx, m.db, *e.GuildID(), code, night)
 		if err != nil {
 			return err
 		}
@@ -291,11 +306,15 @@ func (m *Module) loadCodes(ctx context.Context, e *events.ModalSubmitInteraction
 			n++
 		}
 	}
-	all, err := countCodes(ctx, m.db, *e.GuildID())
+	all, err := countCodes(ctx, m.db, *e.GuildID(), night)
 	if err != nil {
 		return err
 	}
-	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ %s added, %d in total. they're drawn among the winners on new year's morning", plural(n, "code", "codes"), all),
+	when := "new year's morning, drawn among the winners"
+	if night > 0 {
+		when = fmt.Sprintf("night %d, drawn among its top team when it's paid", night)
+	}
+	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ %s added, %d in total for %s", plural(n, "code", "codes"), all, when),
 		Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }
 
@@ -409,14 +428,14 @@ func saveLivery(ctx context.Context, db DB, guild, role snowflake.ID) error {
 	return err
 }
 
-func addCode(ctx context.Context, db DB, guild snowflake.ID, code string) (bool, error) {
-	tag, err := db.Exec(ctx, `insert into fair_code (guild_id, code) values ($1, $2) on conflict do nothing`, int64(guild), code)
+func addCode(ctx context.Context, db DB, guild snowflake.ID, code string, night int) (bool, error) {
+	tag, err := db.Exec(ctx, `insert into fair_code (guild_id, code, night) values ($1, $2, $3) on conflict do nothing`, int64(guild), code, night)
 	return tag.RowsAffected() == 1, err
 }
 
-func countCodes(ctx context.Context, db DB, guild snowflake.ID) (int, error) {
+func countCodes(ctx context.Context, db DB, guild snowflake.ID, night int) (int, error) {
 	var n int
-	err := db.QueryRow(ctx, `select count(*) from fair_code where guild_id = $1`, int64(guild)).Scan(&n)
+	err := db.QueryRow(ctx, `select count(*) from fair_code where guild_id = $1 and night = $2`, int64(guild), night).Scan(&n)
 	return n, err
 }
 
