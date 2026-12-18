@@ -116,7 +116,13 @@ func (m *Module) newYear(ctx context.Context, s server, now time.Time) {
 	}
 	m.step(ctx, s.id, "morning", func() error { return m.morning(ctx, s) })
 	if s = m.server(s.id); len(s.won) == 0 {
-		return // the morning failed; the rest wait for it
+		// Another skua may have said the morning: what it saved counts.
+		won, err := loadWon(ctx, m.db, s.id)
+		if err != nil || len(won) == 0 {
+			return // the morning isn't said yet; the rest wait for it
+		}
+		m.change(s.id, false, func(s *server) { s.won = won })
+		s.won = won
 	}
 	if m.Match != nil {
 		m.step(ctx, s.id, "match", func() error { return m.match(ctx, s) })

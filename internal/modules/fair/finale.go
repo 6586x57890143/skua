@@ -71,10 +71,6 @@ func (m *Module) morning(ctx context.Context, s server) error {
 		return err
 	}
 	won := winners(sum)
-	if err := saveWon(ctx, m.db, s.id, won); err != nil {
-		return err
-	}
-	m.change(s.id, false, func(s *server) { s.won = won })
 	film, err := FilmScreen(byNight, sum, won)
 	if err != nil {
 		return err
@@ -91,6 +87,12 @@ func (m *Module) morning(ctx context.Context, s server) error {
 	if err := m.sendFile(ctx, s.id, s.channel, brand.Card(brand.ColorOK, Name, "new year's morning", body, gallery), discord.NewFile(name, alt, bytes.NewReader(film))); err != nil {
 		return err
 	}
+	// Who won is kept once it's been said: the match, the livery and the
+	// codes wait on it.
+	if err := saveWon(ctx, m.db, s.id, won); err != nil {
+		return err
+	}
+	m.change(s.id, false, func(s *server) { s.won = won })
 	if s.calls != 0 && s.calls != s.channel {
 		if err := m.send(ctx, s.id, s.calls, brand.Card(brand.ColorOK, Name, "the midwinter fair", fmt.Sprintf("%s won the midwinter fair. the film of it is in <#%s>", stallNames(won), s.channel))); err != nil {
 			m.log.Warn("fair: telling the server", "guild", s.id, "err", err)
@@ -219,9 +221,14 @@ func (m *Module) drawCodes(ctx context.Context, s server) error {
 	if err != nil {
 		return err
 	}
+	held, err := codeHolders(ctx, m.db, s.id)
+	if err != nil {
+		return err
+	}
+	// Whoever holds one already was drawn on a try that failed partway.
 	var who []snowflake.ID
 	for u, p := range placed {
-		if !p.out && !p.gone && !top[u] && slices.Contains(s.won, p.stall) && played[u] >= codesFrom {
+		if !p.out && !p.gone && !top[u] && !held[u] && slices.Contains(s.won, p.stall) && played[u] >= codesFrom {
 			who = append(who, u)
 		}
 	}
@@ -234,7 +241,7 @@ func (m *Module) drawCodes(ctx context.Context, s server) error {
 			return err
 		}
 	}
-	if n == 0 {
+	if n += len(held); n == 0 {
 		return nil
 	}
 	row := discord.NewActionRow(discord.NewPrimaryButton("is one mine?", id+":prize"))
@@ -418,6 +425,31 @@ func freeCodes(ctx context.Context, db DB, guild snowflake.ID) ([]int64, error) 
 func giveCode(ctx context.Context, db DB, code int64, user snowflake.ID) error {
 	_, err := db.Exec(ctx, `update fair_code set user_id = $2 where id = $1 and user_id = 0`, code, int64(user))
 	return err
+}
+
+// codeHolders is who has been given a code.
+func codeHolders(ctx context.Context, db DB, guild snowflake.ID) (map[snowflake.ID]bool, error) {
+	rows, err := db.Query(ctx, `select distinct user_id from fair_code where guild_id = $1 and user_id <> 0`, int64(guild))
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	out := map[snowflake.ID]bool{}
+	for _, u := range ids {
+		out[snowflake.ID(u)] = true
+	}
+	return out, err
+}
+
+// loadWon is who won, as saved.
+func loadWon(ctx context.Context, db DB, guild snowflake.ID) ([]int, error) {
+	var won []int16
+	err := db.QueryRow(ctx, `select won from fair_guild where guild_id = $1`, int64(guild)).Scan(&won)
+	out := make([]int, len(won))
+	for i, w := range won {
+		out[i] = int(w)
+	}
+	return out, err
 }
 
 func codesOf(ctx context.Context, db DB, guild, user snowflake.ID) ([]string, error) {

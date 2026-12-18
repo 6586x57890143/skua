@@ -26,6 +26,11 @@ func (m *Module) MatchFair(ctx context.Context, guild snowflake.ID, fair int64, 
 	if done, err = m.matched(ctx, guild, fair); err != nil || done {
 		return nil, done, err
 	}
+	// Written first, so what the fair paid is read from the ledger alone
+	// and nothing is counted twice.
+	if _, err := m.st.flush(ctx, m.db); err != nil {
+		return nil, false, err
+	}
 	fairPaid, err := m.fairPaidOut(ctx, guild, fair)
 	if err != nil {
 		return nil, false, err
@@ -98,21 +103,10 @@ func (m *Module) matched(ctx context.Context, guild snowflake.ID, fair int64) (b
 	return on, err
 }
 
-// fairPaidOut is what fair paid into purses in guild, in hundredths.
+// fairPaidOut is what fair paid into purses in guild, in hundredths, as
+// the ledger has it: flush first.
 func (m *Module) fairPaidOut(ctx context.Context, guild snowflake.ID, fair int64) (int64, error) {
-	s := m.st.server(guild)
-	s.mu.Lock()
-	var sum int64
-	for _, e := range s.pending {
-		if e.user != 0 && e.reason == reasonFair && len(e.inputs) > 0 && e.inputs[0] == fair {
-			sum += e.delta
-		}
-	}
-	s.mu.Unlock()
-	if m.db == nil {
-		return sum, nil
-	}
 	var written int64
 	err := queryOne(ctx, m.db, `select coalesce(sum(delta), 0)::bigint from pp_ledger where guild_id = $1 and user_id <> 0 and reason = 'fair' and inputs[1] = $2`, []any{int64(guild), fair}, &written)
-	return sum + written, err
+	return written, err
 }

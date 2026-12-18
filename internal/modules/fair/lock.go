@@ -31,6 +31,9 @@ import (
 const (
 	lockCost = 5
 	kindLock = "lock"
+	kindLockMiss = "lockmiss"
+	// lockTries is the most wrong tries a stall has at the lock.
+	lockTries = 6
 )
 
 // lockLights is what the first three stalls to open it win.
@@ -235,37 +238,55 @@ func (m *Module) tryLock(ctx context.Context, e *events.ComponentInteractionCrea
 		return err
 	}
 	right := slices.Equal(p[:], combination(s.secret))
+	// The prize is keyed, so a press after one whose prize failed to land
+	// pays it, and a stall that has opened the lock is told so.
+	prize := func(in int) error {
+		if in > len(lockLights) {
+			return nil
+		}
+		_, err := award(ctx, m.db, guild, light{night: finale, stall: at, user: user, kind: kindLock, lights: lockLights[in-1], note: "the tenth stall", key: fmt.Sprintf("lock:%d", at)}, math.MaxInt32)
+		return err
+	}
 	m.signing.Lock()
 	in, err := lockPlace(ctx, m.db, guild, at)
-	if err == nil && in == 0 && right {
+	missed := 0
+	switch {
+	case err != nil:
+	case in > 0:
+		if err = prize(in); err == nil {
+			err = core.Tell("your stall has opened it already")
+		}
+	case right:
 		in, err = openLock(ctx, m.db, guild, at, user)
-	} else if err == nil && in > 0 {
-		err = core.Tell("your stall has opened it already")
+	default:
+		// A wrong try is paid for in the lock, and a stall has only so
+		// many, so nobody can run their own stall's lights down.
+		if missed, err = lockMisses(ctx, m.db, guild, at); err == nil && missed >= lockTries {
+			err = core.Tell(fmt.Sprintf("your stall has had its %d wrong tries. the lock won't take another", lockTries))
+		} else if err == nil {
+			_, err = award(ctx, m.db, guild, light{night: finale, stall: at, user: user, kind: kindLockMiss, lights: -lockCost, note: "a wrong try at the lock", key: fmt.Sprintf("lockmiss:%d:%d", at, missed+1)}, math.MaxInt32)
+		}
 	}
 	m.signing.Unlock()
 	if err != nil {
 		return err
 	}
 	if !right {
-		if _, err := award(ctx, m.db, guild, light{night: finale, stall: at, user: user, kind: kindLock, lights: -lockCost, note: "a wrong try at the lock", key: "lockmiss:" + e.ID().String()}, math.MaxInt32); err != nil {
-			return err
-		}
 		m.redraw(guild)
 		if ch := s.teams[at].channel; ch != 0 {
 			if err := m.send(ctx, guild, ch, brand.Card(brand.ColorWarn, Name, "the lock", fmt.Sprintf("<@%s> tried the lock, and it didn't open. %d lights", user, -lockCost))); err != nil {
 				m.log.Warn("fair: posting a try", "guild", guild, "err", err)
 			}
 		}
-		return e.UpdateMessage(discord.NewMessageUpdateV2(brand.Card(brand.ColorWarn, Name, "the lock", fmt.Sprintf("it didn't open. that cost your stall %d lights", lockCost))))
+		return e.UpdateMessage(discord.NewMessageUpdateV2(brand.Card(brand.ColorWarn, Name, "the lock", fmt.Sprintf("it didn't open. that cost your stall %d lights, and it has %d wrong tries left", lockCost, lockTries-missed-1))))
 	}
 	body := fmt.Sprintf("the **%s** opened the tenth stall, %s in", stalls[at].name, ordinal(in))
 	if in <= len(lockLights) {
-		n := lockLights[in-1]
-		if _, err := award(ctx, m.db, guild, light{night: finale, stall: at, user: user, kind: kindLock, lights: n, note: "the tenth stall", key: fmt.Sprintf("lock:%d", at)}, math.MaxInt32); err != nil {
+		if err := prize(in); err != nil {
 			return err
 		}
 		m.redraw(guild)
-		body += ": " + lit(n)
+		body += ": " + lit(lockLights[in-1])
 	}
 	if err := m.send(ctx, guild, s.channel, brand.Card(brand.ColorOK, Name, "the tenth stall", body)); err != nil {
 		m.log.Warn("fair: posting the lock", "guild", guild, "err", err)
@@ -282,6 +303,13 @@ func solvedNights(ctx context.Context, db DB, guild snowflake.ID, stall int) ([]
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[int])
+}
+
+// lockMisses is how many wrong tries stall has had.
+func lockMisses(ctx context.Context, db DB, guild snowflake.ID, stall int) (int, error) {
+	var n int
+	err := db.QueryRow(ctx, `select count(*) from fair_light where guild_id = $1 and night = $2 and stall = $3 and kind = $4`, int64(guild), finale, stall, kindLockMiss).Scan(&n)
+	return n, err
 }
 
 // lockPlace is the place stall opened the lock in, 0 for not yet.

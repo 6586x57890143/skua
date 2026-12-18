@@ -3,6 +3,8 @@ package fair
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -166,7 +168,7 @@ func TestNewYear(t *testing.T) {
 	wrong = right
 	wrong[0], wrong[1] = wrong[1], wrong[0]
 	before, _ := totals(ctx, fx.db, guildID)
-	if said, err := fx.act(t, 20, "fair:lockgo:"+wrong.String()); err != nil || !strings.Contains(said, "didn't open") {
+	if said, err := fx.act(t, 20, "fair:lockgo:"+wrong.String()); err != nil || !strings.Contains(said, fmt.Sprintf("it has %d wrong tries left", lockTries-1)) {
 		t.Fatal(said, err)
 	}
 	if said, err := fx.act(t, 10, "fair:lockgo:"+right.String()); err != nil || !strings.Contains(said, "✓ it opens") {
@@ -214,12 +216,24 @@ func TestNewYear(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The end.
+	// The end. A draw that failed partway gave 10 a code already.
 	if _, err := fx.act(t, 10, "fair:lock"); err != nil {
 		t.Fatal(err)
 	}
+	free, _ := freeCodes(ctx, fx.db, guildID)
+	if err := giveCode(ctx, fx.db, free[0], 10); err != nil {
+		t.Fatal(err)
+	}
+	// The morning's post fails: nothing after it goes ahead.
+	fx.r.failPost = answer(http.StatusBadRequest)
 	fx.clock = s.ends().Add(time.Minute)
 	fx.keep()
+	if shares != nil || len(fx.m.server(guildID).won) != 0 {
+		t.Fatal("went on past a morning that wasn't said")
+	}
+	fx.r.failPost = nil
+	fx.later(retryEvery)
+	fx.later(tick)
 	got := text(fx.r.posts[fairCh])
 	if !strings.Contains(got, "new year's morning") || !strings.Contains(got, hex.EncodeToString(s.secret)) || !strings.Contains(got, "the **candy canes** won it") {
 		t.Fatal(got)
@@ -246,6 +260,11 @@ func TestNewYear(t *testing.T) {
 	}
 	if !strings.Contains(got, "2 prize codes were drawn among the **candy canes**") {
 		t.Fatal(got)
+	}
+	for _, u := range []snowflake.ID{10, 11} {
+		if codes, _ := codesOf(ctx, fx.db, guildID, u); len(codes) != 1 {
+			t.Fatal(u, "holds", codes)
+		}
 	}
 	for u, want := range map[snowflake.ID]string{10: "one of the prize codes is yours", 11: "one of the prize codes is yours", 12: "none of them", 20: "none of them"} {
 		if said, err := fx.act(t, u, "fair:prize"); err != nil || !strings.Contains(said, want) {
