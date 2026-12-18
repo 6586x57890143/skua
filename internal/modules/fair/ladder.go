@@ -329,7 +329,8 @@ func mix(a, b uint32, by float64) uint32 {
 	return ch(16) | ch(8) | ch(0)
 }
 
-// hanging is a ladder as it was last put up: the night on it and when.
+// hanging is a ladder as it was last put up: the night and the bells on
+// it, and when.
 type hanging struct {
 	tab string
 	at  time.Time
@@ -357,8 +358,61 @@ func (m *Module) ladderCard(ctx context.Context, s server, tab string) (discord.
 	alt := "the pot square in the snow with its nine stalls: " + strings.Join(say, ", ")
 	const name = "ladder.webp"
 	pics := discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
-	return brand.Card(brand.ColorNotice, Name, "the ladder", "-# every stall by its lights", pics, mineRow(discord.NewSecondaryButton)),
+	news, _ := s.news(m.now())
+	if top := standings(sum)[0]; top.lights > 0 && !s.over(m.now()) {
+		news += fmt.Sprintf("\n**leading** the %s, %d lights", stalls[top.stall].name, top.lights)
+	}
+	row := discord.NewActionRow(discord.NewPrimaryButton("my stall", id+":mine"), discord.NewSecondaryButton("how it works", id+":rules"))
+	return brand.Card(brand.ColorNotice, Name, "the midwinter fair", news, pics, row),
 		discord.NewFile(name, alt, bytes.NewReader(pic)), nil
+}
+
+// nightSays is what each night holds, as the fair's card tells it.
+var nightSays = [finale + 1]string{
+	1:          "the longest night. an easy case, to learn how it goes",
+	2:          "the full case: who, where, with what and when",
+	snowFrom:   "the snow opens: throw, build walls or send gifts",
+	truce:      "the truce. gifts count double, and whoever throws is named",
+	christmas:  "christmas night. open your present and dress your stall's window",
+	6:          "every stall's power wakes, and envoys carry notes between them",
+	liarNight:  "one witness in every case is lying",
+	forgeFrom:  "forgeries: a stall can slip a false clue into a rival's case",
+	splitNight: "the split case. stalls work in threes, each holding a third",
+	Nights:     "everything at once",
+	finale:     "new year's eve. the tenth stall, and seven midnights",
+}
+
+// news is the fair's card's lines at now: what's on, when it closes, and
+// when the bells ring next; and that ring's start, or zero, so the card is
+// drawn again when it changes.
+func (s server) news(now time.Time) (string, time.Time) {
+	n := s.night(now)
+	switch {
+	case s.over(now):
+		if len(s.won) > 0 {
+			return "the fair is over. " + stallNames(s.won) + " won it", time.Time{}
+		}
+		return "the fair is over", time.Time{}
+	case n == 0:
+		return fmt.Sprintf("**opens** <t:%d:R>\n-# press my stall to see which stall is yours", s.opens.Unix()), time.Time{}
+	case n <= Nights && !now.Before(s.closesAt(n)):
+		return fmt.Sprintf("night %d is closed and counted\n**night %d opens** <t:%d:R>", n, n+1, s.opensAt(n+1).Unix()), time.Time{}
+	}
+	head := fmt.Sprintf("**night %d of %d** %s\n**closes** <t:%d:R>", n, Nights, nightSays[n], s.closesAt(n).Unix())
+	if n == finale {
+		head = fmt.Sprintf("**%s**\n**ends** <t:%d:R>", nightSays[n], s.ends().Unix())
+	}
+	at, long, _ := rounds(n)
+	for _, d := range at {
+		start := s.opensAt(n).Add(d)
+		switch {
+		case now.Before(start):
+			return head + fmt.Sprintf("\n**bells** <t:%d:t>, <t:%d:R>", start.Unix(), start.Unix()), start
+		case now.Before(start.Add(long)):
+			return head + fmt.Sprintf("\n**bells** ringing now, until <t:%d:t>", start.Add(long).Unix()), start
+		}
+	}
+	return head, time.Time{}
 }
 
 // ladder is /fair ladder.
@@ -384,16 +438,19 @@ func (m *Module) ladder(ctx context.Context, e *events.ApplicationCommandInterac
 func (m *Module) hang(ctx context.Context, guild snowflake.ID) error {
 	s, now := m.server(guild), m.now()
 	tab := s.when(now)
+	// The card says when the bells ring next, so a ring's turn is a change.
+	_, ring := s.news(now)
+	face := fmt.Sprint(tab, ring.Unix())
 	m.mu.Lock()
 	was, up := m.hung[guild]
-	if m.rest == nil || s.channel == 0 || up && (now.Sub(was.at) < ladderEvery || !m.stale[guild] && was.tab == tab) {
+	if m.rest == nil || s.channel == 0 || up && (now.Sub(was.at) < ladderEvery || !m.stale[guild] && was.tab == face) {
 		m.mu.Unlock()
 		return nil
 	}
 	r := m.rest
 	// Both before the lights are read and whatever comes of it: a light
 	// after this marks it stale again, and one that fails waits its turn.
-	m.stale[guild], m.hung[guild] = false, hanging{tab, now}
+	m.stale[guild], m.hung[guild] = false, hanging{face, now}
 	m.mu.Unlock()
 	err := m.post(ctx, r, s, tab)
 	if err != nil {

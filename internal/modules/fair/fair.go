@@ -218,6 +218,8 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 			return err
 		}
 		return e.CreateMessage(msg)
+	case "rules":
+		return e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "how it works", m.Help().About)))
 	case "clue":
 		return m.takeClue(ctx, e)
 	case "form":

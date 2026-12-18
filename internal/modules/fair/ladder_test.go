@@ -6,7 +6,9 @@ import (
 	"image/png"
 	"math/rand/v2"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/6586x57890143/skua/internal/pixel"
 )
@@ -73,6 +75,36 @@ func TestClueScreen(t *testing.T) {
 			if err := os.WriteFile(dir+"/clue_"+name+".png", p, 0o600); err != nil {
 				t.Fatal(err)
 			}
+		}
+	}
+}
+
+// The fair's card says what's on at every turn of the fair, and when the
+// bells ring next, so it's drawn again when a ring comes and goes.
+func TestNews(t *testing.T) {
+	s := server{opens: opening}
+	for _, c := range []struct {
+		at   time.Time
+		want string
+		ring bool
+	}{
+		{opening.Add(-time.Hour), "**opens** <t:", false},
+		{opening.Add(time.Hour), "**night 1 of 10** the longest night", true},
+		{opening.Add(bellAt[0] + time.Minute), "ringing now", true},
+		{opening.Add(bellAt[1] + time.Hour), "**closes** <t:", false},
+		{s.closesAt(1).Add(time.Minute), "**night 2 opens** <t:", false},
+		{s.opensAt(truce).Add(time.Hour), "the truce", true},
+		{s.opensAt(finale).Add(time.Hour), "**new year's eve. the tenth stall", true},
+		{s.ends().Add(time.Hour), "the fair is over", false},
+	} {
+		got, ring := s.news(c.at)
+		if !strings.Contains(got, c.want) || ring.IsZero() == c.ring {
+			t.Errorf("at %v: %q, ring %v", c.at, got, ring)
+		}
+	}
+	for n := 1; n <= finale; n++ {
+		if nightSays[n] == "" {
+			t.Error("night", n, "says nothing")
 		}
 	}
 }

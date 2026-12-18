@@ -754,7 +754,7 @@ func TestAward(t *testing.T) {
 	if said, err := fx.press(t, "mine", nil); err != nil || !strings.Contains(said, "<#200>") {
 		t.Fatal(said, err)
 	}
-	if said, err := fx.run(t, "ladder", nil); err != nil || !strings.Contains(said, "the ladder") {
+	if said, err := fx.run(t, "ladder", nil); err != nil || !strings.Contains(said, "· the midwinter fair") {
 		t.Fatal(said, err)
 	}
 }
@@ -790,7 +790,7 @@ func TestLadderIsKept(t *testing.T) {
 	fx.r.failEdit = answer(http.StatusNotFound)
 	fx.clock = opening // the night turned
 	fx.keep()
-	if n := strings.Count(text(fx.r.posts[fairCh]), "every stall by its lights"); n != 2 {
+	if n := strings.Count(text(fx.r.posts[fairCh]), "· the midwinter fair"); n != 2 {
 		t.Fatalf("%d ladders after the first was deleted", n)
 	}
 	if _, err := fx.pick(t, "channel", 8, callsCh); err != nil {
