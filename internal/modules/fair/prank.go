@@ -144,7 +144,7 @@ func (m *Module) openPrank(ctx context.Context, e *events.ComponentInteractionCr
 	if err != nil {
 		return err
 	}
-	menu := discord.NewStringSelectMenu(id+":prankat", "which team?")
+	menu := discord.NewStringSelectMenu(fmt.Sprintf("%s:prankat:%d", id, at), "which team?")
 	for i, st := range stalls {
 		if i != at {
 			menu = menu.AddOptions(discord.NewStringSelectMenuOption(st.name, strconv.Itoa(i)))
@@ -154,21 +154,21 @@ func (m *Module) openPrank(ctx context.Context, e *events.ComponentInteractionCr
 }
 
 // prankAt is the team picked: what to do to them.
-func (m *Module) prankAt(ctx context.Context, e *events.ComponentInteractionCreate) error {
+func (m *Module) prankAt(e *events.ComponentInteractionCreate, args []string) error {
 	vals := e.StringSelectMenuInteractionData().Values
-	if len(vals) != 1 {
+	if len(vals) != 1 || len(args) != 1 {
 		return errOld
 	}
 	to, err := strconv.Atoi(vals[0])
 	if err != nil || to < 0 || to >= Stalls {
 		return errOld
 	}
-	_, at, err := m.prankWho(ctx, *e.GuildID(), e.User().ID)
-	if err != nil {
-		return err
-	}
-	if to == at {
-		return core.Tell("you can't prank your own team")
+	// A modal has to open within Discord's three seconds and can't wait, so
+	// nothing is read here: the team it previews comes from the menu, and
+	// sending checks everything again.
+	at, err := strconv.Atoi(args[0])
+	if err != nil || at < 0 || at >= Stalls || to == at {
+		return errOld
 	}
 	var opts []discord.StringSelectMenuOption
 	for i, p := range pranks {

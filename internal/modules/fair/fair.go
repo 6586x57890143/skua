@@ -220,7 +220,7 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 	case "prank":
 		return m.openPrank(ctx, e)
 	case "prankat":
-		return m.prankAt(ctx, e)
+		return m.prankAt(e, args)
 	case "prankby":
 		return m.prankBy(ctx, e, args)
 	case "clean":
