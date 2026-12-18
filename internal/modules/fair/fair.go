@@ -217,6 +217,14 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 	}
 	verb, args := parts[1], parts[2:]
 	switch verb {
+	case "prank":
+		return m.openPrank(ctx, e)
+	case "prankat":
+		return m.prankAt(ctx, e)
+	case "prankby":
+		return m.prankBy(ctx, e, args)
+	case "clean":
+		return m.cleanPrank(ctx, e, args)
 	case "join":
 		return m.join(ctx, e)
 	case "mine":

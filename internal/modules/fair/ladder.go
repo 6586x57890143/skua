@@ -362,6 +362,13 @@ func (m *Module) ladderCard(ctx context.Context, s server, tab string) (discord.
 	const name = "ladder.webp"
 	pics := discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
 	news, _ := s.news(m.now())
+	if s.mischiefOn(m.now()) {
+		t, err := loadMischief(ctx, m.db, s.id)
+		if err != nil {
+			return none, nil, err
+		}
+		news += t.line()
+	}
 	if top := standings(sum)[0]; top.lights > 0 && !s.over(m.now()) {
 		news += fmt.Sprintf("\n**leading** the %s with %d lights", stalls[top.stall].name, top.lights)
 	}
