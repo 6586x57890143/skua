@@ -65,10 +65,15 @@ func TestChristmas(t *testing.T) {
 	if _, err := fx.act(t, 10, "fair:dress"); err != nil {
 		t.Fatal(err)
 	}
-	for u, w := range map[snowflake.ID]string{10: "a lantern in the snow", 20: "the gate, and who waits there", 30: "a goose, darn it"} {
-		if said, err := fx.form(t, u, "fair:dress", map[string]string{"window": w}); err != nil || !strings.Contains(said, "✓ it's in the window") {
-			t.Fatal(u, said, err)
+	// In order, a moment apart: the moderators read the oldest first.
+	for _, d := range []struct {
+		u snowflake.ID
+		w string
+	}{{10, "a lantern in the snow"}, {20, "the gate, and who waits there"}, {30, "a goose, darn it"}} {
+		if said, err := fx.form(t, d.u, "fair:dress", map[string]string{"window": d.w}); err != nil || !strings.Contains(said, "✓ it's in the window") {
+			t.Fatal(d.u, said, err)
 		}
+		time.Sleep(2 * time.Millisecond)
 	}
 	if _, err := fx.form(t, 21, "fair:dress", map[string]string{"window": "something rude"}); err == nil {
 		t.Fatal("put a blocked window up")
