@@ -1,6 +1,7 @@
 package fair
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -29,7 +30,6 @@ const (
 	deedWindow  = "window"
 	deedVote    = "vote"
 	kindWindow  = "window"
-	// windowLong is the most a window says.
 	// windowLong is the most a window says: nine of them and the vote
 	// fit in one message.
 	windowLong = 300
@@ -80,8 +80,11 @@ func theme(secret []byte) string {
 	return themes[draw(secret, "theme", christmas, 0).IntN(len(themes))]
 }
 
-func present(secret []byte, user snowflake.ID) string {
-	return presents[draw(secret, "present:"+user.String(), christmas, 0).IntN(len(presents))]
+func present(secret []byte, user snowflake.ID) string { return presents[presentOf(secret, user)] }
+
+// presentOf is which of presents user's is.
+func presentOf(secret []byte, user snowflake.ID) int {
+	return draw(secret, "present:"+user.String(), christmas, 0).IntN(len(presents))
 }
 
 // dressBy is when the windows close to dressing, and showing when they go up.
@@ -129,8 +132,18 @@ func (m *Module) openPresent(ctx context.Context, e *events.ComponentInteraction
 		return err
 	}
 	m.hand(ctx, guild, christmas, at, user)
-	return e.CreateMessage(private(brand.Card(brand.ColorOK, Name, "your present",
-		"you open it: "+present(s.secret, user)+"\n-# dress your stall's window or vote for another's, and it's a hand for your stall")))
+	n := presentOf(s.secret, user)
+	pic, err := PresentScreen(n)
+	if err != nil {
+		return err
+	}
+	const name = "present.jpg"
+	alt := "your present: " + presents[n]
+	msg := private(brand.Card(brand.ColorOK, Name, "your present",
+		"you open it: "+presents[n]+"\n-# dress your stall's window or vote for another's, and it's a hand for your stall",
+		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})))
+	msg.Files = []*discord.File{discord.NewFile(name, alt, bytes.NewReader(pic))}
+	return e.CreateMessage(msg)
 }
 
 // dress is the dress the window button.
@@ -190,7 +203,11 @@ func (m *Module) dressed(ctx context.Context, e *events.ModalSubmitInteractionCr
 	}
 	m.hand(ctx, guild, christmas, at, user)
 	if ch := s.teams[at].channel; ch != 0 {
-		if err := m.send(ctx, guild, ch, brand.Card(brand.ColorNotice, Name, "the window", fmt.Sprintf("<@%s> dressed the window\n>>> %s", user, v.Text))); err != nil {
+		card, pic, err := windowCard(fmt.Sprintf("<@%s> dressed the window", user), v.Text)
+		if err == nil {
+			err = m.sendFile(ctx, guild, ch, card, pic)
+		}
+		if err != nil {
 			m.log.Warn("fair: telling a stall of its window", "guild", guild, "err", err)
 		}
 	}
@@ -319,19 +336,41 @@ func (m *Module) showWindows(ctx context.Context, s server) error {
 		return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorIdle, Name, "the windows", "too few stalls dressed a window tonight for a vote"))
 	}
 	var lines []string
+	var shots []discord.MediaGalleryItem
+	var files []*discord.File
 	menu := discord.NewStringSelectMenu(id+":vote", "vote for a window")
 	for i, w := range up {
 		lines = append(lines, fmt.Sprintf("**window %d**\n>>> %s", i+1, w.body))
 		menu = menu.AddOptions(discord.NewStringSelectMenuOption(fmt.Sprintf("window %d", i+1), strconv.Itoa(i+1)))
+		pic, err := WindowScreen(w.body)
+		if err != nil {
+			return err
+		}
+		name, alt := fmt.Sprintf("window%d.jpg", i+1), fmt.Sprintf("window %d: %s", i+1, w.body)
+		shots = append(shots, discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
+		files = append(files, discord.NewFile(name, alt, bytes.NewReader(pic)))
 	}
 	body := fmt.Sprintf("the stalls dressed their windows to **%s**. vote for the one you like best that isn't your stall's, until <t:%d:t>. a stall's vote is the window most of its members chose, and the three with the most stalls' votes win %d, %d and %d",
 		theme(s.secret), s.closesAt(christmas).Unix(), windowLights[0], windowLights[1], windowLights[2])
-	cards := []discord.ContainerSubComponent{}
+	cards := []discord.ContainerSubComponent{discord.NewMediaGallery(shots...)}
 	for part := range slices.Chunk(lines, 3) {
 		cards = append(cards, discord.NewTextDisplay(strings.Join(part, "\n")))
 	}
 	cards = append(cards, discord.NewActionRow(menu))
-	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, "the windows", body, cards...))
+	return m.sendFile(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, "the windows", body, cards...), files...)
+}
+
+// windowCard is a window as a card: who dressed it, and its picture with
+// what it says written in the frost.
+func windowCard(head, body string) (discord.ContainerComponent, *discord.File, error) {
+	pic, err := WindowScreen(body)
+	if err != nil {
+		return discord.ContainerComponent{}, nil, err
+	}
+	const name = "window.jpg"
+	alt := "the stall's window: " + body
+	return brand.Card(brand.ColorNotice, Name, "the window", head+"\n>>> "+body,
+		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})), discord.NewFile(name, alt, bytes.NewReader(pic)), nil
 }
 
 // vote is the window select.

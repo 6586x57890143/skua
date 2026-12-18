@@ -172,11 +172,15 @@ func (f flight) BellScreen(tab string) ([]byte, error) {
 
 func (f flight) frames(tab string) []*pixel.Canvas {
 	base := pixel.New(screenW, screenH)
-	base.Picture(square(), image.Point{}, 1)
-	for i := range Stalls {
-		drawStall(base, at(i), stalls[i], 0)
+	if f.fireworks { // new year's: the square lit for it, spire and all
+		base.Picture(finaleArt(), image.Point{}, 1)
+	} else {
+		base.Picture(square(), image.Point{}, 1)
+		for i := range Stalls {
+			drawStall(base, at(i), stalls[i], 0)
+		}
+		drawShutter(base, shutter)
 	}
-	drawShutter(base, shutter)
 	base.Window(image.Rect(0, sceneH, screenW, screenH))
 	asks := question(0)
 	if f.fireworks {

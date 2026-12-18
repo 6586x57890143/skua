@@ -299,12 +299,16 @@ func (m *Module) loadCodes(ctx context.Context, e *events.ModalSubmitInteraction
 		Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }
 
-// FilmScreen is the fair as a film: the square at every other night's
+// FilmScreen is the fair as a film: the square lit for new year's, then
+// the square at every other night's
 // close, lit as the stalls stood then, and then the end, with the winners'
 // ribbons.
 func FilmScreen(byNight [][Stalls]int, sum [Stalls]int, won []int) ([]byte, error) {
-	var fs []*pixel.Canvas
-	var beats []int
+	// It opens on the square lit for new year's.
+	open := pixel.New(screenW, screenH)
+	open.Picture(finaleArt(), image.Point{}, 1)
+	open.Tab(image.Rect(4, 2, 140, 40), "midwinter fair")
+	fs, beats := []*pixel.Canvas{open}, []int{2500}
 	most := max(slices.Max(sum[:]), 1)
 	for n, stood := range byNight {
 		if n%2 == 0 {

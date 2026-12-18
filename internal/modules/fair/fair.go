@@ -496,8 +496,8 @@ func (m *Module) send(ctx context.Context, guild, channel snowflake.ID, card dis
 	return err
 }
 
-// sendFile posts one card with its picture through the guard.
-func (m *Module) sendFile(ctx context.Context, guild, channel snowflake.ID, card discord.ContainerComponent, f *discord.File) error {
+// sendFile posts one card with its pictures through the guard.
+func (m *Module) sendFile(ctx context.Context, guild, channel snowflake.ID, card discord.ContainerComponent, f ...*discord.File) error {
 	r, _ := m.client()
 	if r == nil {
 		return errors.New("fair: not up yet")
@@ -505,7 +505,7 @@ func (m *Module) sendFile(ctx context.Context, guild, channel snowflake.ID, card
 	if err := m.guard.Allow(guild, guard.MessageSend); err != nil {
 		return err
 	}
-	_, err := r.CreateMessage(channel, public(card, f), rest.WithCtx(ctx))
+	_, err := r.CreateMessage(channel, public(card, f...), rest.WithCtx(ctx))
 	m.guard.Done(guild, err)
 	return err
 }
