@@ -78,6 +78,9 @@ func TestPranks(t *testing.T) {
 	if !strings.Contains(theirs, "pranked by the candy canes") || !strings.Contains(theirs, "the candy canes buried your gumdrop roof under a mountain of half-licked candy canes") || !strings.Contains(theirs, "more arrive") || !strings.Contains(theirs, "`nice 'stall'`") || strings.Contains(theirs, "<@10>") {
 		t.Fatal("the victims saw", theirs)
 	}
+	if got := fx.r.posts[channelOf(1)]; len(got[len(got)-1].Files) != 1 || got[len(got)-1].Files[0].Name != prankPic {
+		t.Fatal("the victims got no picture")
+	}
 	if !strings.Contains(ours, "someone from your team buried the gingerbread's gumdrop roof under a mountain of half-licked candy canes") {
 		t.Fatal("the pranksters saw", ours)
 	}
