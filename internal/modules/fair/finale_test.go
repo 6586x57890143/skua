@@ -137,7 +137,7 @@ func TestNewYear(t *testing.T) {
 		}
 	}
 
-	if _, err := fx.act(t, 10, "fair:lock"); err == nil || !strings.Contains(err.Error(), "last night closes") {
+	if _, err := fx.act(t, 10, "fair:lock"); err == nil || !strings.Contains(err.Error(), "last night ends") {
 		t.Fatal("the lock before it opened", err)
 	}
 	fx.clock = s.lockOpens().Add(time.Minute)
@@ -168,20 +168,20 @@ func TestNewYear(t *testing.T) {
 	wrong = right
 	wrong[0], wrong[1] = wrong[1], wrong[0]
 	before, _ := totals(ctx, fx.db, guildID)
-	if said, err := fx.act(t, 20, "fair:lockgo:"+wrong.String()); err != nil || !strings.Contains(said, fmt.Sprintf("it has %d wrong tries left", lockTries-1)) {
+	if said, err := fx.act(t, 20, "fair:lockgo:"+wrong.String()); err != nil || !strings.Contains(said, fmt.Sprintf("you have %d tries left", lockTries-1)) {
 		t.Fatal(said, err)
 	}
 	if said, err := fx.act(t, 10, "fair:lockgo:"+right.String()); err != nil || !strings.Contains(said, "✓ it opens") {
 		t.Fatal(said, err)
 	}
-	if _, err := fx.act(t, 11, "fair:lockgo:"+right.String()); err == nil || !strings.Contains(err.Error(), "opened it already") {
+	if _, err := fx.act(t, 11, "fair:lockgo:"+right.String()); err == nil || !strings.Contains(err.Error(), "already opened it") {
 		t.Fatal("opened twice", err)
 	}
 	after, _ := totals(ctx, fx.db, guildID)
 	if after[1] != before[1]-lockCost || after[0] != before[0]+lockLights[0] {
 		t.Fatal(before, after)
 	}
-	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "the **candy canes** opened the tenth stall, 1st in: 50 lights") {
+	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "the **candy canes** opened the tenth stall, 1st to do it: 50 lights") {
 		t.Fatal(got)
 	}
 	if said, err := fx.act(t, 20, "fair:notes"); err != nil || !strings.Contains(said, "notes left") {
@@ -201,7 +201,7 @@ func TestNewYear(t *testing.T) {
 	}
 	fx.clock = start.Add(11 * time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "fireworks** burst over the spire") || !strings.Contains(got, "20 lights") {
+	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "fireworks**") || !strings.Contains(got, "20 lights") {
 		t.Fatal(got)
 	}
 
@@ -209,7 +209,7 @@ func TestNewYear(t *testing.T) {
 	if _, err := fx.form(t, 10, "fair:codes", map[string]string{"codes": "x"}); err == nil {
 		t.Fatal("a member loaded codes")
 	}
-	if said, err := fx.formAdmin(t, 99, "fair:codes", map[string]string{"codes": "AAAA-1\nBBBB-2\n\nAAAA-1\n"}); err != nil || !strings.Contains(said, "2 codes added, 2 in all") {
+	if said, err := fx.formAdmin(t, 99, "fair:codes", map[string]string{"codes": "AAAA-1\nBBBB-2\n\nAAAA-1\n"}); err != nil || !strings.Contains(said, "2 codes added, 2 in total") {
 		t.Fatal(said, err)
 	}
 	if _, err := fx.asAdmin(t, 99, "fair:codes"); err != nil {
@@ -235,7 +235,7 @@ func TestNewYear(t *testing.T) {
 	fx.later(retryEvery)
 	fx.later(tick)
 	got := text(fx.r.posts[fairCh])
-	if !strings.Contains(got, "new year's morning") || !strings.Contains(got, hex.EncodeToString(s.secret)) || !strings.Contains(got, "the **candy canes** won it") {
+	if !strings.Contains(got, "new year's morning") || !strings.Contains(got, hex.EncodeToString(s.secret)) || !strings.Contains(got, "the **candy canes** won") {
 		t.Fatal(got)
 	}
 	if !strings.Contains(text(fx.r.posts[callsCh]), "won the midwinter fair") {
@@ -266,12 +266,12 @@ func TestNewYear(t *testing.T) {
 			t.Fatal(u, "holds", codes)
 		}
 	}
-	for u, want := range map[snowflake.ID]string{10: "one of the prize codes is yours", 11: "one of the prize codes is yours", 12: "none of them", 20: "none of them"} {
+	for u, want := range map[snowflake.ID]string{10: "you won a prize code", 11: "you won a prize code", 12: "didn't win one", 20: "didn't win one"} {
 		if said, err := fx.act(t, u, "fair:prize"); err != nil || !strings.Contains(said, want) {
 			t.Fatal(u, said, err)
 		}
 	}
-	if _, err := fx.act(t, 10, "fair:lock"); err == nil || !strings.Contains(err.Error(), "shut") {
+	if _, err := fx.act(t, 10, "fair:lock"); err == nil || !strings.Contains(err.Error(), "closed again") {
 		t.Fatal("the lock after the fair", err)
 	}
 	// Nothing goes up twice, and a restart remembers who won.

@@ -208,8 +208,8 @@ func parcelCard(night int) (discord.ContainerComponent, *discord.File, error) {
 	}
 	const name = "parcel.jpg"
 	alt := "the presents a parcel might hold: " + itemNames()
-	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: a parcel", night),
-		fmt.Sprintf("a parcel is on your counter with three tags tied to it, and it holds one of these. each of you may read one tag, so it takes three of you to know what's inside. once all three are read, any of you who read one can open it: two tries, worth %d and then %d",
+	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's parcel", night),
+		fmt.Sprintf("your team has a parcel with three tags on it, and it holds one of the presents below. each of you can read only one tag, so it takes three of you to work out what's inside. once all three tags are read, anyone who read one can open it. you get two tries, worth %d and then %d lights",
 			boost(parcelLights[0], night), boost(parcelLights[1], night)),
 		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt}),
 		discord.NewActionRow(withEmoji(discord.NewPrimaryButton("read a tag", id+":tag"), "fair_parcel"))), discord.NewFile(name, alt, bytes.NewReader(pic)), nil
@@ -241,13 +241,13 @@ func (m *Module) readTag(ctx context.Context, e *events.ComponentInteractionCrea
 		return err
 	}
 	_, ts := parcelFor(s.secret, night, stall)
-	body := fmt.Sprintf("tag %d of 3 says:\n> %s\nthe other two are for two others at your stall to read. nobody reads more than one", k+1, ts[k])
+	body := fmt.Sprintf("tag %d of 3 says:\n> %s\nthe other two tags are for two of your teammates. nobody can read more than one", k+1, ts[k])
 	var more []discord.ContainerSubComponent
 	switch {
 	case solved:
-		body += "\n-# your stall has opened it already"
+		body += "\n-# your team already opened it"
 	case len(tries) >= parcelTries:
-		body += "\n-# your stall has had its two tries"
+		body += "\n-# your team has used both tries"
 	default:
 		more = append(more, discord.NewActionRow(openMenu(night)))
 	}
@@ -271,7 +271,7 @@ func (m *Module) readTag(ctx context.Context, e *events.ComponentInteractionCrea
 
 // openMenu is the menu that opens a parcel: what might be in it.
 func openMenu(night int) discord.StringSelectMenuComponent {
-	menu := discord.NewStringSelectMenu(fmt.Sprintf("%s:open:%d", id, night), "open it: what's inside?")
+	menu := discord.NewStringSelectMenu(fmt.Sprintf("%s:open:%d", id, night), "what's inside?")
 	for i, it := range items {
 		menu = menu.AddOptions(discord.NewStringSelectMenuOption(it.name, strconv.Itoa(i)))
 	}
@@ -285,7 +285,7 @@ func takeTag(ctx context.Context, db DB, guild snowflake.ID, night, stall int, u
 	err = db.QueryRow(ctx, `select tag, stall from fair_tag where guild_id = $1 and night = $2 and user_id = $3`, int64(guild), night, int64(user)).Scan(&k, &at)
 	switch {
 	case err == nil && at != stall:
-		return 0, false, core.Tell("you read a tag at the " + stalls[at].name + " tonight, and that's your one")
+		return 0, false, core.Tell("you already read a tag for the " + stalls[at].name + " tonight, and you only get one")
 	case err == nil:
 		return k, false, nil
 	case !errors.Is(err, pgx.ErrNoRows):
@@ -350,9 +350,9 @@ func (m *Module) openParcel(ctx context.Context, e *events.ComponentInteractionC
 	case err != nil:
 		return err
 	case !mine:
-		return core.Tell("read a tag first: whoever opens the parcel has read one")
+		return core.Tell("read a tag first. only someone who read a tag can open the parcel")
 	case read < 3:
-		return core.Tell(fmt.Sprintf("%d of the 3 tags have been read. it opens once all three have", read))
+		return core.Tell(fmt.Sprintf("%d of the 3 tags have been read. it opens once all three are read", read))
 	}
 	in, _ := parcelFor(s.secret, night, stall)
 	m.signing.Lock()
@@ -367,14 +367,14 @@ func (m *Module) openParcel(ctx context.Context, e *events.ComponentInteractionC
 	var said, told string
 	switch {
 	case won > 0:
-		said = fmt.Sprintf("✓ it's the **%s**. the %s win %d", items[in].name, stalls[stall].name, won)
-		told = fmt.Sprintf("<@%s> opened the parcel: the **%s**, and %d lights", user, items[in].name, won)
+		said = fmt.Sprintf("✓ it's the **%s**. the %s win %d lights", items[in].name, stalls[stall].name, won)
+		told = fmt.Sprintf("<@%s> opened the parcel and found the **%s**, for %d lights", user, items[in].name, won)
 	case try+1 < parcelTries:
-		said = fmt.Sprintf("it isn't the %s. your stall has one try left", items[pick].name)
-		told = fmt.Sprintf("<@%s> guessed the %s, and it isn't. one try left", user, items[pick].name)
+		said = fmt.Sprintf("it's not the %s. your team has one try left", items[pick].name)
+		told = fmt.Sprintf("<@%s> guessed the %s, but that's not it. one try left", user, items[pick].name)
 	default:
-		said = fmt.Sprintf("it isn't the %s, and that was the last try. it was the **%s**", items[pick].name, items[in].name)
-		told = fmt.Sprintf("<@%s> guessed the %s, and it isn't. the parcel held the **%s**", user, items[pick].name, items[in].name)
+		said = fmt.Sprintf("it's not the %s, and that was the last try. it was the **%s**", items[pick].name, items[in].name)
+		told = fmt.Sprintf("<@%s> guessed the %s, but that's not it. the parcel had the **%s** in it", user, items[pick].name, items[in].name)
 	}
 	err = e.CreateMessage(discord.MessageCreate{Content: said, Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 	ctx = context.WithoutCancel(ctx)
@@ -401,9 +401,9 @@ func (m *Module) tryParcel(ctx context.Context, s server, night, stall int, user
 	case err != nil:
 		return 0, 0, err
 	case solved:
-		return 0, 0, core.Tell("your stall has opened it already")
+		return 0, 0, core.Tell("your team already opened it")
 	case len(tries) >= parcelTries:
-		return 0, 0, core.Tell("your stall has had its two tries")
+		return 0, 0, core.Tell("your team has used both tries")
 	}
 	won := 0
 	if pick == in {

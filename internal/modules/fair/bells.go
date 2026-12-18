@@ -64,9 +64,9 @@ func rounds(night int) (at []time.Duration, long time.Duration, worth []int) {
 // question is what a round asks.
 func question(night int) string {
 	if night == finale {
-		return "how many fireworks burst over the spire?"
+		return "how many fireworks go off?"
 	}
-	return "how many geese cross the square?"
+	return "how many geese fly over the fair?"
 }
 
 // flight is a round's geese, or on new year's eve its fireworks: how
@@ -187,8 +187,8 @@ func (f flight) frames(tab string) []*pixel.Canvas {
 		asks = question(finale)
 	}
 	base.Print(pixel.Bold, 12, sceneH+14, asks, pixel.Ink)
-	base.Print(pixel.Regular, 12, sceneH+34, "every one of you answers. your stall's", pixel.Dim)
-	base.Print(pixel.Regular, 12, sceneH+34+pixel.LineHeight, "answer is the middle of yours.", pixel.Dim)
+	base.Print(pixel.Regular, 12, sceneH+34, "everyone guesses, and your team's", pixel.Dim)
+	base.Print(pixel.Regular, 12, sceneH+34+pixel.LineHeight, "answer is the middle guess.", pixel.Dim)
 	fs := make([]*pixel.Canvas, frames)
 	for fr := range fs {
 		c := base.Copy()
@@ -214,7 +214,7 @@ func (f flight) frames(tab string) []*pixel.Canvas {
 // ring posts a round in the fair channel.
 func (m *Module) ring(ctx context.Context, s server, night, round int) error {
 	f := m.flightOf(s, night, round)
-	tab, alt, title := fmt.Sprintf("night %d", night), "a flight of geese crossing the pot square at night", "the bells"
+	tab, alt, title := fmt.Sprintf("night %d", night), "a flock of geese flying over the fair at night", "the bells"
 	if night == finale {
 		tab, alt, title = "new year's eve", "fireworks bursting over the spire", fmt.Sprintf("midnight, %d of %d", round+1, midnights)
 	}
@@ -230,7 +230,7 @@ func (m *Module) ring(ctx context.Context, s server, night, round int) error {
 	for i, n := range lights {
 		worth[i] = strconv.Itoa(n)
 	}
-	card := brand.Card(brand.ColorNotice, Name, title, fmt.Sprintf("%s everyone at a stall answers, and the stall's answer is the middle of theirs. the three nearest win %s lights\n-# it closes <t:%d:R>", question(night), strings.Join(worth, ", "), end.Unix()),
+	card := brand.Card(brand.ColorNotice, Name, title, fmt.Sprintf("%s everyone guesses, and a team's answer is the middle guess of its members. the three closest teams win %s lights\n-# it ends <t:%d:R>", question(night), strings.Join(worth[:len(worth)-1], ", ")+" and "+worth[len(worth)-1], end.Unix()),
 		gallery, discord.NewActionRow(withEmoji(discord.NewPrimaryButton("answer", fmt.Sprintf("%s:bell:%d:%d", id, night, round)), "pp_bell")))
 	return m.sendFile(ctx, s.id, s.channel, card, discord.NewFile(name, alt, bytes.NewReader(pic)))
 }
@@ -267,7 +267,7 @@ func (m *Module) askBell(ctx context.Context, e *events.ComponentInteractionCrea
 		if err != nil {
 			return err
 		}
-		return core.Tell("you need a stall to answer. /fair stall says how to get one")
+		return core.Tell("you need to be on a team to answer. /fair stall explains how to join one")
 	}
 	return e.Modal(discord.ModalCreate{
 		CustomID: fmt.Sprintf("%s:bell:%d:%d", id, night, round),
@@ -303,7 +303,7 @@ func (m *Module) modal(ctx context.Context, e *events.ModalSubmitInteractionCrea
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(e.Data.Text("count")))
 	if err != nil || n < 0 || n > 999 {
-		return core.Tell("give the count as a number")
+		return core.Tell("answer with a number")
 	}
 	user := e.User().ID
 	at, ok, err := place(ctx, m.db, s.id, user)
@@ -311,7 +311,7 @@ func (m *Module) modal(ctx context.Context, e *events.ModalSubmitInteractionCrea
 		return err
 	}
 	if !ok {
-		return core.Tell("you need a stall to answer. /fair stall says how to get one")
+		return core.Tell("you need to be on a team to answer. /fair stall explains how to join one")
 	}
 	if _, err := m.db.Exec(ctx, `insert into fair_bell (guild_id, night, round, user_id, stall, answer) values ($1, $2, $3, $4, $5, $6)
 		on conflict (guild_id, night, round, user_id) do update set stall = excluded.stall, answer = excluded.answer, at = now()`,
@@ -322,7 +322,7 @@ func (m *Module) modal(ctx context.Context, e *events.ModalSubmitInteractionCrea
 		return err
 	}
 	m.hand(ctx, s.id, night, at, user)
-	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ the %s have your %d. answer again to change it before it closes", stalls[at].name, n),
+	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ you guessed %d for the %s. answer again to change it before the round ends", n, stalls[at].name),
 		Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }
 
@@ -379,7 +379,7 @@ func (m *Module) bellEnd(ctx context.Context, s server, night, round int) error 
 	places, said := bellPlaces(f.n, answers)
 	var lines []string
 	for _, i := range byPlace(places) {
-		line := fmt.Sprintf("%s **%s** said %d", ordinal(places[i]), stalls[i].name, said[i])
+		line := fmt.Sprintf("%s **%s** guessed %d", ordinal(places[i]), stalls[i].name, said[i])
 		if p := places[i]; p <= len(worth) {
 			n := worth[p-1]
 			if _, err := award(ctx, m.db, s.id, light{night: night, stall: i, kind: kindBell, lights: n, key: fmt.Sprintf("bell:%d:%d:%d", night, round, i)}, 1<<30); err != nil {
@@ -390,12 +390,12 @@ func (m *Module) bellEnd(ctx context.Context, s server, night, round int) error 
 		lines = append(lines, line)
 	}
 	m.redraw(s.id)
-	body, title := fmt.Sprintf("**%d geese** crossed the square", f.n), "the bells"
+	body, title := fmt.Sprintf("there were **%d geese**", f.n), "the bells"
 	if night == finale {
-		body, title = fmt.Sprintf("**%d fireworks** burst over the spire", f.n), fmt.Sprintf("midnight, %d of %d", round+1, midnights)
+		body, title = fmt.Sprintf("there were **%d fireworks**", f.n), fmt.Sprintf("midnight, %d of %d", round+1, midnights)
 	}
 	if len(lines) == 0 {
-		body += "\n-# no stall answered"
+		body += "\n-# no team answered"
 	} else {
 		body += "\n" + strings.Join(lines, "\n")
 	}

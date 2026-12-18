@@ -24,7 +24,7 @@ var (
 		{"the purse", "pouch"}, {"the beads", "beads"}, {"the quill", "quill"}, {"the compass", "compass"},
 	}
 	// hours are in order, and a case takes the first of them.
-	hours = []string{"six", "eight", "ten", "midnight", "two"}
+	hours = []string{"6 pm", "8 pm", "10 pm", "midnight", "2 am"}
 )
 
 // cast is one case's words: cast[kind][n] names thing{kind, n}.

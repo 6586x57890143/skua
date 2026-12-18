@@ -152,12 +152,12 @@ func TestTheCase(t *testing.T) {
 	fx.dealt(t)
 	a, b, c := snowflake.ID(10), snowflake.ID(11), snowflake.ID(12)
 
-	if _, err := fx.act(t, a, "fair:clue"); err == nil || !strings.Contains(err.Error(), "opens") {
+	if _, err := fx.act(t, a, "fair:clue"); err == nil || !strings.Contains(err.Error(), "starts") {
 		t.Fatal("a clue before the fair", err)
 	}
 	fx.clock = opening.Add(time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "night 1: the case") || !strings.Contains(got, "**suspects**") {
+	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "night 1's mystery") || !strings.Contains(got, "**suspects**") {
 		t.Fatal(got)
 	}
 	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "sha-256") {
@@ -176,14 +176,14 @@ func TestTheCase(t *testing.T) {
 		t.Fatal(first, err)
 	}
 	again, _ := fx.act(t, a, "fair:clue")
-	if strings.Count(again, "**clue ") != 1 || !strings.Contains(again, "a second clue opens") {
+	if strings.Count(again, "**clue ") != 1 || !strings.Contains(again, "take a second clue") {
 		t.Fatal(again)
 	}
 	other, _ := fx.act(t, b, "fair:clue")
 	if clueLine(other) == clueLine(first) {
 		t.Fatal("two hands, one clue:", first, other)
 	}
-	if _, err := fx.act(t, 99, "fair:clue"); err == nil || !strings.Contains(err.Error(), "need a stall") {
+	if _, err := fx.act(t, 99, "fair:clue"); err == nil || !strings.Contains(err.Error(), "on a team") {
 		t.Fatal(err)
 	}
 
@@ -203,22 +203,22 @@ func TestTheCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	sign := fx.lastSign(t, channelOf(0))
-	if _, err := fx.act(t, a, sign); err == nil || !strings.Contains(err.Error(), "someone else") {
+	if _, err := fx.act(t, a, sign); err == nil || !strings.Contains(err.Error(), "different teammate") {
 		t.Fatal("signed their own", err)
 	}
 	if _, err := fx.act(t, 20, sign); err == nil {
 		t.Fatal("another stall countersigned")
 	}
 	said, err = fx.act(t, b, sign)
-	if err != nil || !strings.Contains(said, "**right** 3 of 4") || !strings.Contains(said, "2 tries left") {
+	if err != nil || !strings.Contains(said, "**parts right** 3 of 4") || !strings.Contains(said, "2 tries left") {
 		t.Fatal(said, err)
 	}
-	if _, err := fx.act(t, c, sign); err == nil || !strings.Contains(err.Error(), "already countersigned") {
+	if _, err := fx.act(t, c, sign); err == nil || !strings.Contains(err.Error(), "already confirmed") {
 		t.Fatal(err)
 	}
 
 	said = fx.fileAs(t, b, c, 1, cs.answer)
-	if !strings.Contains(said, "2nd try: **25 lights**") {
+	if !strings.Contains(said, "2nd try, for **25 lights**") {
 		t.Fatal(said)
 	}
 	sum, _ := totals(context.Background(), fx.db, guildID)
@@ -245,13 +245,13 @@ func TestTheCase(t *testing.T) {
 	fx.clock = opening.Add(nightLong + time.Minute)
 	fx.keep()
 	got := text(fx.r.posts[fairCh])
-	if !strings.Contains(got, "night 1: the cases") || !strings.Contains(got, "**candy canes** solved it on the 2nd try, 25 lights") || !strings.Contains(got, "didn't file") {
+	if !strings.Contains(got, "night 1's mysteries") || !strings.Contains(got, "**candy canes** solved it on the 2nd try for 25 lights") || !strings.Contains(got, "didn't answer") {
 		t.Fatal(got)
 	}
 	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, cs.cast.answer(cs.answer)) {
 		t.Fatal(got)
 	}
-	if _, err := fx.act(t, a, "fair:clue"); err == nil || !strings.Contains(err.Error(), "opens") {
+	if _, err := fx.act(t, a, "fair:clue"); err == nil || !strings.Contains(err.Error(), "starts") {
 		t.Fatal("a clue between nights", err)
 	}
 	if _, err := fx.act(t, b, sign); err == nil {
@@ -445,10 +445,10 @@ func TestNightPays(t *testing.T) {
 	if len(got) != 2 || got[0].User != 10 || got[0].Weight != int64(caseLights[0]+3*handLights) || got[1].User != 20 || got[1].Weight != handLights {
 		t.Fatalf("%+v", got)
 	}
-	if s := text(fx.r.posts[channelOf(0)]); !strings.Contains(s, "night 1: the pay") || !strings.Contains(s, "<@10> 490 pp") {
+	if s := text(fx.r.posts[channelOf(0)]); !strings.Contains(s, "night 1's pay") || !strings.Contains(s, "<@10> 490 pp") {
 		t.Fatal(s)
 	}
-	if s := text(fx.r.posts[fairCh]); !strings.Contains(s, "**520 pp** from the contest fund to 2 members") {
+	if s := text(fx.r.posts[fairCh]); !strings.Contains(s, "**520 pp** from the contest fund went to 2 members") {
 		t.Fatal(s)
 	}
 }

@@ -136,9 +136,9 @@ func (m *Module) ringCarol(ctx context.Context, s server, night, k int) error {
 	if bytes.HasPrefix(pic, []byte("RIFF")) {
 		name = "carol.webp"
 	}
-	alt := "a carol: " + c.q
-	card := brand.Card(brand.ColorNotice, Name, fmt.Sprintf("a carol, %d of %d tonight", k+1, carolsANight),
-		fmt.Sprintf("**%s**\neach of you answers, and your stall's answer is the one most of you give, so settle it in your channel first. every stall that has it right wins %d\n-# it closes <t:%d:R>", c.q, boost(carolLights, night), end.Unix()),
+	alt := "christmas trivia: " + c.q
+	card := brand.Card(brand.ColorNotice, Name, fmt.Sprintf("christmas trivia, %d of %d tonight", k+1, carolsANight),
+		fmt.Sprintf("**%s**\neveryone answers, and your team's answer is the one most of you pick, so agree on it in your team channel first. every team that gets it right wins %d lights\n-# it ends <t:%d:R>", c.q, boost(carolLights, night), end.Unix()),
 		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt}), row)
 	msg, err := m.sendID(ctx, s.id, s.channel, card, discord.NewFile(name, alt, bytes.NewReader(pic)))
 	if err != nil {
@@ -161,14 +161,14 @@ func (m *Module) sing(ctx context.Context, e *events.ComponentInteractionCreate,
 	guild, user := *e.GuildID(), e.User().ID
 	s := m.server(guild)
 	if at := s.carolAt(night, k); m.now().Before(at) || !m.now().Before(at.Add(carolLong)) {
-		return core.Tell("that carol is over")
+		return core.Tell("that question is over")
 	}
 	stall, ok, err := place(ctx, m.db, guild, user)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return core.Tell("you need a stall to answer. /fair stall says how to get one")
+		return core.Tell("you need to be on a team to answer. /fair stall explains how to join one")
 	}
 	if _, err := m.db.Exec(ctx, `insert into fair_carol (guild_id, night, k, user_id, stall, pick) values ($1, $2, $3, $4, $5, $6)
 		on conflict (guild_id, night, k, user_id) do update set stall = excluded.stall, pick = excluded.pick, at = now()`,
@@ -177,7 +177,7 @@ func (m *Module) sing(ctx context.Context, e *events.ComponentInteractionCreate,
 	}
 	_, shown, _ := s.carolOf(night, k)
 	// The answer first: the deed and the hand are the stall's business.
-	err = e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ you said **%s** for the %s. press another to change it before it closes", shown[pick], stalls[stall].name),
+	err = e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ you picked **%s** for the %s. press another to change it before it ends", shown[pick], stalls[stall].name),
 		Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 	ctx = context.WithoutCancel(ctx)
 	if err := addDeed(ctx, m.db, guild, night, stall, user, deedCarol, k); err != nil {
@@ -265,16 +265,16 @@ func (m *Module) carolEnd(ctx context.Context, s server, night, k int) error {
 	if len(had) > 0 {
 		m.redraw(s.id)
 	}
-	body := fmt.Sprintf("**%s**\nit was **%s**. ", c.q, shown[right])
+	body := fmt.Sprintf("**%s**\nthe answer was **%s**. ", c.q, shown[right])
 	switch {
 	case len(had) == 0:
-		body += "no stall had it"
+		body += "no team got it"
 	case len(had) == 1:
-		body += "only the " + stalls[had[0]].name + " had it, and win " + strconv.Itoa(n)
+		body += "only the " + stalls[had[0]].name + " got it and win " + strconv.Itoa(n) + " lights"
 	default:
-		body += stallNames(had) + " had it, and win " + strconv.Itoa(n) + " each"
+		body += stallNames(had) + " got it and win " + strconv.Itoa(n) + " lights each"
 	}
-	card := brand.Card(brand.ColorIdle, Name, fmt.Sprintf("a carol, %d of %d tonight", k+1, carolsANight), body)
+	card := brand.Card(brand.ColorIdle, Name, fmt.Sprintf("christmas trivia, %d of %d tonight", k+1, carolsANight), body)
 	if msg == 0 {
 		_, err = m.sendID(ctx, s.id, s.channel, card)
 	} else {
@@ -293,7 +293,7 @@ func (s server) carolLine(now time.Time) string {
 	case !ok:
 		return ""
 	case now.Before(at):
-		return fmt.Sprintf("\n**a carol** <t:%d:R>", at.Unix())
+		return fmt.Sprintf("\n**trivia** <t:%d:R>", at.Unix())
 	}
-	return fmt.Sprintf("\n**a carol** open now, until <t:%d:t>", at.Add(carolLong).Unix())
+	return fmt.Sprintf("\n**trivia** open now, until <t:%d:t>", at.Add(carolLong).Unix())
 }

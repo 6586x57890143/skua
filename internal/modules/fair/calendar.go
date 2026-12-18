@@ -47,9 +47,9 @@ func (s server) over(now time.Time) bool { return now.Sub(s.opens) >= runs }
 func (s server) when(now time.Time) string {
 	switch n := s.night(now); {
 	case s.over(now):
-		return "closed"
+		return "over"
 	case n == 0:
-		return "opens " + strings.ToLower(s.opens.UTC().Format("2 Jan"))
+		return "starts " + strings.ToLower(s.opens.UTC().Format("Jan 2"))
 	case n > Nights:
 		return "new year's eve"
 	default:

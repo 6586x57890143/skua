@@ -273,7 +273,7 @@ func (m *Module) member(ctx context.Context, guild, user snowflake.ID) (s server
 		return s, 0, 0, err
 	}
 	if !ok {
-		return s, 0, 0, core.Tell("you need a stall for that. /fair stall says how to get one")
+		return s, 0, 0, core.Tell("you need to be on a team for that. /fair stall explains how to join one")
 	}
 	return s, night, at, nil
 }
@@ -283,10 +283,10 @@ func (m *Module) noCase(s server) error {
 	now := m.now()
 	for n := 1; n <= Nights; n++ {
 		if hasCase(n) && now.Before(s.opensAt(n)) {
-			return core.Tell(fmt.Sprintf("there's no case open right now. the next one opens <t:%d:R>", s.opensAt(n).Unix()))
+			return core.Tell(fmt.Sprintf("there's no mystery open right now. the next one starts <t:%d:R>", s.opensAt(n).Unix()))
 		}
 	}
-	return core.Tell("there are no more cases at this fair")
+	return core.Tell("there are no more mysteries at this fair")
 }
 
 // takeClue is the take a clue button: a clue more when one is due, and
@@ -327,12 +327,12 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	for _, n := range mine {
 		lines = append(lines, fmt.Sprintf("**clue %d** %s", c.label(n), c.cast.tell(c.clues[n])))
 	}
-	body := strings.Join(lines, "\n") + "\n-# only you can see this. tell your team in <#" + s.teams[at].channel.String() + ">"
+	body := strings.Join(lines, "\n") + "\n-# only you can see this, so share it with your team in <#" + s.teams[at].channel.String() + ">"
 	switch {
 	case since < secondAfter:
-		body += fmt.Sprintf(". a second clue opens <t:%d:R>", s.opensAt(night).Add(secondAfter).Unix())
+		body += fmt.Sprintf(". you can take a second clue <t:%d:R>", s.opensAt(night).Add(secondAfter).Unix())
 	case since < deckAfter:
-		body += fmt.Sprintf(". every clue opens <t:%d:R>", s.opensAt(night).Add(deckAfter).Unix())
+		body += fmt.Sprintf(". all the clues open up <t:%d:R>", s.opensAt(night).Add(deckAfter).Unix())
 	}
 	pic, err := c.cast.ClueScreen(c.clues[show], c.label(show), len(c.clues), night, m.Portraits)
 	if err != nil {
@@ -344,7 +344,7 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	}
 	alt := c.cast.tell(c.clues[show])
 	gallery := discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
-	card := brand.Card(brand.ColorNotice, Name, fmt.Sprintf("your clues, night %d", night), body, gallery)
+	card := brand.Card(brand.ColorNotice, Name, fmt.Sprintf("your clues for night %d", night), body, gallery)
 	return m.answer(ctx, e.ApplicationID(), e.Token(), card, discord.NewFile(name, alt, bytes.NewReader(pic)))
 }
 
@@ -441,10 +441,10 @@ func form(c theCase, night int, p picks, left int) discord.ContainerComponent {
 		}
 		rows = append(rows, discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:pick:%d:%d:%s", id, night, kind, p), partNames[kind], opts...)))
 	}
-	file := withEmoji(discord.NewPrimaryButton("file it", fmt.Sprintf("%s:file:%d:%s", id, night, p)), "pp_quill").WithDisabled(!p.whole())
+	file := withEmoji(discord.NewPrimaryButton("submit", fmt.Sprintf("%s:file:%d:%s", id, night, p)), "pp_quill").WithDisabled(!p.whole())
 	rows = append(rows, discord.NewActionRow(file))
-	body := fmt.Sprintf("pick all four, then file it. another of your team has to countersign it before it counts\n-# %s left tonight", plural(left, "try", "tries"))
-	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("file an answer, night %d", night), body, rows...)
+	body := fmt.Sprintf("pick all four parts, then submit. a teammate has to confirm it before it counts\n-# %s left tonight", plural(left, "try", "tries"))
+	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("submit an answer for night %d", night), body, rows...)
 }
 
 func plural(n int, one, many string) string {
@@ -477,9 +477,9 @@ func (m *Module) openForm(ctx context.Context, e *events.ComponentInteractionCre
 func spent(used int, solved bool) error {
 	switch {
 	case solved:
-		return core.Tell("your stall already solved tonight's case")
+		return core.Tell("your team already solved tonight's mystery")
 	case used >= tries:
-		return core.Tell("your stall has used its three tries tonight")
+		return core.Tell("your team has used all three tries tonight")
 	}
 	return nil
 }
@@ -501,7 +501,7 @@ func (m *Module) pick(ctx context.Context, e *events.ComponentInteractionCreate,
 		return err
 	}
 	if now != night {
-		return core.Tell("that night's case is closed")
+		return core.Tell("that night's mystery is over")
 	}
 	c := m.caseFor(s, night, at)
 	n, err := strconv.Atoi(vals[0])
@@ -533,7 +533,7 @@ func (m *Module) file(ctx context.Context, e *events.ComponentInteractionCreate,
 		return err
 	}
 	if now != night {
-		return core.Tell("that night's case is closed")
+		return core.Tell("that night's mystery is over")
 	}
 	c := m.caseFor(s, night, at)
 	if slices.ContainsFunc(p[:], func(n int) bool { return n >= c.size }) {
@@ -548,7 +548,7 @@ func (m *Module) file(ctx context.Context, e *events.ComponentInteractionCreate,
 	}
 	ch := s.teams[at].channel
 	if ch == 0 {
-		return core.Tell("your stall has no channel to file in. tell an admin")
+		return core.Tell("your team doesn't have a channel to post answers in. let an admin know")
 	}
 	fid, err := fileAnswer(ctx, m.db, guild, night, at, user, p)
 	if err != nil {
@@ -563,12 +563,12 @@ func (m *Module) file(ctx context.Context, e *events.ComponentInteractionCreate,
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slow)
 	defer cancel()
 	m.hand(ctx, guild, night, at, user)
-	body := fmt.Sprintf("<@%s> files **%s**\n-# someone else at the stall has to countersign it before it counts", user, c.cast.answer(p))
-	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("countersign", fmt.Sprintf("%s:sign:%d", id, fid)), "pp_quill"))
-	said := brand.Card(brand.ColorOK, Name, "filed", "✓ it's up in <#"+ch.String()+"> for someone to countersign")
-	if err := m.send(ctx, guild, ch, brand.Card(brand.ColorNotice, Name, "an answer", body, row)); err != nil {
+	body := fmt.Sprintf("<@%s> wants to answer **%s**\n-# another teammate has to confirm it before it counts", user, c.cast.answer(p))
+	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("confirm", fmt.Sprintf("%s:sign:%d", id, fid)), "pp_quill"))
+	said := brand.Card(brand.ColorOK, Name, "submitted", "✓ it's posted in <#"+ch.String()+"> for a teammate to confirm")
+	if err := m.send(ctx, guild, ch, brand.Card(brand.ColorNotice, Name, "an answer to confirm", body, row)); err != nil {
 		m.log.Warn("fair: posting a filing", "guild", guild, "err", err)
-		said = brand.Card(brand.ColorWarn, Name, "not filed", "! she couldn't post it in <#"+ch.String()+">. try again in a moment")
+		said = brand.Card(brand.ColorWarn, Name, "not submitted", "! skua couldn't post it in <#"+ch.String()+">. try again in a moment")
 	}
 	return m.answer(ctx, e.ApplicationID(), e.Token(), said)
 }
@@ -597,11 +597,11 @@ func (m *Module) sign(ctx context.Context, e *events.ComponentInteractionCreate,
 	}
 	switch {
 	case f.night != night:
-		return core.Tell("that night's case is closed")
+		return core.Tell("that night's mystery is over")
 	case f.stall != at:
-		return core.Tell("only the " + stalls[f.stall].name + " can countersign their answers")
+		return core.Tell("only the " + stalls[f.stall].name + " can confirm their answers")
 	case f.user == user:
-		return core.Tell("someone else at your stall has to countersign it")
+		return core.Tell("a different teammate has to confirm it")
 	}
 	c := m.caseFor(s, night, at)
 	m.signing.Lock()
@@ -619,7 +619,7 @@ func (m *Module) sign(ctx context.Context, e *events.ComponentInteractionCreate,
 		var mine bool
 		f.try, f.signer, right = used+1, user, c.right(f.answer)
 		if mine, err = signFiling(ctx, m.db, fid, user, f.try, right); err == nil && !mine {
-			err = core.Tell("another answer was countersigned at the same moment. press it again")
+			err = core.Tell("another answer was confirmed at the same moment. press it again")
 		}
 	} else if err == nil {
 		right = f.right
@@ -634,7 +634,7 @@ func (m *Module) sign(ctx context.Context, e *events.ComponentInteractionCreate,
 		return err
 	}
 	if f.signer != user {
-		return core.Tell("<@" + f.signer.String() + "> already countersigned it")
+		return core.Tell("<@" + f.signer.String() + "> already confirmed it")
 	}
 	if err := addDeed(ctx, m.db, guild, night, at, user, deedSign, 0); err != nil {
 		return err
@@ -646,17 +646,17 @@ func (m *Module) sign(ctx context.Context, e *events.ComponentInteractionCreate,
 
 // signedCard is a filing once it's countersigned.
 func signedCard(c theCase, f filing, right int) discord.ContainerComponent {
-	body := fmt.Sprintf("<@%s> filed **%s**, <@%s> countersigned\n", f.user, c.cast.answer(f.answer), f.signer)
+	body := fmt.Sprintf("<@%s> answered **%s** and <@%s> confirmed it\n", f.user, c.cast.answer(f.answer), f.signer)
 	if right == len(f.answer) {
-		return brand.Card(brand.ColorOK, Name, "solved", body+fmt.Sprintf("✓ all four right on the %s try: **%s**", ordinal(f.try), lit(boost(caseWorth(f.try), f.night))))
+		return brand.Card(brand.ColorOK, Name, "solved", body+fmt.Sprintf("✓ all four parts right on the %s try, for **%s**", ordinal(f.try), lit(boost(caseWorth(f.try), f.night))))
 	}
-	body += fmt.Sprintf("**right** %d of 4\n-# ", right)
+	body += fmt.Sprintf("**parts right** %d of 4\n-# ", right)
 	if left := tries - f.try; left > 0 {
 		body += plural(left, "try", "tries") + " left tonight"
 	} else {
 		body += "that was the last try tonight"
 	}
-	return brand.Card(brand.ColorWarn, Name, "not yet", body)
+	return brand.Card(brand.ColorWarn, Name, "not quite", body)
 }
 
 // hand pays user for taking part on night, once they've taken a clue and
@@ -682,10 +682,10 @@ func (m *Module) hand(ctx context.Context, guild snowflake.ID, night, at int, us
 func caseRows(night int) []discord.ContainerSubComponent {
 	row := discord.NewActionRow(
 		withEmoji(discord.NewPrimaryButton("take a clue", id+":clue"), "fair_clue"),
-		withEmoji(discord.NewSecondaryButton("file an answer", id+":form"), "pp_quill"),
+		withEmoji(discord.NewSecondaryButton("submit an answer", id+":form"), "pp_quill"),
 	)
 	if hasSnow(night) {
-		row = row.AddComponents(withEmoji(discord.NewSecondaryButton("snow orders", id+":orders"), "fair_snowball"))
+		row = row.AddComponents(withEmoji(discord.NewSecondaryButton("snowball orders", id+":orders"), "fair_snowball"))
 	}
 	rows := []discord.ContainerSubComponent{row}
 	var more []discord.InteractiveComponent
@@ -693,7 +693,7 @@ func caseRows(night int) []discord.ContainerSubComponent {
 		more = append(more, withEmoji(discord.NewSecondaryButton("send a note", id+":notes"), "pp_envelope"))
 	}
 	if hasForgeries(night) {
-		more = append(more, discord.NewSecondaryButton("forge a clue", id+":forge"), discord.NewSecondaryButton("name a forgery", id+":name"))
+		more = append(more, discord.NewSecondaryButton("plant a fake clue", id+":forge"), discord.NewSecondaryButton("spot a fake clue", id+":name"))
 	}
 	if len(more) > 0 {
 		rows = append(rows, discord.NewActionRow(more...))
@@ -705,16 +705,16 @@ func caseRows(night int) []discord.ContainerSubComponent {
 func twist(c theCase, night int) string {
 	var out []string
 	if c.lie >= 0 {
-		out = append(out, "one of tonight's witnesses is lying. their clue won't fit with the rest, so find it and leave it out")
+		out = append(out, "one of tonight's witnesses is lying. their clue won't fit with the others, so find it and ignore it")
 	}
 	if len(c.partners) == 2 {
-		out = append(out, fmt.Sprintf("tonight's case is split three ways: the **%s** and the **%s** have the same case, and each of you holds a third of its clues. send them notes", stalls[c.partners[0]].name, stalls[c.partners[1]].name))
+		out = append(out, fmt.Sprintf("tonight's mystery is shared three ways. the **%s** and the **%s** have the same one, and each team holds a third of the clues, so send them notes", stalls[c.partners[0]].name, stalls[c.partners[1]].name))
 	}
 	if hasForgeries(night) {
-		out = append(out, fmt.Sprintf("a rival may slip a forged clue into your deck. it won't fit with the rest; name it for %s", lit(boost(nameGain, night))))
+		out = append(out, fmt.Sprintf("a rival team might plant a fake clue in your mystery. it won't fit with the others. spot it and you get %s", lit(boost(nameGain, night))))
 	}
 	if hasEnvoys(night) {
-		out = append(out, fmt.Sprintf("skua's envoy carries %d notes a night from your stall to others", notes))
+		out = append(out, fmt.Sprintf("your team can send %d notes a night to other teams", notes))
 	}
 	if len(out) == 0 {
 		return ""
@@ -736,13 +736,13 @@ func caseCard(s server, night int, c theCase) discord.ContainerComponent {
 	for i, n := range caseLights {
 		worth[i] = strconv.Itoa(boost(n, night))
 	}
-	body := fmt.Sprintf("something went missing from the fair tonight. one of these birds took it, and your team has to work out who, where they were, what they had with them and when\n"+
+	body := fmt.Sprintf("something went missing at the fair tonight. one of these birds took it, and your team has to work out who did it, where they were, what they had with them and when\n"+
 		"**suspects** %s\n**places** %s\n**things** %s\n**hours** %s\n"+
-		"each of you can take a clue, and only you see yours, so share it here. there are %d, and nobody holds them all. a second clue each opens <t:%d:t>, every clue <t:%d:t>. "+
-		"one of you files an answer and another countersigns it: three tries, worth %s lights by the try%s\n-# the case closes <t:%d:R>",
+		"each of you can take a clue that only you can see, so share yours here. there are %d clues and nobody gets all of them. everyone can take a second clue at <t:%d:t>, and all the clues open up at <t:%d:t>. "+
+		"one of you submits an answer and another confirms it. you get three tries, worth %s lights depending on the try%s\n-# the mystery ends <t:%d:R>",
 		names(who), names(where), names(what), names(when), len(c.clues),
 		open.Add(secondAfter).Unix(), open.Add(deckAfter).Unix(), strings.Join(worth, ", "), twist(c, night), s.closesAt(night).Unix())
-	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d: the case", night), body, caseRows(night)...)
+	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's mystery", night), body, caseRows(night)...)
 }
 
 // Storage.

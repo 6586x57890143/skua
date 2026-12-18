@@ -43,7 +43,7 @@ func (m *Module) envoyNight(ctx context.Context, guild, user snowflake.ID) (serv
 	}
 	s, night, at, err := m.member(ctx, guild, user)
 	if err == nil && !hasEnvoys(night) {
-		err = core.Tell(fmt.Sprintf("the envoys start on the sixth night, <t:%d:R>", s.opensAt(powersFrom).Unix()))
+		err = core.Tell(fmt.Sprintf("notes between teams start on night 6, <t:%d:R>", s.opensAt(powersFrom).Unix()))
 	}
 	return s, night, at, err
 }
@@ -58,9 +58,9 @@ func (m *Module) openNotes(ctx context.Context, e *events.ComponentInteractionCr
 	if err != nil {
 		return err
 	}
-	body := fmt.Sprintf("skua's envoy carries a note to another stall's channel, signed with your stall's name or not. it can't say who wrote it, but admins can\n-# %s left for your stall tonight", plural(max(notes-sent, 0), "note", "notes"))
+	body := fmt.Sprintf("send a note to another team's channel, signed with your team's name or unsigned. the other team won't see who wrote it, but admins can\n-# %s left for your team tonight", plural(max(notes-sent, 0), "note", "notes"))
 	if sent >= notes {
-		return e.CreateMessage(private(brand.Card(brand.ColorIdle, Name, "the envoy", body)))
+		return e.CreateMessage(private(brand.Card(brand.ColorIdle, Name, "notes", body)))
 	}
 	var opts []discord.StringSelectMenuOption
 	for i, st := range stalls {
@@ -74,7 +74,7 @@ func (m *Module) openNotes(ctx context.Context, e *events.ComponentInteractionCr
 		}
 	}
 	row := discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:noteto:%d", id, night), "who it's for", opts...))
-	return e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "the envoy", body, row)))
+	return e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "send a note", body, row)))
 }
 
 // noteTo is the choice of who for: the form to write it in.
@@ -134,15 +134,15 @@ func (m *Module) sendNote(ctx context.Context, e *events.ModalSubmitInteractionC
 	case to == at:
 		return errOld
 	case s.teams[to].channel == 0:
-		return core.Tell("the " + stalls[to].name + " have no channel for her to carry it to")
+		return core.Tell("the " + stalls[to].name + " don't have a channel to send it to")
 	}
 	text := strings.TrimSpace(e.Data.Text("note"))
 	if text == "" || len([]rune(text)) > noteLong {
-		return core.Tell(fmt.Sprintf("a note is up to %d characters", noteLong))
+		return core.Tell(fmt.Sprintf("a note can be up to %d characters", noteLong))
 	}
 	v := m.Screen.Check(text)
 	if v.Block != "" {
-		return core.Tell("she won't carry that")
+		return core.Tell("skua won't send that")
 	}
 	if err := e.DeferCreateMessage(true); err != nil {
 		return err
@@ -153,7 +153,7 @@ func (m *Module) sendNote(ctx context.Context, e *events.ModalSubmitInteractionC
 	nid, err := addNote(ctx, m.db, guild, night, at, user, to, sign)
 	m.signing.Unlock()
 	if errors.Is(err, pgx.ErrNoRows) {
-		return core.Tell("your stall has sent its three notes tonight")
+		return core.Tell("your team already sent its three notes tonight")
 	}
 	if err != nil {
 		return err
@@ -167,10 +167,10 @@ func (m *Module) sendNote(ctx context.Context, e *events.ModalSubmitInteractionC
 		title = "a note from the " + stalls[at].name
 	}
 	row := discord.NewActionRow(discord.NewSecondaryButton("who wrote it (admins)", fmt.Sprintf("%s:wrote:%d", id, nid)))
-	said := brand.Card(brand.ColorOK, Name, "the envoy", "✓ she carried it to the "+stalls[to].name)
-	if err := m.send(ctx, guild, s.teams[to].channel, brand.Card(brand.ColorNotice, Name, title, v.Text+"\n-# carried by skua's envoy", row)); err != nil {
+	said := brand.Card(brand.ColorOK, Name, "notes", "✓ sent to the "+stalls[to].name)
+	if err := m.send(ctx, guild, s.teams[to].channel, brand.Card(brand.ColorNotice, Name, title, v.Text+"\n-# a note from another team", row)); err != nil {
 		m.log.Warn("fair: carrying a note", "guild", guild, "err", err)
-		said = brand.Card(brand.ColorWarn, Name, "the envoy", "! she couldn't carry it to the "+stalls[to].name+". it still counts as one of tonight's three")
+		said = brand.Card(brand.ColorWarn, Name, "notes", "! skua couldn't send it to the "+stalls[to].name+". it still counts as one of tonight's three")
 	}
 	return m.answer(ctx, e.ApplicationID(), e.Token(), said)
 }
@@ -191,12 +191,12 @@ func (m *Module) wrote(ctx context.Context, e *events.ComponentInteractionCreate
 	var stall int
 	err = m.db.QueryRow(ctx, `select user_id, stall from fair_note where id = $1 and guild_id = $2`, nid, int64(*e.GuildID())).Scan(&user, &stall)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return core.Tell("she doesn't know that note any more")
+		return core.Tell("skua can't find that note anymore")
 	}
 	if err != nil {
 		return err
 	}
-	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("<@%d> wrote it, for the %s", user, stalls[stall].name), Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
+	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("<@%d> wrote it for the %s", user, stalls[stall].name), Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }
 
 // addNote writes a note while the stall has one left tonight: no rows when

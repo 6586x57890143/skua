@@ -77,13 +77,13 @@ func (m *Module) lockMember(ctx context.Context, guild, user snowflake.ID) (serv
 	s := m.server(guild)
 	if !s.lockOpen(m.now()) {
 		if !s.dealt || m.now().Before(s.lockOpens()) {
-			return s, 0, core.Tell(fmt.Sprintf("the tenth stall opens when the last night closes, <t:%d:R>", s.lockOpens().Unix()))
+			return s, 0, core.Tell(fmt.Sprintf("the tenth stall opens when the last night ends, <t:%d:R>", s.lockOpens().Unix()))
 		}
-		return s, 0, core.Tell("the tenth stall is shut again")
+		return s, 0, core.Tell("the tenth stall is closed again")
 	}
 	at, ok, err := place(ctx, m.db, guild, user)
 	if err == nil && !ok {
-		err = core.Tell("you need a stall for that. /fair stall says how to get one")
+		err = core.Tell("you need to be on a team for that. /fair stall explains how to join one")
 	}
 	return s, at, err
 }
@@ -112,18 +112,18 @@ func (m *Module) lockCard(ctx context.Context, s server, stall int) (discord.Con
 		}
 		lines = append(lines, fmt.Sprintf("**%s** the %s", ordinal(p+1), stalls[e].name))
 	}
-	body := fmt.Sprintf("the shuttered stall in the middle of the square has a lock: nine emblems, one of each stall's, in an order nobody has whole. every case your stall solved told it one place, and you solved %d of %d", len(solved), len(caseNights()))
+	body := fmt.Sprintf("the locked stall in the middle of the fair opens with the nine team emblems in the right order, and no team knows the whole order. every mystery your team solved told you one spot in it, and you solved %d of %d", len(solved), len(caseNights()))
 	if len(lines) > 0 {
 		body += "\n" + strings.Join(lines, "\n")
 	}
-	body += fmt.Sprintf("\nthe other stalls know other places, and they may tell you the truth. a wrong try costs your stall %d lights and says nothing more. the first three stalls in win %d, %d and %d\n-# it shuts <t:%d:R>",
+	body += fmt.Sprintf("\nthe other teams know other spots, and they might tell you the truth. a wrong try costs your team %d lights and doesn't tell you anything. the first three teams to open it win %d, %d and %d lights\n-# it closes <t:%d:R>",
 		lockCost, lockLights[0], lockLights[1], lockLights[2], s.opens.Add(runs).Unix())
 	pic, err := LockScreen(known)
 	if err != nil {
 		return none, nil, err
 	}
 	const name = "lock.jpg"
-	alt := fmt.Sprintf("the tenth stall's lock, %d of its nine places known", len(known))
+	alt := fmt.Sprintf("the tenth stall's lock, with %d of its nine spots known", len(known))
 	gallery := discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
 	return brand.Card(brand.ColorNotice, Name, "the tenth stall", body, gallery, lockRow()), discord.NewFile(name, alt, bytes.NewReader(pic)), nil
 }
@@ -187,10 +187,10 @@ func lockForm(p lockPicks) discord.ContainerComponent {
 		for e, st := range stalls {
 			opts[e] = discord.NewStringSelectMenuOption("the "+st.name, strconv.Itoa(e)).WithDefault(p[at] == e)
 		}
-		rows = append(rows, discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:lockpick:%d:%s", id, at, p), ordinal(at+1)+" place", opts...)))
+		rows = append(rows, discord.NewActionRow(discord.NewStringSelectMenu(fmt.Sprintf("%s:lockpick:%d:%s", id, at, p), ordinal(at+1)+" spot", opts...)))
 	}
 	rows = append(rows, discord.NewActionRow(withEmoji(discord.NewPrimaryButton("try it", fmt.Sprintf("%s:lockgo:%s", id, p)), "pp_key").WithDisabled(!p.whole())))
-	return brand.Card(brand.ColorNotice, Name, "the lock", fmt.Sprintf("pick the emblem at each place, then try it. a wrong try costs your stall %d lights and says nothing more", lockCost), rows...)
+	return brand.Card(brand.ColorNotice, Name, "the lock", fmt.Sprintf("pick the emblem for each spot, then try it. a wrong try costs your team %d lights and doesn't tell you anything", lockCost), rows...)
 }
 
 // openLockForm is the try the lock button.
@@ -255,7 +255,7 @@ func (m *Module) tryLock(ctx context.Context, e *events.ComponentInteractionCrea
 	case err != nil:
 	case in > 0:
 		if err = prize(in); err == nil {
-			err = core.Tell("your stall has opened it already")
+			err = core.Tell("your team already opened it")
 		}
 	case right:
 		in, err = openLock(ctx, m.db, guild, at, user)
@@ -263,7 +263,7 @@ func (m *Module) tryLock(ctx context.Context, e *events.ComponentInteractionCrea
 		// A wrong try is paid for in the lock, and a stall has only so
 		// many, so nobody can run their own stall's lights down.
 		if missed, err = lockMisses(ctx, m.db, guild, at); err == nil && missed >= lockTries {
-			err = core.Tell(fmt.Sprintf("your stall has had its %d wrong tries. the lock won't take another", lockTries))
+			err = core.Tell(fmt.Sprintf("your team has used all %d tries and can't try again", lockTries))
 		} else if err == nil {
 			_, err = award(ctx, m.db, guild, light{night: finale, stall: at, user: user, kind: kindLockMiss, lights: -lockCost, note: "a wrong try at the lock", key: fmt.Sprintf("lockmiss:%d:%d", at, missed+1)}, math.MaxInt32)
 		}
@@ -275,13 +275,13 @@ func (m *Module) tryLock(ctx context.Context, e *events.ComponentInteractionCrea
 	if !right {
 		m.redraw(guild)
 		if ch := s.teams[at].channel; ch != 0 {
-			if err := m.send(ctx, guild, ch, brand.Card(brand.ColorWarn, Name, "the lock", fmt.Sprintf("<@%s> tried the lock, and it didn't open. %d lights", user, -lockCost))); err != nil {
+			if err := m.send(ctx, guild, ch, brand.Card(brand.ColorWarn, Name, "the lock", fmt.Sprintf("<@%s> tried the lock and it didn't open. %d lights", user, -lockCost))); err != nil {
 				m.log.Warn("fair: posting a try", "guild", guild, "err", err)
 			}
 		}
-		return e.UpdateMessage(discord.NewMessageUpdateV2(brand.Card(brand.ColorWarn, Name, "the lock", fmt.Sprintf("it didn't open. that cost your stall %d lights, and it has %d wrong tries left", lockCost, lockTries-missed-1))))
+		return e.UpdateMessage(discord.NewMessageUpdateV2(brand.Card(brand.ColorWarn, Name, "the lock", fmt.Sprintf("it didn't open. that cost your team %d lights, and you have %d tries left", lockCost, lockTries-missed-1))))
 	}
-	body := fmt.Sprintf("the **%s** opened the tenth stall, %s in", stalls[at].name, ordinal(in))
+	body := fmt.Sprintf("the **%s** opened the tenth stall, %s to do it", stalls[at].name, ordinal(in))
 	if in <= len(lockLights) {
 		if err := prize(in); err != nil {
 			return err

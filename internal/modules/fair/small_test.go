@@ -216,23 +216,23 @@ func TestCarols(t *testing.T) {
 	}
 	fx.clock = at.Add(time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "a carol, 2 of 3 tonight") || !strings.Contains(fmt.Sprint(fx.r.posts[fairCh]), button(right)) {
+	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "christmas trivia, 2 of 3 tonight") || !strings.Contains(fmt.Sprint(fx.r.posts[fairCh]), button(right)) {
 		t.Fatal(got)
 	}
-	if got, _ := s.news(fx.clock); !strings.Contains(got, "**a carol** open now") {
+	if got, _ := s.news(fx.clock); !strings.Contains(got, "**trivia** open now") {
 		t.Fatal("the front page doesn't say a carol is open")
 	}
 	// Two of the candy canes have it once one changes their mind; the
 	// gingerbread are split one and one.
 	for user, p := range map[snowflake.ID]int{10: right, 11: wrong, 12: wrong, 20: right, 21: wrong} {
-		if said, err := fx.act(t, user, button(p)); err != nil || !strings.Contains(said, "✓ you said **"+shown[p]+"**") {
+		if said, err := fx.act(t, user, button(p)); err != nil || !strings.Contains(said, "✓ you picked **"+shown[p]+"**") {
 			t.Fatal(said, err)
 		}
 	}
 	if said, err := fx.act(t, 11, button(right)); err != nil || !strings.Contains(said, shown[right]) {
 		t.Fatal("changing an answer", said, err)
 	}
-	if _, err := fx.act(t, 99, button(right)); err == nil || !strings.Contains(err.Error(), "need a stall") {
+	if _, err := fx.act(t, 99, button(right)); err == nil || !strings.Contains(err.Error(), "on a team") {
 		t.Fatal("a member with no stall answered", err)
 	}
 	for _, bad := range []string{"fair:carol:2:1", "fair:carol:2:9:0", "fair:carol:11:0:0", "fair:carol:2:1:4", "fair:carol:x:1:0"} {
@@ -245,7 +245,7 @@ func TestCarols(t *testing.T) {
 		t.Fatal("answered late", err)
 	}
 	fx.keep()
-	if got := fx.lastEdit(t, fairCh); !strings.Contains(got, "it was **"+shown[right]+"**") || !strings.Contains(got, "only the candy canes had it") {
+	if got := fx.lastEdit(t, fairCh); !strings.Contains(got, "answer was **"+shown[right]+"**") || !strings.Contains(got, "only the candy canes got it") {
 		t.Fatal(got)
 	}
 	if fx.lights(t, kindCarol, 0) != carolLights || fx.lights(t, kindCarol, 1) != 0 {
@@ -331,7 +331,7 @@ func TestCrackers(t *testing.T) {
 	if again, err := fx.act(t, 10, "fair:cracker"); err != nil || again != said || len(fx.r.posts[channelOf(0)]) != posts {
 		t.Fatal("pulling again didn't show the same riddle", again, err)
 	}
-	for user, want := range map[snowflake.ID]string{10: "someone else", 20: "another stall", 99: "need a stall"} {
+	for user, want := range map[snowflake.ID]string{10: "someone else", 20: "another team", 99: "on a team"} {
 		if _, err := fx.act(t, user, end); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatal(user, err)
 		}
@@ -351,7 +351,7 @@ func TestCrackers(t *testing.T) {
 	if said, err := fx.crackAs(t, 11, cid, true); err != nil || !strings.Contains(said, "win 4") {
 		t.Fatal(said, err)
 	}
-	if got := fx.lastEdit(t, channelOf(0)); !strings.Contains(got, "cracked one") {
+	if got := fx.lastEdit(t, channelOf(0)); !strings.Contains(got, "got it right") {
 		t.Fatal(got)
 	}
 	if _, err := fx.crackAs(t, 11, cid, true); err == nil || !strings.Contains(err.Error(), "done") {
@@ -376,7 +376,7 @@ func TestCrackers(t *testing.T) {
 		t.Fatal("an end past the most", err)
 	}
 	fx.do(t, 13, end)
-	if said, _ := fx.crackAs(t, 13, cid, false); !strings.Contains(said, "nothing in it") {
+	if said, _ := fx.crackAs(t, 13, cid, false); !strings.Contains(said, "not quite") {
 		t.Fatal(said)
 	}
 	if _, err := fx.act(t, 13, "fair:cracker"); err == nil || !strings.Contains(err.Error(), "pulled its 3") {
@@ -393,7 +393,7 @@ func TestCrackers(t *testing.T) {
 
 	// A cracker its stall can't hear of isn't pulled.
 	fx.r.failCh = channelOf(1)
-	if _, err := fx.act(t, 20, "fair:cracker"); err == nil || !strings.Contains(err.Error(), "wouldn't pull") {
+	if _, err := fx.act(t, 20, "fair:cracker"); err == nil || !strings.Contains(err.Error(), "didn't work") {
 		t.Fatal("a cracker nobody could reach", err)
 	}
 	fx.r.failCh = 0
@@ -421,7 +421,7 @@ func TestParcel(t *testing.T) {
 	fx.dealt(t)
 	fx.clock = opening.Add(time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "night 1: a parcel") || !strings.Contains(fmt.Sprint(fx.r.posts[channelOf(0)]), "fair:tag") {
+	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "night 1's parcel") || !strings.Contains(fmt.Sprint(fx.r.posts[channelOf(0)]), "fair:tag") {
 		t.Fatal(got)
 	}
 	s := fx.m.server(guildID)
@@ -456,10 +456,10 @@ func TestParcel(t *testing.T) {
 	if said, err := open(11, in); err != nil || !strings.Contains(said, fmt.Sprintf("win %d", parcelLights[1])) {
 		t.Fatal(said, err)
 	}
-	if _, err := open(12, in); err == nil || !strings.Contains(err.Error(), "opened it already") {
+	if _, err := open(12, in); err == nil || !strings.Contains(err.Error(), "already opened it") {
 		t.Fatal("opened twice", err)
 	}
-	if said, _ := fx.act(t, 12, "fair:tag"); !strings.Contains(said, "opened it already") {
+	if said, _ := fx.act(t, 12, "fair:tag"); !strings.Contains(said, "already opened it") {
 		t.Fatal(said)
 	}
 	if fx.lights(t, kindParcel, 0) != parcelLights[1] {
@@ -476,7 +476,7 @@ func TestParcel(t *testing.T) {
 			t.Fatal(said)
 		}
 	}
-	if _, err := open(20, in1); err == nil || !strings.Contains(err.Error(), "two tries") {
+	if _, err := open(20, in1); err == nil || !strings.Contains(err.Error(), "both tries") {
 		t.Fatal("a third try", err)
 	}
 	for _, bad := range []string{"fair:open:2", "fair:open"} {
@@ -492,7 +492,7 @@ func TestParcel(t *testing.T) {
 	if _, err := fx.db.Exec(context.Background(), `update fair_member set stall = 1 where guild_id = $1 and user_id = 13`, int64(guildID)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fx.act(t, 13, "fair:tag"); err == nil || !strings.Contains(err.Error(), "that's your one") {
+	if _, err := fx.act(t, 13, "fair:tag"); err == nil || !strings.Contains(err.Error(), "you only get one") {
 		t.Fatal("a second tag at another stall", err)
 	}
 

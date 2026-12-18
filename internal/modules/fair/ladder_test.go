@@ -23,7 +23,7 @@ func TestLadderScreen(t *testing.T) {
 		"mid":   {212, 187, 187, 140, 96, 88, 60, 31, 4},
 		"late":  {1204, 1187, 987, 940, 1296, 788, 660, 531, 1290},
 	}
-	tabs := map[string]string{"empty": "opens 21 dec", "mid": "night 4 of 10", "late": "new year's eve"}
+	tabs := map[string]string{"empty": "starts dec 21", "mid": "night 4 of 10", "late": "new year's eve"}
 	for name, sum := range sums {
 		b, err := LadderScreen(sum, tabs[name])
 		if err != nil {
@@ -88,12 +88,12 @@ func TestNews(t *testing.T) {
 		want string
 		ring bool
 	}{
-		{opening.Add(-time.Hour), "**opens** <t:", false},
+		{opening.Add(-time.Hour), "**starts** <t:", false},
 		{opening.Add(time.Hour), "**night 1 of 10** the longest night", true},
-		{opening.Add(bellAt[0] + time.Minute), "ringing now", true},
-		{opening.Add(bellAt[1] + time.Hour), "**closes** <t:", false},
-		{s.closesAt(1).Add(time.Minute), "**night 2 opens** <t:", false},
-		{s.opensAt(truce).Add(time.Hour), "the truce", true},
+		{opening.Add(bellAt[0] + time.Minute), "happening now", true},
+		{opening.Add(bellAt[1] + time.Hour), "**ends** <t:", false},
+		{s.closesAt(1).Add(time.Minute), "**night 2 starts** <t:", false},
+		{s.opensAt(truce).Add(time.Hour), "truce", true},
 		{s.opensAt(finale).Add(time.Hour), "**new year's eve. the tenth stall", true},
 		{s.ends().Add(time.Hour), "the fair is over", false},
 	} {
@@ -102,11 +102,11 @@ func TestNews(t *testing.T) {
 			t.Errorf("at %v: %q, ring %v", c.at, got, ring)
 		}
 	}
-	if got, _ := s.news(opening.Add(-time.Hour)); !strings.Contains(got, "dealt before it opens") {
+	if got, _ := s.news(opening.Add(-time.Hour)); !strings.Contains(got, "picked before it starts") {
 		t.Error("before the deal:", got)
 	}
 	s.dealt = true
-	if got, _ := s.news(opening.Add(-time.Hour)); !strings.Contains(got, "press my stall") {
+	if got, _ := s.news(opening.Add(-time.Hour)); !strings.Contains(got, "press my team") {
 		t.Error("after the deal:", got)
 	}
 	for n := 1; n <= finale; n++ {

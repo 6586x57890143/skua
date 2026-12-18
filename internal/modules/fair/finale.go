@@ -79,7 +79,7 @@ func (m *Module) morning(ctx context.Context, s server) error {
 	for _, st := range standings(sum) {
 		lines = append(lines, fmt.Sprintf("%s **%s** %d", ordinal(st.place), stalls[st.stall].name, st.lights))
 	}
-	body := fmt.Sprintf("the last midnight has rung, and the midwinter fair is over. %s won it\n%s\nevery case and every draw came from one secret. here it is, and its sha-256 is the seal from the first night\n```\n%s\n```",
+	body := fmt.Sprintf("the last midnight round is done and the midwinter fair is over. %s won\n%s\nevery mystery and every random draw came from one secret. here it is, and its sha-256 hash matches the one posted on the first night\n```\n%s\n```",
 		stallNames(won), strings.Join(lines, "\n"), hex.EncodeToString(s.secret))
 	const name = "fair.webp"
 	alt := "the ten nights of the fair, the stalls lighting up night by night, and the winners' ribbon"
@@ -94,7 +94,7 @@ func (m *Module) morning(ctx context.Context, s server) error {
 	}
 	m.change(s.id, false, func(s *server) { s.won = won })
 	if s.calls != 0 && s.calls != s.channel {
-		if err := m.send(ctx, s.id, s.calls, brand.Card(brand.ColorOK, Name, "the midwinter fair", fmt.Sprintf("%s won the midwinter fair. the film of it is in <#%s>", stallNames(won), s.channel))); err != nil {
+		if err := m.send(ctx, s.id, s.calls, brand.Card(brand.ColorOK, Name, "the midwinter fair", fmt.Sprintf("%s won the midwinter fair. the recap film is in <#%s>", stallNames(won), s.channel))); err != nil {
 			m.log.Warn("fair: telling the server", "guild", s.id, "err", err)
 		}
 	}
@@ -121,7 +121,7 @@ func (m *Module) match(ctx context.Context, s server) error {
 		total += p.PP
 	}
 	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorOK, Name, "the match",
-		fmt.Sprintf("pp matched what the fair paid: **%s pp** to %s, more for a higher stall and for more nights played\n-# minted once, and counted toward the season's grants", core.Grouped(total), plural(len(paid), "member", "members"))))
+		fmt.Sprintf("pp matched what the fair paid out: **%s pp** to %s, with more for higher-placed teams and for playing more nights\n-# paid once, and it counts toward the season's limit", core.Grouped(total), plural(len(paid), "member", "members"))))
 }
 
 // finalShares is everyone's weight in the match: their stall's place from
@@ -246,7 +246,7 @@ func (m *Module) drawCodes(ctx context.Context, s server) error {
 	}
 	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("is one mine?", id+":prize"), "pp_key"))
 	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorOK, Name, "the prizes",
-		fmt.Sprintf("%s drawn among %s who played %d nights or more. the button says whether one is yours, and only you see it", plural(n, "prize code was", "prize codes were"), stallNames(s.won), codesFrom), row))
+		fmt.Sprintf("%s drawn among %s who played %d nights or more. press the button to see if you won one. only you will see the answer", plural(n, "prize code was", "prize codes were"), stallNames(s.won), codesFrom), row))
 }
 
 // prize is the is one mine button.
@@ -256,9 +256,9 @@ func (m *Module) prize(ctx context.Context, e *events.ComponentInteractionCreate
 		return err
 	}
 	if len(codes) == 0 {
-		return e.CreateMessage(private(brand.Card(brand.ColorIdle, Name, "the prizes", "none of them is yours this time")))
+		return e.CreateMessage(private(brand.Card(brand.ColorIdle, Name, "the prizes", "you didn't win one this time")))
 	}
-	return e.CreateMessage(private(brand.Card(brand.ColorOK, Name, "your prize", "one of the prize codes is yours. keep it to yourself\n```\n"+strings.Join(codes, "\n")+"\n```")))
+	return e.CreateMessage(private(brand.Card(brand.ColorOK, Name, "your prize", "you won a prize code. keep it to yourself\n```\n"+strings.Join(codes, "\n")+"\n```")))
 }
 
 // askCodes is the prize codes button on /help.
@@ -266,7 +266,7 @@ func (m *Module) askCodes(e *events.ComponentInteractionCreate) error {
 	return e.Modal(discord.ModalCreate{
 		CustomID: id + ":codes",
 		Title:    "the fair's prize codes",
-		Components: []discord.LayoutComponent{discord.NewLabel("one a line, drawn among the winners", discord.TextInputComponent{
+		Components: []discord.LayoutComponent{discord.NewLabel("one per line. they're drawn among the winners", discord.TextInputComponent{
 			CustomID: "codes", Style: discord.TextInputStyleParagraph, Required: true, MaxLength: 4000,
 		})},
 	})
@@ -275,7 +275,7 @@ func (m *Module) askCodes(e *events.ComponentInteractionCreate) error {
 // loadCodes is the prize codes form.
 func (m *Module) loadCodes(ctx context.Context, e *events.ModalSubmitInteractionCreate) error {
 	if m.Admin == nil || !m.Admin(e) {
-		return core.Tell("only this server's admins load the prizes")
+		return core.Tell("only this server's admins can add prize codes")
 	}
 	n := 0
 	for line := range strings.Lines(e.Data.Text("codes")) {
@@ -295,7 +295,7 @@ func (m *Module) loadCodes(ctx context.Context, e *events.ModalSubmitInteraction
 	if err != nil {
 		return err
 	}
-	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ %s added, %d in all. they're drawn among the winners on new year's morning", plural(n, "code", "codes"), all),
+	return e.CreateMessage(discord.MessageCreate{Content: fmt.Sprintf("✓ %s added, %d in total. they're drawn among the winners on new year's morning", plural(n, "code", "codes"), all),
 		Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 }
 

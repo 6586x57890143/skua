@@ -40,7 +40,7 @@ func TestPowers(t *testing.T) {
 		{"warm milk", 6, []order{gift(pMilk, 3)}, map[int]int{3: giftOne + 1}, nil},
 		{"soft hooves", 6, []order{throw(pReindeer, 4)}, map[int]int{pReindeer: hitGain, 4: -hitLoss}, map[int]string{4: "was hit by someone"}},
 		{"the hook", 6, []order{wall(pCanes), throw(4, pCanes), throw(5, pCanes)}, map[int]int{pCanes: -hitLoss, pGinger: -hitLoss}, map[int]string{pCanes: "hooked a snowball from the snowglobes onto the gingerbread"}},
-		{"no hook off its own", 6, []order{wall(pCanes), throw(pGinger, pCanes)}, map[int]int{pCanes: 0, pGinger: 0}, map[int]string{pCanes: "walled off"}},
+		{"no hook off its own", 6, []order{wall(pCanes), throw(pGinger, pCanes)}, map[int]int{pCanes: 0, pGinger: 0}, map[int]string{pCanes: "blocked"}},
 		{"no hook without a wall", 6, []order{throw(4, pCanes)}, map[int]int{pCanes: -hitLoss, pGinger: 0}, nil},
 		{"frost", 6, []order{own(pFlakes, orderFreeze, 0), throw(0, 2), throw(0, 3), throw(0, 4)}, map[int]int{2: 0, 3: 0, 4: -hitLoss, pFlakes: 2}, map[int]string{pFlakes: "froze a snowball from the candy canes"}},
 		{"evergreen", 6, []order{throw(0, pTrees), throw(1, pTrees), throw(2, pTrees), throw(3, pTrees)}, map[int]int{pTrees: -hitLoss}, nil},
@@ -179,20 +179,20 @@ func TestLaterNights(t *testing.T) {
 	s := fx.m.server(guildID)
 	night := func(n int) { fx.clock = s.opensAt(n).Add(time.Minute); fx.keep() }
 
-	if _, err := fx.act(t, 10, "fair:notes"); err == nil || !strings.Contains(err.Error(), "opens") {
+	if _, err := fx.act(t, 10, "fair:notes"); err == nil || !strings.Contains(err.Error(), "starts") {
 		t.Fatal("a note before the fair", err)
 	}
 	night(3)
-	if _, err := fx.act(t, 10, "fair:notes"); err == nil || !strings.Contains(err.Error(), "sixth night") {
+	if _, err := fx.act(t, 10, "fair:notes"); err == nil || !strings.Contains(err.Error(), "night 6") {
 		t.Fatal("a note on night 3", err)
 	}
-	if _, err := fx.act(t, 10, "fair:forge"); err == nil || !strings.Contains(err.Error(), "eighth night") {
+	if _, err := fx.act(t, 10, "fair:forge"); err == nil || !strings.Contains(err.Error(), "night 8") {
 		t.Fatal("a forgery on night 3", err)
 	}
 
 	// The sixth: envoys, powers and the glass.
 	night(6)
-	if got := fmt.Sprint(fx.r.posts[channelOf(0)]); !strings.Contains(got, "fair:notes") || !strings.Contains(got, "envoy carries 3 notes") {
+	if got := fmt.Sprint(fx.r.posts[channelOf(0)]); !strings.Contains(got, "fair:notes") || !strings.Contains(got, "can send 3 notes") {
 		t.Fatal(got)
 	}
 	if said, err := fx.act(t, 10, "fair:notes"); err != nil || !strings.Contains(said, "3 notes left") {
@@ -219,7 +219,7 @@ func TestLaterNights(t *testing.T) {
 	if _, err := fx.form(t, 11, "fair:note:6:3.s", map[string]string{"note": "one more"}); err == nil || !strings.Contains(err.Error(), "three notes") {
 		t.Fatal("a fourth note", err)
 	}
-	if _, err := fx.form(t, 20, "fair:note:6:0.s", map[string]string{"note": "the password is"}); err == nil || !strings.Contains(err.Error(), "won't carry") {
+	if _, err := fx.form(t, 20, "fair:note:6:0.s", map[string]string{"note": "the password is"}); err == nil || !strings.Contains(err.Error(), "won't send") {
 		t.Fatal("carried what the screen blocks", err)
 	}
 	for _, bad := range []string{"fair:note:6:9.s", "fair:note:6:1.x", "fair:note:5:1.s"} {
@@ -235,7 +235,7 @@ func TestLaterNights(t *testing.T) {
 	if _, err := fx.act(t, 20, button); err == nil {
 		t.Fatal("a member saw who wrote a note")
 	}
-	if said, err := fx.asAdmin(t, 99, button); err != nil || !strings.Contains(said, "<@10> wrote it, for the candy canes") {
+	if said, err := fx.asAdmin(t, 99, button); err != nil || !strings.Contains(said, "<@10> wrote it for the candy canes") {
 		t.Fatal(said, err)
 	}
 	said, err := fx.act(t, 10*(pFlakes+1), "fair:orders")
@@ -260,7 +260,7 @@ func TestLaterNights(t *testing.T) {
 	}
 	fx.clock = s.closesAt(6).Add(-30 * time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(pGlobes)]); !strings.Contains(got, "the glass clears") {
+	if got := text(fx.r.posts[channelOf(pGlobes)]); !strings.Contains(got, "here are the orders") {
 		t.Fatal(got)
 	}
 	if n, err := mostOrders(ctx, fx.db, guildID, 7, pStockings); err != nil || n != orders+carried {
@@ -277,20 +277,20 @@ func TestLaterNights(t *testing.T) {
 	}
 	fx.clock = s.closesAt(7).Add(time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "the lying witness was clue") {
+	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "was the lying witness") {
 		t.Fatal(got)
 	}
 
 	// The eighth: forgeries.
 	night(8)
 	before, _ := totals(ctx, fx.db, guildID)
-	if said, err := fx.act(t, 10, "fair:forge"); err != nil || !strings.Contains(said, "slip a forged clue") {
+	if said, err := fx.act(t, 10, "fair:forge"); err != nil || !strings.Contains(said, "plant a fake clue") {
 		t.Fatal(said, err)
 	}
-	if _, err := fx.act(t, 10, "fair:forgeat:8", "0"); err == nil || !strings.Contains(err.Error(), "own stall") {
+	if _, err := fx.act(t, 10, "fair:forgeat:8", "0"); err == nil || !strings.Contains(err.Error(), "own team") {
 		t.Fatal("forged its own", err)
 	}
-	if said, err := fx.act(t, 10, "fair:forgeat:8", "1"); err != nil || !strings.Contains(said, "✓ it's in the gingerbread's deck") {
+	if said, err := fx.act(t, 10, "fair:forgeat:8", "1"); err != nil || !strings.Contains(said, "✓ it's in the gingerbread clues now") {
 		t.Fatal(said, err)
 	}
 	if _, err := fx.act(t, 11, "fair:forgeat:8", "2"); err == nil {
@@ -305,7 +305,7 @@ func TestLaterNights(t *testing.T) {
 	if err := addDeed(ctx, fx.db, guildID, 8, rival, 40, deedClue, c3.decoy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fx.act(t, 30, "fair:forgeat:8", strconv.Itoa(rival)); err == nil || !strings.Contains(err.Error(), "seen too much") {
+	if _, err := fx.act(t, 30, "fair:forgeat:8", strconv.Itoa(rival)); err == nil || !strings.Contains(err.Error(), "seen too many") {
 		t.Fatal("forged a deck already out", err)
 	}
 	after, _ := totals(ctx, fx.db, guildID)
@@ -325,20 +325,20 @@ func TestLaterNights(t *testing.T) {
 	if c := fx.m.caseFor(s, 8, 1); c.forged < 0 {
 		t.Fatal("a restart forgot the forgery")
 	}
-	if said, err := fx.act(t, 20, "fair:name"); err != nil || !strings.Contains(said, "one guess a stall") {
+	if said, err := fx.act(t, 20, "fair:name"); err != nil || !strings.Contains(said, "one guess a night") {
 		t.Fatal(said, err)
 	}
 	if _, err := fx.act(t, 30, "fair:named:8", "0"); err == nil {
 		t.Fatal("took a clue numbered 0")
 	}
 	wrong := c.label((c.forged + 1) % len(c.clues))
-	if said, err := fx.act(t, 30, "fair:named:8", strconv.Itoa(wrong)); err != nil || !strings.Contains(said, "it wasn't") {
+	if said, err := fx.act(t, 30, "fair:named:8", strconv.Itoa(wrong)); err != nil || !strings.Contains(said, "but it was real") {
 		t.Fatal(said, err)
 	}
-	if said, err := fx.act(t, 20, "fair:named:8", strconv.Itoa(c.label(c.forged))); err != nil || !strings.Contains(said, "the **candy canes** slipped it in") {
+	if said, err := fx.act(t, 20, "fair:named:8", strconv.Itoa(c.label(c.forged))); err != nil || !strings.Contains(said, "the **candy canes** planted it") {
 		t.Fatal(said, err)
 	}
-	if _, err := fx.act(t, 21, "fair:named:8", "1"); err == nil || !strings.Contains(err.Error(), "already named") {
+	if _, err := fx.act(t, 21, "fair:named:8", "1"); err == nil || !strings.Contains(err.Error(), "already made its guess") {
 		t.Fatal("a second guess", err)
 	}
 	after, _ = totals(ctx, fx.db, guildID)
@@ -347,7 +347,7 @@ func TestLaterNights(t *testing.T) {
 	}
 	fx.clock = s.closesAt(8).Add(time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(1)]); !strings.Contains(got, "was forged by the candy canes") {
+	if got := text(fx.r.posts[channelOf(1)]); !strings.Contains(got, "was a fake planted by the candy canes") {
 		t.Fatal(got)
 	}
 
@@ -363,7 +363,7 @@ func TestLaterNights(t *testing.T) {
 			t.Fatalf("the %s settle the split case alone", stalls[i].name)
 		}
 	}
-	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "split three ways") {
+	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "shared three ways") {
 		t.Fatal(got)
 	}
 }
