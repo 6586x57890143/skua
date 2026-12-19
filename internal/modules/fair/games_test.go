@@ -174,7 +174,7 @@ func TestBells(t *testing.T) {
 		t.Fatal("answered late", err)
 	}
 	fx.keep()
-	got := text(fx.r.posts[fairCh])
+	got := fx.lastEdit(t, fairCh)
 	if !strings.Contains(got, fmt.Sprintf("**%d geese**", n)) || !strings.Contains(got, "1st **candy canes** guessed") {
 		t.Fatal(got)
 	}

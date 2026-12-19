@@ -77,10 +77,8 @@ func (m *Module) payNight(ctx context.Context, s server, night int) error {
 		return err
 	}
 	byStall := map[int][]Paid{}
-	var sum int64
 	for _, p := range paid {
 		byStall[at[p.User]] = append(byStall[at[p.User]], p)
-		sum += p.PP
 	}
 	// Paid is paid; a receipt that fails is logged, and pp's ledger holds it.
 	for i, t := range s.teams {
@@ -99,10 +97,6 @@ func (m *Module) payNight(ctx context.Context, s server, night int) error {
 				m.log.Warn("fair: a receipt", "guild", s.id, "err", err)
 			}
 		}
-	}
-	if err := m.send(ctx, s.id, s.channel, brand.Card(brand.ColorOK, Name, fmt.Sprintf("night %d's pay", night),
-		fmt.Sprintf("**%s pp** from the contest fund went to %s who took part\n-# each team's payouts are posted in its own channel", core.Grouped(sum), plural(len(paid), "member", "members")))); err != nil {
-		m.log.Warn("fair: the pay", "guild", s.id, "err", err)
 	}
 	return nil
 }

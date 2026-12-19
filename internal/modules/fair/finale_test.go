@@ -201,7 +201,7 @@ func TestNewYear(t *testing.T) {
 	}
 	fx.clock = start.Add(11 * time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "fireworks**") || !strings.Contains(got, "20 lights") {
+	if got := fx.lastEdit(t, fairCh); !strings.Contains(got, "fireworks**") || !strings.Contains(got, "20 lights") {
 		t.Fatal(got)
 	}
 

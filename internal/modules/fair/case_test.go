@@ -246,7 +246,7 @@ func TestTheCase(t *testing.T) {
 	fx.clock = opening.Add(nightLong + time.Minute)
 	fx.keep()
 	got := text(fx.r.posts[fairCh])
-	if !strings.Contains(got, "night 1's mysteries") || !strings.Contains(got, "**candy canes** solved it on the 2nd try for 25 lights") || !strings.Contains(got, "didn't answer") {
+	if !strings.Contains(got, "night 1 is over") || !strings.Contains(got, "**solved the mystery** the **candy canes** (2nd try)") || !strings.Contains(got, "1st the **candy canes** with 34") || !strings.Contains(got, "**night 2** starts") {
 		t.Fatal(got)
 	}
 	if got := fx.tonight(t, 1, 0); !strings.Contains(got, cs.cast.answer(cs.answer)) || !strings.Contains(got, "solved on the 2nd try") || strings.Contains(got, "take a clue") {
@@ -449,8 +449,8 @@ func TestNightPays(t *testing.T) {
 	if s := text(fx.r.posts[channelOf(0)]); !strings.Contains(s, "night 1's pay") || !strings.Contains(s, "<@10> 490 pp") {
 		t.Fatal(s)
 	}
-	if s := text(fx.r.posts[fairCh]); !strings.Contains(s, "**520 pp** from the contest fund went to 2 members") {
-		t.Fatal(s)
+	if s := text(fx.r.posts[fairCh]); strings.Contains(s, "pay") {
+		t.Fatal("the pay is the teams' own news", s)
 	}
 }
 
