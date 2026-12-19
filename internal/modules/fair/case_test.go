@@ -157,7 +157,7 @@ func TestTheCase(t *testing.T) {
 	}
 	fx.clock = opening.Add(time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "night 1's mystery") || !strings.Contains(got, "**suspects**") {
+	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "night 1 for the candy canes") || !strings.Contains(got, "**suspects**") {
 		t.Fatal(got)
 	}
 	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "sha-256") {
@@ -248,7 +248,7 @@ func TestTheCase(t *testing.T) {
 	if !strings.Contains(got, "night 1's mysteries") || !strings.Contains(got, "**candy canes** solved it on the 2nd try for 25 lights") || !strings.Contains(got, "didn't answer") {
 		t.Fatal(got)
 	}
-	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, cs.cast.answer(cs.answer)) {
+	if got := fx.tonight(t, 1, 0); !strings.Contains(got, cs.cast.answer(cs.answer)) || !strings.Contains(got, "solved on the 2nd try") || strings.Contains(got, "take a clue") {
 		t.Fatal(got)
 	}
 	if _, err := fx.act(t, a, "fair:clue"); err == nil || !strings.Contains(err.Error(), "starts") {

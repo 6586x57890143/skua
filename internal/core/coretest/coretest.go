@@ -164,12 +164,20 @@ func Text(content string, components []discord.LayoutComponent) string {
 		if !ok {
 			continue
 		}
-		for _, s := range box.Components {
-			if t, ok := s.(discord.TextDisplayComponent); ok {
+		say := func(c any) {
+			if t, ok := c.(discord.TextDisplayComponent); ok {
 				if out != "" {
 					out += "\n"
 				}
 				out += t.Content
+			}
+		}
+		for _, s := range box.Components {
+			say(s)
+			if sec, ok := s.(discord.SectionComponent); ok {
+				for _, t := range sec.Components {
+					say(t)
+				}
 			}
 		}
 	}

@@ -86,6 +86,8 @@ type Module struct {
 	litter map[snowflake.ID][]post
 	looked map[snowflake.ID]bool
 	messy  map[caseKey]bool
+	// tonights is each team's card for a night as it was last put up.
+	tonights map[caseKey]drawn
 	// cases are the nights' cases as they're drawn, done the clock's
 	// steps taken.
 	cases  map[caseKey]theCase
@@ -111,7 +113,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, regulars 
 		log: log, guard: g, db: db, regulars: regulars, now: time.Now, Screen: filter.Default(),
 		on:      func(snowflake.ID) bool { return true },
 		trouble: map[snowflake.ID]string{}, next: map[snowflake.ID]time.Time{}, keeping: map[snowflake.ID]bool{},
-		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{}, fresh: map[snowflake.ID]bool{}, bumped: map[snowflake.ID]time.Time{}, litter: map[snowflake.ID][]post{}, looked: map[snowflake.ID]bool{}, messy: map[caseKey]bool{},
+		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{}, fresh: map[snowflake.ID]bool{}, bumped: map[snowflake.ID]time.Time{}, litter: map[snowflake.ID][]post{}, looked: map[snowflake.ID]bool{}, messy: map[caseKey]bool{}, tonights: map[caseKey]drawn{},
 		cases: map[caseKey]theCase{}, done: map[string]bool{}, wait: map[string]time.Time{},
 	}
 	var err error
@@ -259,8 +261,10 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.joinPopup(ctx, e, args)
 	case "predict":
 		return m.predict(ctx, e, args)
+	case "foresee":
+		return m.openPredict(ctx, e)
 	case "word":
-		return m.openWord(ctx, e)
+		return m.openWord(e)
 	case "crack":
 		return m.crack(ctx, e, args)
 	case "tag":
@@ -415,11 +419,18 @@ func (m *Module) change(guild snowflake.ID, fresh bool, fn func(*server)) {
 	m.servers[guild] = s
 }
 
-// redraw has guild's ladder drawn again at a turn of the clock.
+// redraw has guild's ladder and its teams' tonight cards looked at again at a
+// turn of the clock: anyone's lights can move everyone's place.
 func (m *Module) redraw(guild snowflake.ID) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stale[guild] = true
+	for k, d := range m.tonights {
+		if k.guild == guild && !d.touched {
+			d.touched = true
+			m.tonights[k] = d
+		}
+	}
 }
 
 // mine is the card of whoever asked: their stall, or how to get one.
@@ -470,7 +481,7 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 		more = append(more, lockRow())
 	}
 	if s.smallTonight(m.now()) > 0 {
-		more = append(more, smallRow())
+		more = append(more, smallRow(s, s.smallTonight(m.now()), m.now()))
 	}
 	if s.over(m.now()) && len(s.won) > 0 {
 		body += "\n" + stallNames(s.won) + " won the fair"

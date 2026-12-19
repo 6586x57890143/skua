@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/6586x57890143/skua/internal/brand"
+	"github.com/6586x57890143/skua/internal/core"
 	"github.com/6586x57890143/skua/internal/guard"
 )
 
@@ -77,26 +78,6 @@ func (m *Module) smallClock(ctx context.Context, s server, night int, now time.T
 		m.carolsSettled(s.id, night) && (night != christmas || m.stepDone(s.id, "windowsend")) {
 		m.step(ctx, s.id, fmt.Sprintf("predictend:%d", night), func() error { return m.settlePredictions(ctx, s, night) })
 	}
-	if now.Before(s.opensAt(night)) || !now.Before(s.closesAt(night)) {
-		return
-	}
-	for i, t := range s.teams {
-		if t.channel == 0 {
-			continue
-		}
-		m.step(ctx, s.id, wordKey(night, i), func() error { return m.postWord(ctx, s, night, i) })
-		if now.Before(s.opensAt(night).Add(predictOpen)) {
-			m.step(ctx, s.id, predictKey(night, i), func() error { return m.postPredict(ctx, s, night, i) })
-		}
-		m.step(ctx, s.id, fmt.Sprintf("parcel:%d:%d", night, i), func() error {
-			card, pic, err := parcelCard(night)
-			if err != nil {
-				return err
-			}
-			_, err = m.sendID(ctx, s.id, t.channel, card, pic)
-			return err
-		})
-	}
 }
 
 // carolsSettled is whether night's carols have all been settled, so its
@@ -132,12 +113,27 @@ func (m *Module) popupsSettled(guild snowflake.ID, night int) bool {
 	return true
 }
 
-// smallRow is the small games' buttons on a member's stall card.
-func smallRow() discord.ActionRowComponent {
-	return discord.NewActionRow(
-		withEmoji(discord.NewSecondaryButton("pull a cracker", id+":cracker"), "fair_cracker"),
-		withEmoji(discord.NewSecondaryButton("read a parcel tag", id+":tag"), "fair_parcel"),
-	)
+// The small games' buttons.
+func wordButton() discord.ButtonComponent {
+	return withEmoji(discord.NewSecondaryButton("guess the word", id+":word"), "fair_window")
+}
+func tagButton() discord.ButtonComponent {
+	return withEmoji(discord.NewSecondaryButton("read a parcel tag", id+":tag"), "fair_parcel")
+}
+func crackerButton() discord.ButtonComponent {
+	return withEmoji(discord.NewSecondaryButton("pull a cracker", id+":cracker"), "fair_cracker")
+}
+func predictButton() discord.ButtonComponent {
+	return withEmoji(discord.NewSecondaryButton("make a prediction", id+":foresee"), "fair_light")
+}
+
+// smallRow is the small games on a member's own card.
+func smallRow(s server, night int, now time.Time) discord.ActionRowComponent {
+	row := discord.NewActionRow(wordButton(), tagButton(), crackerButton())
+	if now.Before(s.opensAt(night).Add(predictOpen)) {
+		row = row.AddComponents(predictButton())
+	}
+	return row
 }
 
 // withEmoji is b with skua's emoji called icon, once they're up.
@@ -151,11 +147,16 @@ func withEmoji(b discord.ButtonComponent, icon string) discord.ButtonComponent {
 // sendID posts one of the small games' cards with its files, on their own
 // budget, and says the message.
 func (m *Module) sendID(ctx context.Context, guild, channel snowflake.ID, card discord.ContainerComponent, files ...*discord.File) (snowflake.ID, error) {
+	return m.sendOn(ctx, guard.FairGame, guild, channel, card, files...)
+}
+
+// sendOn posts a card on op's budget and says the message.
+func (m *Module) sendOn(ctx context.Context, op guard.Op, guild, channel snowflake.ID, card discord.ContainerComponent, files ...*discord.File) (snowflake.ID, error) {
 	r, _ := m.client()
 	if r == nil {
 		return 0, errors.New("fair: not up yet")
 	}
-	if err := m.guard.Allow(guild, guard.FairGame); err != nil {
+	if err := m.guard.Allow(guild, op); err != nil {
 		return 0, err
 	}
 	msg, err := r.CreateMessage(channel, public(card, files...), rest.WithCtx(ctx))
@@ -169,14 +170,20 @@ func (m *Module) sendID(ctx context.Context, guild, channel snowflake.ID, card d
 // editMessage edits a small game's message, on their budget. One that was
 // deleted is let be.
 func (m *Module) editMessage(ctx context.Context, guild, channel, msg snowflake.ID, card discord.ContainerComponent, files ...*discord.File) error {
+	return m.editOn(ctx, guard.FairGame, guild, channel, msg, edited(card, files...))
+}
+
+// editOn is editMessage on op's budget.
+func (m *Module) editOn(ctx context.Context, op guard.Op, guild, channel, msg snowflake.ID, u discord.MessageUpdate) error {
 	r, _ := m.client()
 	if r == nil || channel == 0 || msg == 0 {
 		return nil
 	}
-	if err := m.guard.Allow(guild, guard.FairGame); err != nil {
+	if err := m.guard.Allow(guild, op); err != nil {
 		return err
 	}
-	_, err := r.UpdateMessage(channel, msg, edited(card, files...), rest.WithCtx(ctx))
+	u.AllowedMentions = core.NoPings()
+	_, err := r.UpdateMessage(channel, msg, u, rest.WithCtx(ctx))
 	m.guard.Done(guild, err)
 	if status(err, http.StatusNotFound) {
 		return nil

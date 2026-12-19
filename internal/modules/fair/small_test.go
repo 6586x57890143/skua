@@ -192,7 +192,7 @@ func (fx *fixture) lastEdit(t *testing.T, ch snowflake.ID) string {
 	t.Helper()
 	msg := snowflake.ID(1000 + int(fx.r.next))
 	for id := msg; id > 1000; id-- {
-		if u, ok := fx.r.edited[id]; ok && u.Components != nil {
+		if u, ok := fx.r.edited[id]; ok && u.Components != nil && fx.r.editedIn[id] == ch {
 			return coretest.Text("", *u.Components)
 		}
 	}
@@ -421,7 +421,7 @@ func TestParcel(t *testing.T) {
 	fx.dealt(t)
 	fx.clock = opening.Add(time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "night 1's parcel") || !strings.Contains(fmt.Sprint(fx.r.posts[channelOf(0)]), "fair:tag") {
+	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "0 of 3 tags read, so it needs 3 more people") || !strings.Contains(fmt.Sprint(fx.r.posts[channelOf(0)]), "fair:tag") {
 		t.Fatal(got)
 	}
 	s := fx.m.server(guildID)
@@ -453,6 +453,13 @@ func TestParcel(t *testing.T) {
 	if said, err := open(10, wrong); err != nil || !strings.Contains(said, "one try left") {
 		t.Fatal(said, err)
 	}
+	if _, err := open(11, wrong); err == nil || !strings.Contains(err.Error(), "already guessed the "+items[wrong].name) {
+		t.Fatal("spent the last try on the same guess", err)
+	}
+	fx.later(tonightEvery)
+	if got := fx.tonight(t, 1, 0); !strings.Contains(got, "it isn't the "+items[wrong].name+". 1 try left") {
+		t.Fatal(got)
+	}
 	if said, err := open(11, in); err != nil || !strings.Contains(said, fmt.Sprintf("win %d", parcelLights[1])) {
 		t.Fatal(said, err)
 	}
@@ -464,6 +471,11 @@ func TestParcel(t *testing.T) {
 	}
 	if fx.lights(t, kindParcel, 0) != parcelLights[1] {
 		t.Fatal(fx.lights(t, kindParcel, 0))
+	}
+
+	fx.later(tonightEvery)
+	if got := fx.tonight(t, 1, 0); !strings.Contains(got, "you opened it and found the **"+items[in].name) {
+		t.Fatal(got)
 	}
 
 	// The gingerbread miss twice.

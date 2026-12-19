@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/6586x57890143/skua/internal/core/coretest"
-
 	"github.com/disgoorg/snowflake/v2"
 )
 
@@ -52,8 +50,8 @@ func TestPredictions(t *testing.T) {
 	fx.dealt(t)
 	fx.clock = opening.Add(time.Hour)
 	fx.keep()
-	if !strings.Contains(text(fx.r.posts[channelOf(0)]), "night 1's predictions") {
-		t.Fatal("no predictions card")
+	if said, err := fx.act(t, 10, "fair:foresee"); err != nil || !strings.Contains(said, "night 1's predictions") {
+		t.Fatal("no predictions", said, err)
 	}
 	if _, err := fx.act(t, 10, "fair:predict:1:0", "0"); err == nil || !strings.Contains(err.Error(), "other than your own") {
 		t.Fatal("picked its own team", err)
@@ -82,11 +80,8 @@ func TestPredictions(t *testing.T) {
 	if got := fx.lights(t, kindPredict, 0); got != 2*predictRight {
 		t.Fatal("lights", got)
 	}
-	_, msg, err := loadPost(context.Background(), fx.db, guildID, predictKey(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := coretest.Text("", *fx.r.edited[msg].Components); !strings.Contains(got, "your team called** gingerbread, and 0 solved") || !strings.Contains(got, "10 lights") {
+	fx.later(tonightEvery)
+	if got := fx.tonight(t, 1, 0); !strings.Contains(got, "your team called** the gingerbread to win the night and 0 mysteries solved") || !strings.Contains(got, "10 lights") {
 		t.Fatal("the card wasn't settled:", got)
 	}
 }

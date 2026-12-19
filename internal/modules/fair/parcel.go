@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -200,21 +201,6 @@ const parcelTries = 2
 // second.
 var parcelLights = [parcelTries]int{10, 5}
 
-// parcelCard is the parcel on a stall's counter, posted as the night opens.
-func parcelCard(night int) (discord.ContainerComponent, *discord.File, error) {
-	pic, err := lineupPicture()
-	if err != nil {
-		return discord.ContainerComponent{}, nil, err
-	}
-	const name = "parcel.jpg"
-	alt := "the presents a parcel might hold: " + itemNames()
-	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's parcel", night),
-		fmt.Sprintf("your team has a parcel with three tags on it, and it holds one of the presents below. each of you can read only one tag, so it takes three of you to work out what's inside. once all three tags are read, anyone who read one can open it. you get two tries, worth %d and then %d lights",
-			boost(parcelLights[0], night), boost(parcelLights[1], night)),
-		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt}),
-		discord.NewActionRow(withEmoji(discord.NewPrimaryButton("read a tag", id+":tag"), "fair_parcel"))), discord.NewFile(name, alt, bytes.NewReader(pic)), nil
-}
-
 func itemNames() string {
 	names := make([]string, len(items))
 	for i, it := range items {
@@ -251,7 +237,23 @@ func (m *Module) readTag(ctx context.Context, e *events.ComponentInteractionCrea
 	default:
 		more = append(more, discord.NewActionRow(openMenu(night)))
 	}
-	err = e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, "a tag on the parcel", body, more...)))
+	// The presents go with the tag: the picture can take longer than an
+	// interaction waits.
+	if err := e.DeferCreateMessage(true); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slow)
+	defer cancel()
+	var files []*discord.File
+	if pic, perr := lineupPicture(); perr != nil {
+		m.log.Warn("fair: the presents' picture", "guild", guild, "err", perr)
+	} else {
+		const name = "parcel.jpg"
+		alt := "the presents a parcel might hold: " + itemNames()
+		files = append(files, discord.NewFile(name, alt, bytes.NewReader(pic)))
+		more = slices.Insert(more, 0, discord.ContainerSubComponent(discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})))
+	}
+	err = m.answer(ctx, e.ApplicationID(), e.Token(), brand.Card(brand.ColorNotice, Name, "a tag on the parcel", body, more...), files...)
 	if !first {
 		return err
 	}
@@ -260,11 +262,6 @@ func (m *Module) readTag(ctx context.Context, e *events.ComponentInteractionCrea
 		m.log.Warn("fair: a tag's deed", "guild", guild, "err", derr)
 	} else {
 		m.hand(ctx, guild, night, stall, user)
-	}
-	if ch := s.teams[stall].channel; ch != 0 && k < 3 {
-		if _, perr := m.sendID(ctx, guild, ch, brand.Card(brand.ColorIdle, Name, "the parcel", fmt.Sprintf("<@%s> read tag %d of 3", user, k+1))); perr != nil {
-			m.log.Warn("fair: telling a stall of a tag", "guild", guild, "err", perr)
-		}
 	}
 	return err
 }
@@ -356,6 +353,10 @@ func (m *Module) openParcel(ctx context.Context, e *events.ComponentInteractionC
 	}
 	in, _ := parcelFor(s.secret, night, stall)
 	m.signing.Lock()
+	if tried, _, terr := parcelTried(ctx, m.db, s, night, stall); terr == nil && pick != in && slices.Contains(tried, pick) {
+		m.signing.Unlock()
+		return core.Tell(fmt.Sprintf("a teammate already guessed the %s, and it isn't that", items[pick].name))
+	}
 	try, won, err := m.tryParcel(ctx, s, night, stall, user, pick, in)
 	m.signing.Unlock()
 	if err != nil {
@@ -364,17 +365,14 @@ func (m *Module) openParcel(ctx context.Context, e *events.ComponentInteractionC
 	if won > 0 {
 		m.redraw(guild)
 	}
-	var said, told string
+	var said string
 	switch {
 	case won > 0:
 		said = fmt.Sprintf("✓ it's the **%s**. the %s win %d lights", items[in].name, stalls[stall].name, won)
-		told = fmt.Sprintf("<@%s> opened the parcel and found the **%s**, for %d lights", user, items[in].name, won)
 	case try+1 < parcelTries:
 		said = fmt.Sprintf("it's not the %s. your team has one try left", items[pick].name)
-		told = fmt.Sprintf("<@%s> guessed the %s, but that's not it. one try left", user, items[pick].name)
 	default:
 		said = fmt.Sprintf("it's not the %s, and that was the last try. it was the **%s**", items[pick].name, items[in].name)
-		told = fmt.Sprintf("<@%s> guessed the %s, but that's not it. the parcel had the **%s** in it", user, items[pick].name, items[in].name)
 	}
 	err = e.CreateMessage(discord.MessageCreate{Content: said, Flags: discord.MessageFlagEphemeral, AllowedMentions: core.NoPings()})
 	ctx = context.WithoutCancel(ctx)
@@ -382,11 +380,6 @@ func (m *Module) openParcel(ctx context.Context, e *events.ComponentInteractionC
 		m.log.Warn("fair: a parcel's deed", "guild", guild, "err", derr)
 	} else {
 		m.hand(ctx, guild, night, stall, user)
-	}
-	if ch := s.teams[stall].channel; ch != 0 {
-		if _, perr := m.sendID(ctx, guild, ch, brand.Card(brand.ColorIdle, Name, "the parcel", told)); perr != nil {
-			m.log.Warn("fair: telling a stall of its parcel", "guild", guild, "err", perr)
-		}
 	}
 	return err
 }

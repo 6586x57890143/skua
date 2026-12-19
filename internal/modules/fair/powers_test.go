@@ -277,7 +277,7 @@ func TestLaterNights(t *testing.T) {
 	}
 	fx.clock = s.closesAt(7).Add(time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "was the lying witness") {
+	if got := fx.tonight(t, 7, 0); !strings.Contains(got, "was the lying witness") {
 		t.Fatal(got)
 	}
 
@@ -347,7 +347,7 @@ func TestLaterNights(t *testing.T) {
 	}
 	fx.clock = s.closesAt(8).Add(time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(1)]); !strings.Contains(got, "was a fake planted by the candy canes") {
+	if got := fx.tonight(t, 8, 1); !strings.Contains(got, "was a fake planted by the candy canes") {
 		t.Fatal(got)
 	}
 
