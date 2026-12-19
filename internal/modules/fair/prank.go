@@ -217,8 +217,12 @@ func prankAlt(p aPrank) string {
 }
 
 // drawMischief is team i's prank card as it stands, with its picture while
-// a prank is on their stall.
+// a prank is on their stall. Once the fair is open it's always the closed
+// one, whoever asks.
 func (m *Module) drawMischief(ctx context.Context, s server, i int) (discord.ContainerComponent, []*discord.File, error) {
+	if !s.mischiefOn(m.now()) {
+		return brand.Card(brand.ColorIdle, Name, "mischief before the fair", "the fair is open, so the pranks are over"), nil, nil
+	}
 	b, err := loadMess(ctx, m.db, s.id, i)
 	if err != nil {
 		return discord.ContainerComponent{}, nil, err
@@ -253,22 +257,35 @@ func (m *Module) postMischief(ctx context.Context, s server, i int) error {
 	if err != nil {
 		return err
 	}
-	// It went up: whatever goes wrong from here, a card too many is better
-	// than a prank nobody saw, and tidy takes down the spare.
 	if err := savePost(ctx, m.db, s.id, mischiefKey(i), ch, msg); err != nil {
+		// It went up, but skua won't know it again: the one before stays
+		// the team's card.
 		m.log.Warn("fair: keeping a mischief card", "guild", s.id, "err", err)
+		m.throwOut(s.id, post{ch, msg})
+		m.markMessy(s.id, i)
 		return nil
 	}
 	if old != 0 {
-		if err := m.takeDown(ctx, s.id, was, old); err != nil {
-			m.log.Warn("fair: taking down a mischief card", "guild", s.id, "err", err)
-		}
+		m.throwOut(s.id, post{was, old})
 	}
 	return nil
 }
 
-// editMischief brings team i's prank card up to date where it is.
-func (m *Module) editMischief(ctx context.Context, s server, i int) error {
+// markMessy has team i's prank card brought up to date at the next turn.
+func (m *Module) markMessy(guild snowflake.ID, i int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.messy[caseKey{guild: guild, stall: i}] = true
+}
+
+// editMischief brings team i's prank card up to date where it is. One that
+// fails is tried again at the next turn.
+func (m *Module) editMischief(ctx context.Context, s server, i int) (err error) {
+	defer func() {
+		if err != nil {
+			m.markMessy(s.id, i)
+		}
+	}()
 	m.boards[i].Lock()
 	defer m.boards[i].Unlock()
 	ch, msg, err := loadPost(ctx, m.db, s.id, mischiefKey(i))
@@ -339,43 +356,55 @@ func (m *Module) bumpMischief(ctx context.Context, s server, i int, now time.Tim
 // post is one message in a channel.
 type post struct{ channel, msg snowflake.ID }
 
-// tidies is how many old prank messages go at a turn, eight a minute.
+// tidies is how many old messages go at a turn, eight a minute.
 const tidies = 2
 
-// tidyMischief takes down, a few at a turn, what pranks left behind when
-// each had a card of its own, and any spare card. Only skua's own prank
-// messages: they're looked for once a boot, back to each team's greeting.
+// throwOut has skua's own messages taken down, a few at each turn.
+func (m *Module) throwOut(guild snowflake.ID, ps ...post) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.litter[guild] = append(m.litter[guild], ps...)
+}
+
+// tidy takes down the next of the messages thrown out. One that won't go
+// is tried again after the rest.
+func (m *Module) tidy(ctx context.Context, guild snowflake.ID) {
+	m.mu.Lock()
+	n := min(tidies, len(m.litter[guild]))
+	now := m.litter[guild][:n:n]
+	m.litter[guild] = m.litter[guild][n:]
+	m.mu.Unlock()
+	for _, p := range now {
+		if err := m.takeDown(ctx, guild, p.channel, p.msg); err != nil {
+			m.log.Warn("fair: taking down an old message", "guild", guild, "err", err)
+			m.throwOut(guild, p)
+		}
+	}
+}
+
+// lookForLitter throws out what pranks left behind when each had a card of
+// its own, and any spare card. Only skua's own prank messages: they're
+// looked for once a boot, back to each team's greeting.
 // ponytail: only for december 2026; drop it after the fair.
-func (m *Module) tidyMischief(ctx context.Context, s server) {
+func (m *Module) lookForLitter(ctx context.Context, s server) {
 	m.mu.Lock()
-	old, looked := m.litter[s.id]
+	looked := m.looked[s.id]
+	m.looked[s.id] = true
 	m.mu.Unlock()
-	if !looked {
-		for i := range s.teams {
-			found, err := m.findLitter(ctx, s, i)
-			if err != nil {
-				// What a channel won't show stays up. The rest still goes.
-				m.log.Warn("fair: looking for old prank messages", "guild", s.id, "err", err)
-			}
-			old = append(old, found...)
-			if len(found) == 0 {
-				continue
-			}
-			// The card from before has the old words on it.
-			if err := m.editMischief(ctx, s, i); err != nil {
-				m.log.Warn("fair: refreshing a mischief card", "guild", s.id, "err", err)
-			}
+	if looked {
+		return
+	}
+	for i := range s.teams {
+		found, err := m.findLitter(ctx, s, i)
+		if err != nil {
+			// What a channel won't show stays up. The rest still goes.
+			m.log.Warn("fair: looking for old prank messages", "guild", s.id, "err", err)
+		}
+		if len(found) > 0 {
+			m.throwOut(s.id, found...)
+			m.markMessy(s.id, i) // its card has the old words on it
 		}
 	}
-	n := min(tidies, len(old))
-	for _, p := range old[:n] {
-		if err := m.takeDown(ctx, s.id, p.channel, p.msg); err != nil {
-			m.log.Warn("fair: taking down an old prank message", "guild", s.id, "err", err)
-		}
-	}
-	m.mu.Lock()
-	m.litter[s.id] = old[n:]
-	m.mu.Unlock()
 }
 
 // findLitter is team i's old prank messages, newest first.
@@ -564,6 +593,7 @@ func (m *Module) prank(ctx context.Context, e *events.ModalSubmitInteractionCrea
 		if _, derr := m.db.Exec(ctx, `delete from fair_prank where id = $1`, pid); derr != nil {
 			m.log.Warn("fair: dropping a prank that didn't land", "guild", guild, "err", derr)
 		}
+		m.markMessy(guild, to) // another prank's card may have this one on it
 		return err
 	}
 	if err := m.editMischief(ctx, s, at); err != nil {
@@ -659,6 +689,7 @@ func (m *Module) cleanPrank(ctx context.Context, e *events.ComponentInteractionC
 	case !ok || at != p.to:
 		return core.Tell("only the " + stalls[p.to].name + " can clean up their own stall")
 	case cleaned:
+		m.markMessy(guild, p.to) // the card still had it on
 		return core.Tell("someone already cleaned that up")
 	}
 	tag, err := m.db.Exec(ctx, `update fair_prank set cleaned_by = $3, cleaned_at = now() where guild_id = $1 and id = $2 and cleaned_by = 0`, int64(guild), pid, int64(user))
@@ -666,6 +697,7 @@ func (m *Module) cleanPrank(ctx context.Context, e *events.ComponentInteractionC
 		return err
 	}
 	if tag.RowsAffected() == 0 {
+		m.markMessy(guild, p.to) // the card still had it on
 		return core.Tell("someone already cleaned that up")
 	}
 	m.redraw(guild)
@@ -677,9 +709,7 @@ func (m *Module) cleanPrank(ctx context.Context, e *events.ComponentInteractionC
 	// A card from when each prank had its own is done with.
 	_, card, err := loadPost(ctx, m.db, guild, mischiefKey(p.to))
 	if err == nil && card != 0 && e.Message.ID < card {
-		if err := m.takeDown(ctx, guild, e.Channel().ID(), e.Message.ID); err != nil {
-			m.log.Warn("fair: taking down an old prank message", "guild", guild, "err", err)
-		}
+		m.throwOut(guild, post{e.Channel().ID(), e.Message.ID})
 	}
 	return m.editMischief(ctx, m.server(guild), p.to)
 }
@@ -746,15 +776,10 @@ func (t mischief) line() string {
 func (m *Module) mischiefEnd(ctx context.Context, s server) error {
 	// Each team's card says it's over, so the button isn't pressed for
 	// nothing. A card skua can't edit doesn't hold anything up.
-	shut := brand.Card(brand.ColorIdle, Name, "mischief before the fair", "the fair is open, so the pranks are over")
 	for i := range s.teams {
-		m.boards[i].Lock()
-		if ch, msg, err := loadPost(ctx, m.db, s.id, mischiefKey(i)); err == nil {
-			if err := m.editMessage(ctx, s.id, ch, msg, shut); err != nil {
-				m.log.Warn("fair: closing a mischief card", "guild", s.id, "err", err)
-			}
+		if err := m.editMischief(ctx, s, i); err != nil {
+			m.log.Warn("fair: closing a mischief card", "guild", s.id, "err", err)
 		}
-		m.boards[i].Unlock()
 	}
 	t, err := loadMischief(ctx, m.db, s.id)
 	if err != nil || t.all == 0 || s.channel == 0 {
@@ -818,6 +843,21 @@ func loadPrank(ctx context.Context, db DB, guild snowflake.ID, pid int64) (aPran
 // mischiefClock puts the mischief card up in each team channel while the
 // pranks are on, and names the most mischievous team when the fair opens.
 func (m *Module) mischiefClock(ctx context.Context, s server, now time.Time) {
+	defer m.tidy(ctx, s.id)
+	defer func() {
+		for i := range s.teams {
+			k := caseKey{guild: s.id, stall: i}
+			m.mu.Lock()
+			messy := m.messy[k]
+			delete(m.messy, k)
+			m.mu.Unlock()
+			if messy {
+				if err := m.editMischief(ctx, s, i); err != nil {
+					m.log.Warn("fair: refreshing a mischief card", "guild", s.id, "err", err)
+				}
+			}
+		}
+	}()
 	if s.mischiefOn(now) {
 		// Each after its team heard who's on it, the server after it heard
 		// the teams are picked.
@@ -834,7 +874,7 @@ func (m *Module) mischiefClock(ctx context.Context, s server, now time.Time) {
 			})
 			m.bumpMischief(ctx, s, i, now)
 		}
-		m.tidyMischief(ctx, s)
+		m.lookForLitter(ctx, s)
 		if s.calls != 0 && s.greeted&(1<<Stalls) != 0 {
 			m.step(ctx, s.id, "mischiefcall", func() error { return m.send(ctx, s.id, s.calls, mischiefCall(s)) })
 		}

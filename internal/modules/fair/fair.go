@@ -80,8 +80,12 @@ type Module struct {
 	fresh map[snowflake.ID]bool
 	// bumped is when each team channel's prank card was last looked at.
 	bumped map[snowflake.ID]time.Time
-	// litter is the old prank messages still to take down, once looked for.
+	// litter is skua's own messages still to take down, looked whether the
+	// old prank ones were looked for since boot, and messy the prank cards
+	// that don't say how things stand.
 	litter map[snowflake.ID][]post
+	looked map[snowflake.ID]bool
+	messy  map[caseKey]bool
 	// cases are the nights' cases as they're drawn, done the clock's
 	// steps taken.
 	cases  map[caseKey]theCase
@@ -107,7 +111,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, regulars 
 		log: log, guard: g, db: db, regulars: regulars, now: time.Now, Screen: filter.Default(),
 		on:      func(snowflake.ID) bool { return true },
 		trouble: map[snowflake.ID]string{}, next: map[snowflake.ID]time.Time{}, keeping: map[snowflake.ID]bool{},
-		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{}, fresh: map[snowflake.ID]bool{}, bumped: map[snowflake.ID]time.Time{}, litter: map[snowflake.ID][]post{},
+		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{}, fresh: map[snowflake.ID]bool{}, bumped: map[snowflake.ID]time.Time{}, litter: map[snowflake.ID][]post{}, looked: map[snowflake.ID]bool{}, messy: map[caseKey]bool{},
 		cases: map[caseKey]theCase{}, done: map[string]bool{}, wait: map[string]time.Time{},
 	}
 	var err error

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -107,6 +108,7 @@ func TestPranks(t *testing.T) {
 		t.Fatal("a seventh prank in an hour", said)
 	}
 
+	fx.tidied()
 	// Still one card up, each before it taken down.
 	if up := fx.up(1); up != 1 {
 		t.Fatalf("%d prank cards up after six pranks", up)
@@ -127,6 +129,7 @@ func TestPranks(t *testing.T) {
 	if _, err := fx.act(t, 20, clean); err != nil {
 		t.Fatal(err)
 	}
+	fx.tidied()
 	if got := fx.prankCard(t, 1); !strings.Contains(got, "and 1 more") || !fx.r.deleted[9] {
 		t.Fatal("after a clean-up from an old card", got, fx.r.deleted)
 	}
@@ -204,6 +207,50 @@ func (fx *fixture) prankCard(t *testing.T, i int) string {
 	return text(posts[len(posts)-1:])
 }
 
+// tidied has everything skua threw out taken down.
+func (fx *fixture) tidied() {
+	for len(fx.m.litter[guildID]) > 0 {
+		fx.m.tidy(context.Background(), guildID)
+	}
+}
+
+// A clean-up whose edit fails is shown at the next turn, and a card asked
+// for once the fair is open is the closed one.
+func TestPrankCardCatchesUp(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t)
+	fx.people(10, 2, 5, roleOf(0))
+	fx.people(20, 2, 5, roleOf(1))
+	fx.dealt(t)
+	fx.keep()
+	for _, u := range []snowflake.ID{10, 11} {
+		if _, err := fx.pull(t, u, 1, 0, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := loadMess(ctx, fx.db, guildID, 1)
+	if err != nil || len(b.standing) != 2 {
+		t.Fatal(b, err)
+	}
+	fx.r.failEdit = answer(http.StatusBadGateway)
+	if _, err := fx.act(t, 20, fmt.Sprintf("fair:clean:%d", b.standing[0].id)); err == nil {
+		t.Fatal("the edit didn't fail")
+	}
+	fx.r.failEdit = nil
+	fx.later(tick)
+	if got := fx.prankCard(t, 1); strings.Contains(got, "also on your stall") || !strings.Contains(got, "pranked by the candy canes") {
+		t.Fatal("the card never caught up", got)
+	}
+	fx.clock = opening
+	fx.keep()
+	if _, err := fx.act(t, 20, fmt.Sprintf("fair:clean:%d", b.standing[1].id)); err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.prankCard(t, 1); !strings.Contains(got, "the pranks are over") || strings.Contains(got, "pull a prank") {
+		t.Fatal("open again", got)
+	}
+}
+
 // up is how many prank cards team i has that weren't taken down.
 func (fx *fixture) up(i int) int {
 	n := strings.Count(text(fx.r.posts[channelOf(i)]), "prank the other teams")
@@ -247,6 +294,7 @@ func TestPranksAtOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	fx.tidied()
 	if up := fx.up(1); up != 1 {
 		t.Fatalf("%d cards up", up)
 	}
@@ -289,15 +337,16 @@ func TestPrankTidy(t *testing.T) {
 		msg(4004, selfID, old), msg(4003, selfID, other), msg(4002, 77, line), msg(4001, selfID, line),
 		msg(4000, selfID, mischiefCard(fx.m.server(guildID), 1, mess{}, false)), msg(hello, selfID, old),
 	}}
-	fx.m.litter = map[snowflake.ID][]post{} // as after a restart
-	s := fx.m.server(guildID)
-	fx.m.tidyMischief(ctx, s)
+	fx.m.looked = map[snowflake.ID]bool{} // as after a restart
+	fx.m.lookForLitter(ctx, fx.m.server(guildID))
+	fx.r.failDelete = answer(http.StatusBadGateway) // they wait their turn
+	fx.m.tidy(ctx, guildID)
+	fx.r.failDelete = nil
+	fx.m.tidy(ctx, guildID)
 	if len(fx.r.deleted) != tidies {
 		t.Fatalf("%d went at one turn", len(fx.r.deleted))
 	}
-	for range 5 {
-		fx.m.tidyMischief(ctx, s)
-	}
+	fx.tidied()
 	if want := map[snowflake.ID]bool{4004: true, 4001: true, 4000: true}; !maps.Equal(fx.r.deleted, want) {
 		t.Fatal("took down", fx.r.deleted, card)
 	}

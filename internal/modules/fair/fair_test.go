@@ -97,8 +97,9 @@ type fake struct {
 	failPost  error
 	failEdit  error
 	// history is each channel's last messages, newest first.
-	history map[snowflake.ID][]discord.Message
-	deleted map[snowflake.ID]bool
+	history    map[snowflake.ID][]discord.Message
+	deleted    map[snowflake.ID]bool
+	failDelete error
 }
 
 func (f *fake) GetMessages(ch, _, _, _ snowflake.ID, _ int, _ ...rest.RequestOpt) ([]discord.Message, error) {
@@ -110,6 +111,9 @@ func (f *fake) GetMessages(ch, _, _, _ snowflake.ID, _ int, _ ...rest.RequestOpt
 func (f *fake) DeleteMessage(_, msg snowflake.ID, _ ...rest.RequestOpt) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failDelete != nil {
+		return f.failDelete
+	}
 	if f.deleted == nil {
 		f.deleted = map[snowflake.ID]bool{}
 	}
