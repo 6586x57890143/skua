@@ -3,7 +3,9 @@ package fair
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 
+	"github.com/6586x57890143/skua/internal/brand"
 	"github.com/6586x57890143/skua/internal/core/coretest"
 )
 
@@ -45,7 +48,7 @@ func TestPranks(t *testing.T) {
 	}
 	fx.dealt(t)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(1)]); !strings.Contains(got, "prank the other teams") || !strings.Contains(got, "your team pranks with headless gingerbread men") {
+	if got := text(fx.r.posts[channelOf(1)]); !strings.Contains(got, "prank the other teams") || !strings.Contains(got, "can prank another team with headless gingerbread men") || !strings.Contains(got, "nobody has pranked your team yet") {
 		t.Fatal("no guide in a team channel", got)
 	}
 	if !strings.Contains(text(fx.r.posts[callsCh]), "press **pull a prank** in your team channel") {
@@ -74,14 +77,17 @@ func TestPranks(t *testing.T) {
 	if said, err := fx.pull(t, 10, 1, 0, "nice `stall`"); err != nil || !strings.Contains(said, "have been pranked") {
 		t.Fatal(said, err)
 	}
-	theirs, ours := text(fx.r.posts[channelOf(1)]), text(fx.r.posts[channelOf(0)])
+	theirs, ours := fx.prankCard(t, 1), fx.prankCard(t, 0)
 	if !strings.Contains(theirs, "pranked by the candy canes") || !strings.Contains(theirs, "the candy canes buried your gumdrop roof under a mountain of half-licked candy canes") || !strings.Contains(theirs, "more arrive") || !strings.Contains(theirs, "`nice 'stall'`") || strings.Contains(theirs, "<@10>") {
 		t.Fatal("the victims saw", theirs)
 	}
 	if got := fx.r.posts[channelOf(1)]; len(got[len(got)-1].Files) != 1 || got[len(got)-1].Files[0].Name != prankPic {
 		t.Fatal("the victims got no picture")
 	}
-	if !strings.Contains(ours, "someone from your team buried the gingerbread's gumdrop roof under a mountain of half-licked candy canes") {
+	if got := len(noGuide(fx.r.posts[channelOf(0)])); got != 0 {
+		t.Fatalf("%d messages to the pranksters", got)
+	}
+	if !strings.Contains(ours, "**your team pulled** 1. the latest one buried the gingerbread's gumdrop roof under a mountain of half-licked candy canes") {
 		t.Fatal("the pranksters saw", ours)
 	}
 	if said, err := fx.pull(t, 10, 1, 1, ""); err == nil && !strings.Contains(said, "not long ago") {
@@ -101,6 +107,14 @@ func TestPranks(t *testing.T) {
 		t.Fatal("a seventh prank in an hour", said)
 	}
 
+	// Still one card up, each before it taken down.
+	if up := fx.up(1); up != 1 {
+		t.Fatalf("%d prank cards up after six pranks", up)
+	}
+	if got := fx.prankCard(t, 1); strings.Count(got, "\n- the candy canes") != messShows-1 || !strings.Contains(got, "and 2 more") {
+		t.Fatal("the rest of the mess", got)
+	}
+
 	// Cleaning up: only the victims, once.
 	var first int64
 	if err := fx.db.QueryRow(ctx, `select min(id) from fair_prank`).Scan(&first); err != nil {
@@ -110,8 +124,11 @@ func TestPranks(t *testing.T) {
 	if _, err := fx.act(t, 10, clean); err == nil || !strings.Contains(err.Error(), "only the gingerbread") {
 		t.Fatal("the pranksters cleaned up", err)
 	}
-	if said, err := fx.act(t, 20, clean); err != nil || !strings.Contains(said, "cleaned up by the gingerbread") || strings.Contains(said, "nice stall") {
-		t.Fatal(said, err)
+	if _, err := fx.act(t, 20, clean); err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.prankCard(t, 1); !strings.Contains(got, "and 1 more") || !fx.r.deleted[9] {
+		t.Fatal("after a clean-up from an old card", got, fx.r.deleted)
 	}
 	if _, err := fx.act(t, 21, clean); err == nil || !strings.Contains(err.Error(), "already cleaned") {
 		t.Fatal("cleaned twice", err)
@@ -121,6 +138,13 @@ func TestPranks(t *testing.T) {
 		t.Fatal("a member saw who pulled it", err)
 	}
 	if said, err := fx.asAdmin(t, 99, by); err != nil || !strings.Contains(said, "<@10> pulled it for the candy canes") {
+		t.Fatal(said, err)
+	}
+
+	if _, err := fx.act(t, 20, "fair:pranksby:1"); err == nil || !strings.Contains(err.Error(), "only admins") {
+		t.Fatal("a member saw who pulled them", err)
+	}
+	if said, err := fx.asAdmin(t, 99, "fair:pranksby:1"); err != nil || strings.Count(said, "from the candy canes") != 6 || !strings.Contains(said, "<@10> from the candy canes, bury it `nice 'stall'`") {
 		t.Fatal(said, err)
 	}
 
@@ -163,6 +187,119 @@ func TestPrankLines(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// prankCard is team i's prank card as it stands.
+func (fx *fixture) prankCard(t *testing.T, i int) string {
+	t.Helper()
+	_, msg, err := loadPost(context.Background(), fx.db, guildID, mischiefKey(i))
+	if err != nil || msg == 0 {
+		t.Fatal("no prank card", err)
+	}
+	if u, ok := fx.r.edited[msg]; ok {
+		return coretest.Text("", *u.Components)
+	}
+	posts := fx.r.posts[channelOf(i)]
+	return text(posts[len(posts)-1:])
+}
+
+// up is how many prank cards team i has that weren't taken down.
+func (fx *fixture) up(i int) int {
+	n := strings.Count(text(fx.r.posts[channelOf(i)]), "prank the other teams")
+	for id := range fx.r.deleted {
+		if id > 1000 { // one skua posted, not the test's own button's
+			n--
+		}
+	}
+	return n
+}
+
+// noGuide is posts that are neither a greeting nor a prank card.
+func noGuide(posts []discord.MessageCreate) (out []discord.MessageCreate) {
+	for _, p := range posts {
+		if s := text([]discord.MessageCreate{p}); !strings.Contains(s, "welcome to team") && !strings.Contains(s, "prank the other teams") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Pranks at once on one team leave one card, and cleaning them all up
+// leaves it clean.
+func TestPranksAtOnce(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t)
+	fx.people(10, 8, 5, roleOf(0))
+	fx.people(20, 2, 5, roleOf(1))
+	fx.dealt(t)
+	fx.keep()
+	s := fx.m.server(guildID)
+	var wg sync.WaitGroup
+	for u := snowflake.ID(10); u < 14; u++ {
+		wg.Go(func() {
+			if _, err := addPrank(ctx, fx.db, guildID, 0, u, 1, 2, "", fx.clock); err != nil {
+				t.Error(err)
+			}
+			if err := fx.m.postMischief(ctx, s, 1); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if up := fx.up(1); up != 1 {
+		t.Fatalf("%d cards up", up)
+	}
+	for range 4 {
+		b, err := loadMess(ctx, fx.db, guildID, 1)
+		if err != nil || len(b.standing) == 0 {
+			t.Fatal("nothing to clean", err)
+		}
+		if _, err := fx.act(t, 20, fmt.Sprintf("fair:clean:%d", b.standing[0].id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := fx.prankCard(t, 1); !strings.Contains(got, "your stall is clean. your team has cleaned up 4 pranks") || strings.Contains(got, "clean it up") {
+		t.Fatal(got)
+	}
+}
+
+// What pranks left behind when each had its own card is taken down, and
+// nothing else in the channel is.
+func TestPrankTidy(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(10, 18, 5)
+	fx.dealt(t)
+	fx.keep()
+	ctx, ch := context.Background(), channelOf(1)
+	_, card, _ := loadPost(ctx, fx.db, guildID, mischiefKey(1))
+	_, hello, _ := loadPost(ctx, fx.db, guildID, greetKey(1))
+	// All of it older than the card and newer than the greeting.
+	if err := savePost(ctx, fx.db, guildID, mischiefKey(1), ch, 5000); err != nil {
+		t.Fatal(err)
+	}
+	msg := func(id, author snowflake.ID, c discord.ContainerComponent) discord.Message {
+		return discord.Message{ID: id, Author: discord.User{ID: author}, Components: []discord.LayoutComponent{c}}
+	}
+	old := brand.Card(brand.ColorWarn, Name, "pranked by the trees", "x", discord.NewActionRow(discord.NewSecondaryButton("who", "fair:prankby:4")))
+	line := brand.Card(brand.ColorInfo, Name, "mischief", "someone from your team hid the trees' golden star")
+	other := brand.Card(brand.ColorOK, Name, "a new teammate", "<@1> joined the team")
+	fx.r.history = map[snowflake.ID][]discord.Message{ch: {
+		msg(5000, selfID, mischiefCard(fx.m.server(guildID), 1, mess{}, false)),
+		msg(4004, selfID, old), msg(4003, selfID, other), msg(4002, 77, line), msg(4001, selfID, line),
+		msg(4000, selfID, mischiefCard(fx.m.server(guildID), 1, mess{}, false)), msg(hello, selfID, old),
+	}}
+	fx.m.litter = map[snowflake.ID][]post{} // as after a restart
+	s := fx.m.server(guildID)
+	fx.m.tidyMischief(ctx, s)
+	if len(fx.r.deleted) != tidies {
+		t.Fatalf("%d went at one turn", len(fx.r.deleted))
+	}
+	for range 5 {
+		fx.m.tidyMischief(ctx, s)
+	}
+	if want := map[snowflake.ID]bool{4004: true, 4001: true, 4000: true}; !maps.Equal(fx.r.deleted, want) {
+		t.Fatal("took down", fx.r.deleted, card)
 	}
 }
 
