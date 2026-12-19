@@ -8,6 +8,7 @@ import (
 	"image"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -450,5 +451,40 @@ func TestNightPays(t *testing.T) {
 	}
 	if s := text(fx.r.posts[fairCh]); !strings.Contains(s, "**520 pp** from the contest fund went to 2 members") {
 		t.Fatal(s)
+	}
+}
+
+// Any two different things are a night played.
+func TestAnyTwoThings(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t)
+	for i, c := range []struct {
+		deeds []string
+		want  bool
+	}{
+		{nil, false},
+		{[]string{deedClue}, false},
+		{[]string{deedClue, deedClue}, false},
+		{[]string{deedClue, deedFile}, true},
+		{[]string{deedCarol, deedWord}, true},
+		{[]string{deedTag, deedParcel}, false},
+		{[]string{deedTag, deedParcel, deedBell}, true},
+		{[]string{deedPresent, deedVote}, true},
+		{[]string{deedPresent}, false},
+	} {
+		u := snowflake.ID(500 + i)
+		for n, k := range c.deeds {
+			if err := addDeed(ctx, fx.db, guildID, 1, 0, u, k, n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := tookPart(ctx, fx.db, guildID, 1, 0, u)
+		if err != nil || got != c.want {
+			t.Error(c.deeds, got, err)
+		}
+		all, err := tookPartAll(ctx, fx.db, guildID, 1)
+		if in := slices.Contains(all, player{u, 0}); err != nil || in != c.want {
+			t.Error("to be paid", c.deeds, in, err)
+		}
 	}
 }
