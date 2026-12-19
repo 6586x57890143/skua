@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -165,27 +166,50 @@ func (m *Module) seal(ctx context.Context, s server) error {
 		"every mystery and every random draw at this fair comes from one secret. skua reveals it on new year's morning, and anyone can check it against this sha-256 hash:\n```\n"+hex.EncodeToString(sum[:])+"\n```"))
 }
 
-// results tells the fair channel how every stall did with night's case.
+// results is the night's recap in the fair channel: who solved the
+// mystery, who's ahead and what the next night brings.
 func (m *Module) results(ctx context.Context, s server, night int) error {
-	var lines []string
+	var solvers []string
 	for i := range Stalls {
 		used, solved, err := triesUsed(ctx, m.db, s.id, night, i)
 		if err != nil {
 			return err
 		}
-		var how string
-		switch {
-		case solved:
-			how = fmt.Sprintf("solved it on the %s try for %s", ordinal(used), lit(boost(caseWorth(used), night)))
-		case used > 0:
-			how = plural(used, "try", "tries") + " and didn't solve it"
-		default:
-			how = "didn't answer"
+		if solved {
+			solvers = append(solvers, fmt.Sprintf("the **%s** (%s try)", stalls[i].name, ordinal(used)))
 		}
-		lines = append(lines, "**"+stalls[i].name+"** "+how)
 	}
-	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's mysteries", night),
-		strings.Join(lines, "\n")+"\n-# each team's answer is posted in its own channel"))
+	sum, err := totals(ctx, m.db, s.id)
+	if err != nil {
+		return err
+	}
+	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d is over", night), recap(s, night, solvers, sum)))
+}
+
+// recap is what a night came to.
+func recap(s server, night int, solvers []string, sum [Stalls]int) string {
+	body := "nobody solved the mystery"
+	if len(solvers) > 0 {
+		body = "**solved the mystery** " + strings.Join(solvers, ", ")
+	}
+	if len(solvers) == Stalls {
+		body = "every team solved the mystery"
+	}
+	var top []string
+	for _, st := range standings(sum) {
+		if st.place <= 3 && st.lights > 0 {
+			top = append(top, fmt.Sprintf("%s the **%s** with %d", ordinal(st.place), stalls[st.stall].name, st.lights))
+		}
+	}
+	if len(top) > 0 {
+		body += "\n**most lights so far** " + strings.Join(top, ", ")
+	}
+	if night < Nights {
+		body += fmt.Sprintf("\n**night %d** starts <t:%d:R>. %s", night+1, s.opensAt(night+1).Unix(), nightSays[night+1])
+	} else {
+		body += "\n**new year's eve** is next. the tenth stall is open, and the midnight rounds start at <t:" + strconv.FormatInt(s.opensAt(finale).Add(6*time.Hour).Unix(), 10) + ":t>"
+	}
+	return body + "\n-# each team's answer is on its card in its own channel"
 }
 
 func claimStep(ctx context.Context, db DB, guild snowflake.ID, name string) (bool, error) {

@@ -214,6 +214,8 @@ func (f flight) frames(tab string) []*pixel.Canvas {
 	return fs
 }
 
+func bellKey(night, round int) string { return fmt.Sprintf("bell:%d:%d", night, round) }
+
 // ring posts a round in the fair channel.
 func (m *Module) ring(ctx context.Context, s server, night, round int) error {
 	f := m.flightOf(s, night, round)
@@ -235,7 +237,15 @@ func (m *Module) ring(ctx context.Context, s server, night, round int) error {
 	}
 	card := brand.Card(brand.ColorNotice, Name, title, fmt.Sprintf("%s everyone guesses, and a team's answer is the middle guess of its members. the three closest teams win %s lights\n-# it ends <t:%d:R>", question(night), strings.Join(worth[:len(worth)-1], ", ")+" and "+worth[len(worth)-1], end.Unix()),
 		gallery, discord.NewActionRow(withEmoji(discord.NewPrimaryButton("answer", fmt.Sprintf("%s:bell:%d:%d", id, night, round)), "pp_bell")))
-	return m.sendFile(ctx, s.id, s.channel, card, discord.NewFile(name, alt, bytes.NewReader(pic)))
+	msg, err := m.sendID(ctx, s.id, s.channel, card, discord.NewFile(name, alt, bytes.NewReader(pic)))
+	if err != nil {
+		return err
+	}
+	// It rang: a card that can't be kept is better than two.
+	if err := savePost(ctx, m.db, s.id, bellKey(night, round), s.channel, msg); err != nil {
+		m.log.Warn("fair: keeping the bells' card", "guild", s.id, "err", err)
+	}
+	return nil
 }
 
 // bellRound is the round a bell button or answer is for, while it's open.
@@ -408,7 +418,17 @@ func (m *Module) bellEnd(ctx context.Context, s server, night, round int) error 
 	} else {
 		body += "\n" + strings.Join(lines, "\n")
 	}
-	return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, title, body))
+	// Over the round's own card, so a round is one message. Without one,
+	// on its own.
+	card := brand.Card(brand.ColorIdle, Name, title, body)
+	ch, msg, err := loadPost(ctx, m.db, s.id, bellKey(night, round))
+	if err != nil {
+		return err
+	}
+	if msg == 0 {
+		return m.send(ctx, s.id, s.channel, card)
+	}
+	return m.editMessage(ctx, s.id, ch, msg, card)
 }
 
 // byPlace is the stalls that answered, nearest first.
