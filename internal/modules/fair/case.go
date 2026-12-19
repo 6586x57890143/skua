@@ -662,6 +662,7 @@ func signedCard(c theCase, f filing, right int) discord.ContainerComponent {
 // hand pays user for taking part on night, once they've taken a clue and
 // done something more, while the stall has hands left to pay.
 func (m *Module) hand(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID) {
+	defer m.touch(guild, night, at) // once the lights are written
 	ok, err := tookPart(ctx, m.db, guild, night, at, user)
 	if err == nil && ok {
 		m.awards.Lock()
@@ -720,29 +721,6 @@ func twist(c theCase, night int) string {
 		return ""
 	}
 	return "\n" + strings.Join(out, "\n")
-}
-
-// caseCard is what a stall's channel is told when a night's case opens.
-func caseCard(s server, night int, c theCase) discord.ContainerComponent {
-	names := func(kind int) string {
-		var out []string
-		for _, w := range c.cast[kind] {
-			out = append(out, w.name)
-		}
-		return strings.Join(out, ", ")
-	}
-	open := s.opensAt(night)
-	worth := make([]string, tries)
-	for i, n := range caseLights {
-		worth[i] = strconv.Itoa(boost(n, night))
-	}
-	body := fmt.Sprintf("something went missing at the fair tonight. one of these birds took it, and your team has to work out who did it, where they were, what they had with them and when\n"+
-		"**suspects** %s\n**places** %s\n**things** %s\n**hours** %s\n"+
-		"each of you can take a clue that only you can see, so share yours here. there are %d clues and nobody gets all of them. everyone can take a second clue at <t:%d:t>, and all the clues open up at <t:%d:t>. "+
-		"one of you submits an answer and another confirms it. you get three tries, worth %s lights depending on the try%s\n-# the mystery ends <t:%d:R>",
-		names(who), names(where), names(what), names(when), len(c.clues),
-		open.Add(secondAfter).Unix(), open.Add(deckAfter).Unix(), strings.Join(worth, ", "), twist(c, night), s.closesAt(night).Unix())
-	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's mystery", night), body, caseRows(night)...)
 }
 
 // Storage.

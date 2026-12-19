@@ -195,6 +195,7 @@ func (m *Module) pull(ctx context.Context, e *events.ComponentInteractionCreate)
 		m.log.Warn("fair: telling a stall of a cracker", "guild", guild, "err", err)
 		return core.Tell("the cracker didn't work. try again in a minute")
 	}
+	m.touch(guild, night, stall)
 	return e.CreateMessage(riddleCard(puzzle))
 }
 

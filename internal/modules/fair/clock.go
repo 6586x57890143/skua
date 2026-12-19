@@ -13,9 +13,9 @@ import (
 	"github.com/6586x57890143/skua/internal/brand"
 )
 
-// The fair's clock: each night's case goes up in every stall's channel as
-// the night opens, and when it closes the fair channel hears how every
-// stall did and each stall its answer. Every step is claimed once, and one
+// The fair's clock: each team's card for the night goes up in its channel
+// as the night opens, and when it closes the fair channel hears how every
+// stall did and each team's card says its answers. Every step is claimed once, and one
 // that fails is let go to be tried again at the next turn.
 
 // resultsFor is how long after a night closes its results still go up:
@@ -42,6 +42,7 @@ func (m *Module) clock(ctx context.Context, s server) {
 		}
 		if hasSmall(n) {
 			m.smallClock(ctx, s, n, now)
+			m.tonightClock(ctx, s, n, now)
 		}
 		if n == christmas {
 			m.christmasClock(ctx, s, now) // first: the windows weigh in the pay
@@ -64,14 +65,6 @@ func (m *Module) clock(ctx context.Context, s server) {
 				m.caseFor(s, n, i)
 			}
 			m.step(ctx, s.id, "seal", func() error { return m.seal(ctx, s) })
-			for i, t := range s.teams {
-				if t.channel == 0 {
-					continue
-				}
-				m.step(ctx, s.id, fmt.Sprintf("open:%d:%d", n, i), func() error {
-					return m.send(ctx, s.id, t.channel, caseCard(s, n, m.caseFor(s, n, i)))
-				})
-			}
 		}
 		if glass := shut.Add(-time.Hour); hasPowers(n) && !now.Before(glass) && now.Before(shut) {
 			m.step(ctx, s.id, fmt.Sprintf("globe:%d", n), func() error { return m.glass(ctx, s, n) })
@@ -81,22 +74,6 @@ func (m *Module) clock(ctx context.Context, s server) {
 				m.step(ctx, s.id, fmt.Sprintf("snow:%d", n), func() error { return m.snowResults(ctx, s, n) })
 			}
 			m.step(ctx, s.id, fmt.Sprintf("close:%d", n), func() error { return m.results(ctx, s, n) })
-			for i, t := range s.teams {
-				if t.channel == 0 {
-					continue
-				}
-				m.step(ctx, s.id, fmt.Sprintf("answer:%d:%d", n, i), func() error {
-					c := m.caseFor(s, n, i)
-					body := fmt.Sprintf("the mystery is over. the answer was **%s**", c.cast.answer(c.answer))
-					if c.lie >= 0 {
-						body += fmt.Sprintf("\nclue %d was the lying witness: %s", c.label(c.lie), c.cast.tell(c.clues[c.lie]))
-					}
-					if c.forged >= 0 {
-						body += fmt.Sprintf("\nclue %d was a fake planted by the %s: %s", c.label(c.forged), stalls[c.from].name, c.cast.tell(c.clues[c.forged]))
-					}
-					return m.send(ctx, s.id, t.channel, brand.Card(brand.ColorIdle, Name, fmt.Sprintf("night %d's answer", n), body))
-				})
-			}
 		}
 	}
 	m.newYear(ctx, s, now)

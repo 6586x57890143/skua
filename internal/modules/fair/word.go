@@ -87,11 +87,11 @@ type guess struct {
 
 func wordKey(night, stall int) string { return fmt.Sprintf("word:%d:%d", night, stall) }
 
-// wordCard is a team's word as it stands after guesses.
-func wordCard(night int, word string, gs []guess) discord.ContainerComponent {
+// wordLines is a team's guesses at its word, a line each, with what they
+// came to; done is whether there's nothing left to guess.
+func wordLines(night int, word string, gs []guess) (string, bool) {
 	squares := [3]string{"⬛", "🟨", "🟩"}
 	var b strings.Builder
-	b.WriteString("a five-letter word is frosted onto your stall's window. your team gets six guesses between you, two each at most, so it takes three of you\n-# 🟩 right letter in the right spot, 🟨 in the word but somewhere else, ⬛ not in the word\n")
 	out := map[byte]bool{}
 	solved := false
 	for _, g := range gs {
@@ -106,7 +106,8 @@ func wordCard(night int, word string, gs []guess) discord.ContainerComponent {
 		fmt.Fprintf(&b, " <@%s>", g.user)
 		solved = g.word == word
 	}
-	if len(out) > 0 {
+	done := solved || len(gs) >= wordGuesses
+	if len(out) > 0 && !done {
 		var letters []string
 		for c := range out {
 			letters = append(letters, string(c))
@@ -114,24 +115,31 @@ func wordCard(night int, word string, gs []guess) discord.ContainerComponent {
 		slices.Sort(letters)
 		b.WriteString("\n**not in it** " + strings.Join(letters, " "))
 	}
-	done := solved || len(gs) >= wordGuesses
 	switch {
 	case solved:
-		fmt.Fprintf(&b, "\n✓ found in %s for **%s**", plural(len(gs), "guess", "guesses"), lit(boost(wordLights[len(gs)-1], night)))
+		fmt.Fprintf(&b, "\n✓ found in %s for %s", plural(len(gs), "guess", "guesses"), lit(boost(wordLights[len(gs)-1], night)))
 	case done:
 		fmt.Fprintf(&b, "\nout of guesses. it was **%s**", word)
 	default:
-		fmt.Fprintf(&b, "\n-# %s left", plural(wordGuesses-len(gs), "guess", "guesses"))
+		fmt.Fprintf(&b, "\n-# %s left. 🟩 right spot, 🟨 wrong spot, ⬛ not in the word", plural(wordGuesses-len(gs), "guess", "guesses"))
 	}
-	button := withEmoji(discord.NewPrimaryButton("guess the word", id+":word"), "fair_window").WithDisabled(done)
-	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's frosted word", night), b.String(), discord.NewActionRow(button))
+	return b.String(), done
 }
 
-// openWord is the guess the word button: the box to type a guess in.
-func (m *Module) openWord(ctx context.Context, e *events.ComponentInteractionCreate) error {
-	if _, _, _, err := m.smallNight(ctx, *e.GuildID(), e.User().ID); err != nil {
-		return err
+// wordCard is a team's word after guesses, for who just guessed.
+func wordCard(night int, word string, gs []guess) discord.ContainerComponent {
+	body, done := wordLines(night, word, gs)
+	var row []discord.ContainerSubComponent
+	if !done {
+		row = append(row, discord.NewActionRow(withEmoji(discord.NewPrimaryButton("guess again", id+":word"), "fair_window")))
 	}
+	return brand.Card(brand.ColorNotice, Name, "the frosted word", strings.TrimPrefix(body, "\n"), row...)
+}
+
+// openWord is the guess the word button: the box to type a guess in. A box
+// has to open within Discord's three seconds, so nothing is read here and
+// the guess is checked when it's sent.
+func (m *Module) openWord(e *events.ComponentInteractionCreate) error {
 	return e.Modal(discord.ModalCreate{
 		CustomID: id + ":word",
 		Title:    "the frosted word",
@@ -186,11 +194,6 @@ func (m *Module) guessWord(ctx context.Context, e *events.ModalSubmitInteraction
 	} else {
 		m.hand(ctx, guild, night, at, user)
 	}
-	if ch, msg, perr := loadPost(ctx, m.db, guild, wordKey(night, at)); perr != nil {
-		m.log.Warn("fair: finding a word's card", "guild", guild, "err", perr)
-	} else if perr := m.editMessage(ctx, guild, ch, msg, card); perr != nil {
-		m.log.Warn("fair: a word's card", "guild", guild, "err", perr)
-	}
 	return err
 }
 
@@ -224,20 +227,6 @@ func wordOpen(gs []guess, word string, user snowflake.ID) error {
 		return core.Tell("you've made your two guesses tonight. a teammate takes the next one")
 	}
 	return nil
-}
-
-// postWord puts a team's word card up in its channel at the night's open.
-func (m *Module) postWord(ctx context.Context, s server, night, stall int) error {
-	ch := s.teams[stall].channel
-	gs, err := loadGuesses(ctx, m.db, s.id, night, stall)
-	if err != nil {
-		return err
-	}
-	msg, err := m.sendID(ctx, s.id, ch, wordCard(night, s.wordOf(night, stall), gs))
-	if err != nil {
-		return err
-	}
-	return savePost(ctx, m.db, s.id, wordKey(night, stall), ch, msg)
 }
 
 func loadGuesses(ctx context.Context, db DB, guild snowflake.ID, night, stall int) ([]guess, error) {

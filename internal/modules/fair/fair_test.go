@@ -85,6 +85,7 @@ type fake struct {
 	posts    map[snowflake.ID][]discord.MessageCreate
 	edits    int
 	edited   map[snowflake.ID]discord.MessageUpdate // the last edit of each message
+	editedIn map[snowflake.ID]snowflake.ID          // and the channel it's in
 	answers  []discord.MessageUpdate
 	adds     int
 	gone     map[snowflake.ID]bool // who left since the list was read
@@ -202,7 +203,7 @@ func (f *fake) CreateMessage(ch snowflake.ID, m discord.MessageCreate, _ ...rest
 	return &discord.Message{ID: 1000 + f.next, ChannelID: ch}, nil
 }
 
-func (f *fake) UpdateMessage(_, msg snowflake.ID, u discord.MessageUpdate, _ ...rest.RequestOpt) (*discord.Message, error) {
+func (f *fake) UpdateMessage(ch, msg snowflake.ID, u discord.MessageUpdate, _ ...rest.RequestOpt) (*discord.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failEdit != nil {
@@ -210,9 +211,9 @@ func (f *fake) UpdateMessage(_, msg snowflake.ID, u discord.MessageUpdate, _ ...
 	}
 	f.edits++
 	if f.edited == nil {
-		f.edited = map[snowflake.ID]discord.MessageUpdate{}
+		f.edited, f.editedIn = map[snowflake.ID]discord.MessageUpdate{}, map[snowflake.ID]snowflake.ID{}
 	}
-	f.edited[msg] = u
+	f.edited[msg], f.editedIn[msg] = u, ch
 	return &discord.Message{}, nil
 }
 

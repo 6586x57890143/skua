@@ -9,6 +9,7 @@ import (
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/6586x57890143/skua/internal/brand"
 	"github.com/6586x57890143/skua/internal/core"
@@ -36,22 +37,18 @@ const (
 
 func predictKey(night, stall int) string { return fmt.Sprintf("predict:%d:%d", night, stall) }
 
-// predictCard is a team's predictions for night: open with its menus, or
-// settled with what happened.
-func predictCard(s server, night, stall int, settled string) discord.ContainerComponent {
+// predictCard is a member's predictions for night, with its menus.
+func predictCard(s server, night, stall int) discord.ContainerComponent {
 	shut := s.opensAt(night).Add(predictOpen)
-	body := fmt.Sprintf("call tonight before it happens. your team's answer is the one most of you pick, so talk it over here first. each right call wins %s\n-# picks close <t:%d:R>. you can change yours until then",
+	body := fmt.Sprintf("call tonight before it happens. your team's answer is the one most of you pick, so talk it over in your team channel first. each right call wins %s\n-# picks close <t:%d:R>. you can change yours until then",
 		lit(boost(predictRight, night)), shut.Unix())
-	if settled != "" {
-		return brand.Card(brand.ColorInfo, Name, fmt.Sprintf("night %d's predictions", night), settled)
-	}
 	top := discord.NewStringSelectMenu(fmt.Sprintf("%s:predict:%d:%d", id, night, qTop), "which other team gets the most lights tonight?")
 	for i, st := range stalls {
 		if i != stall {
 			top = top.AddOptions(discord.NewStringSelectMenuOption(st.name, strconv.Itoa(i)))
 		}
 	}
-	rows := []discord.LayoutComponent{discord.NewActionRow(top)}
+	rows := []discord.ContainerSubComponent{discord.NewActionRow(top)}
 	if hasCase(night) {
 		solved := discord.NewStringSelectMenu(fmt.Sprintf("%s:predict:%d:%d", id, night, qSolved), "how many teams solve tonight's mystery?")
 		for n := 0; n <= Stalls; n++ {
@@ -59,11 +56,19 @@ func predictCard(s server, night, stall int, settled string) discord.ContainerCo
 		}
 		rows = append(rows, discord.NewActionRow(solved))
 	}
-	extras := make([]discord.ContainerSubComponent, 0, len(rows))
-	for _, r := range rows {
-		extras = append(extras, r.(discord.ContainerSubComponent))
+	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's predictions", night), body, rows...)
+}
+
+// openPredict is the predict button: the menus, for whoever pressed.
+func (m *Module) openPredict(ctx context.Context, e *events.ComponentInteractionCreate) error {
+	s, night, at, err := m.smallNight(ctx, *e.GuildID(), e.User().ID)
+	if err != nil {
+		return err
 	}
-	return brand.Card(brand.ColorNotice, Name, fmt.Sprintf("night %d's predictions", night), body, extras...)
+	if !m.now().Before(s.opensAt(night).Add(predictOpen)) {
+		return core.Tell("tonight's predictions are closed. they open again when the next night does")
+	}
+	return e.CreateMessage(private(predictCard(s, night, at)))
 }
 
 // predict is a member's pick from one of the menus.
@@ -169,29 +174,13 @@ func (m *Module) settlePredictions(ctx context.Context, s server, night int) err
 	if _, err := m.settleSnow(ctx, s, night); err != nil {
 		return err
 	}
-	picks := map[int]map[int][]int{}
-	rows, err := m.db.Query(ctx, `select stall, q, pick from fair_predict where guild_id = $1 and night = $2`, int64(s.id), night)
+	picks, err := loadPicks(ctx, m.db, s.id, night)
 	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var st, q, p int
-		if err := rows.Scan(&st, &q, &p); err != nil {
-			rows.Close()
-			return err
-		}
-		if picks[st] == nil {
-			picks[st] = map[int][]int{}
-		}
-		picks[st][q] = append(picks[st][q], p)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	var lights [Stalls]int
 	var solved int
-	rows, err = m.db.Query(ctx, `select stall, coalesce(sum(lights), 0), bool_or(kind = $3 and lights > 0) from fair_light
+	rows, err := m.db.Query(ctx, `select stall, coalesce(sum(lights), 0), bool_or(kind = $3 and lights > 0) from fair_light
 		where guild_id = $1 and night = $2 and kind <> $4 group by stall`, int64(s.id), night, kindCase, kindPredict)
 	if err != nil {
 		return err
@@ -218,20 +207,15 @@ func (m *Module) settlePredictions(ctx context.Context, s server, night int) err
 	for _, n := range lights {
 		most = max(most, n)
 	}
-	var names []string
 	var topIDs []int
 	for i, n := range lights {
 		if n == most {
-			topIDs, names = append(topIDs, i), append(names, stalls[i].name)
+			topIDs = append(topIDs, i)
 		}
 	}
-	happened := fmt.Sprintf("**most lights** %s, with %d", strings.Join(names, " and "), most)
-	if hasCase(night) {
-		happened += fmt.Sprintf("\n**mysteries solved** %d", solved)
-	}
 	team := calls(picks)
-	for i, t := range s.teams {
-		n, top, near := predictWorth(team[i], topIDs, solved, hasCase(night))
+	for i := range s.teams {
+		n, _, _ := predictWorth(team[i], topIDs, solved, hasCase(night))
 		if n > 0 {
 			m.awards.Lock()
 			_, err := award(ctx, m.db, s.id, light{night: night, stall: i, kind: kindPredict, lights: boost(n, night), note: "predictions", key: predictKey(night, i)}, boost(2*predictRight, night))
@@ -240,56 +224,44 @@ func (m *Module) settlePredictions(ctx context.Context, s server, night int) err
 				return err
 			}
 		}
-		if t.channel == 0 {
-			continue
-		}
-		body := happened + "\n\n" + callLine(team[i], hasCase(night))
-		if n == 0 {
-			body += "\nnone of your calls came in this time"
-		} else {
-			body += fmt.Sprintf("\n✓ %s", lit(boost(n, night)))
-			if top {
-				body += " for calling the top team"
-			}
-			if near {
-				body += ", and close on the mysteries"
-			}
-		}
-		ch, msg, err := loadPost(ctx, m.db, s.id, predictKey(night, i))
-		if err != nil {
-			continue
-		}
-		if err := m.editMessage(ctx, s.id, ch, msg, predictCard(s, night, i, body)); err != nil {
-			m.log.Warn("fair: settling a prediction card", "guild", s.id, "err", err)
-		}
+		m.touch(s.id, night, i)
 	}
 	m.redraw(s.id)
 	return nil
 }
 
-// callLine is what a team called.
-func callLine(call [2]int, hasMystery bool) string {
-	top := "no call, or a tie"
-	if call[qTop] >= 0 && call[qTop] < Stalls {
-		top = stalls[call[qTop]].name
+// loadPicks is every member's picks on night, by team and question.
+func loadPicks(ctx context.Context, db DB, guild snowflake.ID, night int) (map[int]map[int][]int, error) {
+	rows, err := db.Query(ctx, `select stall, q, pick from fair_predict where guild_id = $1 and night = $2`, int64(guild), night)
+	if err != nil {
+		return nil, err
 	}
-	out := "**your team called** " + top
-	if hasMystery {
-		solved := "no call"
-		if call[qSolved] >= 0 {
-			solved = strconv.Itoa(call[qSolved])
+	defer rows.Close()
+	picks := map[int]map[int][]int{}
+	for rows.Next() {
+		var st, q, p int
+		if err := rows.Scan(&st, &q, &p); err != nil {
+			return nil, err
 		}
-		out += ", and " + solved + " solved"
+		if picks[st] == nil {
+			picks[st] = map[int][]int{}
+		}
+		picks[st][q] = append(picks[st][q], p)
 	}
-	return out
+	return picks, rows.Err()
 }
 
-// postPredict puts a team's prediction card up.
-func (m *Module) postPredict(ctx context.Context, s server, night, stall int) error {
-	ch := s.teams[stall].channel
-	msg, err := m.sendID(ctx, s.id, ch, predictCard(s, night, stall, ""))
-	if err != nil {
-		return err
+// callLine is what a team called.
+func callLine(call [2]int, hasMystery bool) string {
+	var out []string
+	if call[qTop] >= 0 && call[qTop] < Stalls {
+		out = append(out, "the "+stalls[call[qTop]].name+" to win the night")
 	}
-	return savePost(ctx, m.db, s.id, predictKey(night, stall), ch, msg)
+	if hasMystery && call[qSolved] >= 0 {
+		out = append(out, plural(call[qSolved], "mystery", "mysteries")+" solved")
+	}
+	if len(out) == 0 {
+		return "your team didn't settle on any"
+	}
+	return "**your team called** " + strings.Join(out, " and ")
 }

@@ -63,8 +63,8 @@ func TestFrostedWord(t *testing.T) {
 	fx.keep()
 	s := fx.m.server(guildID)
 	word := s.wordOf(1, 0)
-	if !strings.Contains(text(fx.r.posts[channelOf(0)]), "night 1's frosted word") {
-		t.Fatal("no word card in the team's channel")
+	if !strings.Contains(text(fx.r.posts[channelOf(0)]), "**the frosted word** guess a five-letter word") {
+		t.Fatal("no word on the team's card")
 	}
 	wrong := "zzzzz"
 	if word == wrong {
@@ -83,7 +83,7 @@ func TestFrostedWord(t *testing.T) {
 		t.Fatal("a third guess", err)
 	}
 	said, err := fx.form(t, 12, "fair:word", map[string]string{"word": strings.ToUpper(word)})
-	if err != nil || !strings.Contains(said, "found in 5 guesses for **4 lights**") {
+	if err != nil || !strings.Contains(said, "found in 5 guesses for 4 lights") {
 		t.Fatal(said, err)
 	}
 	if got := fx.lights(t, kindWord, 0); got != 4 {
@@ -102,7 +102,8 @@ func TestFrostedWord(t *testing.T) {
 	if got := fx.lights(t, kindWord, 0); got != 4 {
 		t.Fatal("lights after the retry", got)
 	}
-	if fx.r.edits == 0 {
-		t.Fatal("the team's card wasn't edited")
+	fx.later(tonightEvery)
+	if got := fx.tonight(t, 1, 0); !strings.Contains(got, "found in 5 guesses") {
+		t.Fatal("the team's card wasn't edited", got)
 	}
 }
