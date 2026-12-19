@@ -256,7 +256,7 @@ func (m *Module) carolEnd(ctx context.Context, s server, night, k int) error {
 			continue
 		}
 		had = append(had, st)
-		if _, err := award(ctx, m.db, s.id, light{night: night, stall: st, kind: kindCarol, lights: n, note: "a carol", key: fmt.Sprintf("carol:%d:%d:%d", night, k, st)}, n*carolsANight); err != nil {
+		if _, err := award(ctx, m.db, s.id, light{night: night, stall: st, kind: kindCarol, lights: n, note: "christmas trivia", key: fmt.Sprintf("carol:%d:%d:%d", night, k, st)}, n*carolsANight); err != nil {
 			m.awards.Unlock()
 			return err
 		}

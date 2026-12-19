@@ -123,6 +123,9 @@ func tagButton() discord.ButtonComponent {
 func crackerButton() discord.ButtonComponent {
 	return withEmoji(discord.NewSecondaryButton("pull a cracker", id+":cracker"), "fair_cracker")
 }
+func orderButton() discord.ButtonComponent {
+	return withEmoji(discord.NewSecondaryButton("snowball orders", id+":orders"), "fair_snowball")
+}
 func predictButton() discord.ButtonComponent {
 	return withEmoji(discord.NewSecondaryButton("make a prediction", id+":foresee"), "fair_light")
 }
@@ -130,6 +133,9 @@ func predictButton() discord.ButtonComponent {
 // smallRow is the small games on a member's own card.
 func smallRow(s server, night int, now time.Time) discord.ActionRowComponent {
 	row := discord.NewActionRow(wordButton(), tagButton(), crackerButton())
+	if hasSnow(night) {
+		row = row.AddComponents(orderButton())
+	}
 	if now.Before(s.opensAt(night).Add(predictOpen)) {
 		row = row.AddComponents(predictButton())
 	}

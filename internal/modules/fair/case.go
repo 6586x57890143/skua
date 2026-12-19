@@ -685,9 +685,6 @@ func caseRows(night int) []discord.ContainerSubComponent {
 		withEmoji(discord.NewPrimaryButton("take a clue", id+":clue"), "fair_clue"),
 		withEmoji(discord.NewSecondaryButton("submit an answer", id+":form"), "pp_quill"),
 	)
-	if hasSnow(night) {
-		row = row.AddComponents(withEmoji(discord.NewSecondaryButton("snowball orders", id+":orders"), "fair_snowball"))
-	}
 	rows := []discord.ContainerSubComponent{row}
 	var more []discord.InteractiveComponent
 	if hasEnvoys(night) {
@@ -762,7 +759,10 @@ func holders(ctx context.Context, db DB, guild snowflake.ID, night, stall int) (
 // playedSQL is whether a member's deeds on a night at a stall count as
 // having played it: any two different things. Reading the parcel's tag and
 // opening it are one, as nobody opens it without reading one first.
-const playedSQL = `count(distinct case kind when 'parcel' then 'tag' else kind end) >= 2`
+const (
+	thingsSQL = `count(distinct case kind when 'parcel' then 'tag' else kind end)`
+	playedSQL = thingsSQL + ` >= 2`
+)
 
 // tookPart is whether user played night at stall.
 func tookPart(ctx context.Context, db DB, guild snowflake.ID, night, stall int, user snowflake.ID) (bool, error) {

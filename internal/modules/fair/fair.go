@@ -472,6 +472,21 @@ func (m *Module) mine(ctx context.Context, guild, user snowflake.ID) (discord.Me
 	}
 	body := fmt.Sprintf("%s\n**channel** <#%s>\n**members** %d\n**lights** %d\n**place** %s\n-# %s",
 		head, s.teams[at].channel, n[at], sum[at], ordinal(rank), s.when(m.now()))
+	if night := s.smallTonight(m.now()); night > 0 {
+		var things int
+		if err := m.db.QueryRow(ctx, `select `+thingsSQL+` from fair_deed where guild_id = $1 and night = $2 and stall = $3 and user_id = $4`,
+			int64(guild), night, at, int64(user)).Scan(&things); err != nil {
+			return discord.MessageCreate{}, err
+		}
+		switch things {
+		case 0:
+			body += "\n**tonight** do any two things and the night counts for you"
+		case 1:
+			body += "\n**tonight** you've done one thing. do one more and the night counts for you"
+		default:
+			body += "\n**tonight** ✓ you've done enough for the night to count"
+		}
+	}
 	var more []discord.ContainerSubComponent
 	if night := s.tonight(m.now()); night > 0 {
 		more = append(more, caseRows(night)...)

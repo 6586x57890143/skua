@@ -190,8 +190,12 @@ func (f flight) frames(tab string) []*pixel.Canvas {
 		asks = question(finale)
 	}
 	base.Print(pixel.Bold, 12, sceneH+14, asks, pixel.Ink)
-	base.Print(pixel.Regular, 12, sceneH+34, "everyone guesses, and your team's", pixel.Dim)
-	base.Print(pixel.Regular, 12, sceneH+34+pixel.LineHeight, "answer is the middle guess.", pixel.Dim)
+	base.Print(pixel.Regular, 12, sceneH+34, "everyone guesses, and your team's", pixel.Ink)
+	base.Print(pixel.Regular, 12, sceneH+34+pixel.LineHeight, "answer is the middle guess.", pixel.Ink)
+	name := "the bells"
+	if f.fireworks {
+		name = "midnight"
+	}
 	fs := make([]*pixel.Canvas, frames)
 	for fr := range fs {
 		c := base.Copy()
@@ -207,7 +211,7 @@ func (f flight) frames(tab string) []*pixel.Canvas {
 			x := (g.x+fr*g.v*gap/frames)%gap - 11
 			c.Grid(gooseGrid[(fr+g.x)%2], image.Pt(x, g.y))
 		}
-		c.Tab(image.Rect(4, 2, 140, 40), "the bells")
+		c.Tab(image.Rect(4, 2, 140, 40), name)
 		c.Tab(image.Rect(screenW-12-len(tab)*8, 2, screenW-4, 40), tab)
 		fs[fr] = c
 	}
@@ -223,6 +227,10 @@ func (m *Module) ring(ctx context.Context, s server, night, round int) error {
 	if night == finale {
 		tab, alt, title = "new year's eve", "fireworks bursting over the spire", fmt.Sprintf("midnight, %d of %d", round+1, midnights)
 	}
+	why := ""
+	if night != finale {
+		why = "the bells rang and scared up a flock of geese. "
+	}
 	pic, err := f.BellScreen(tab)
 	if err != nil {
 		return err
@@ -235,7 +243,7 @@ func (m *Module) ring(ctx context.Context, s server, night, round int) error {
 	for i, n := range lights {
 		worth[i] = strconv.Itoa(n)
 	}
-	card := brand.Card(brand.ColorNotice, Name, title, fmt.Sprintf("%s everyone guesses, and a team's answer is the middle guess of its members. the three closest teams win %s lights\n-# it ends <t:%d:R>", question(night), strings.Join(worth[:len(worth)-1], ", ")+" and "+worth[len(worth)-1], end.Unix()),
+	card := brand.Card(brand.ColorNotice, Name, title, fmt.Sprintf("%s%s everyone guesses, and a team's answer is the middle guess of its members. the three closest teams win %s lights\n-# it ends <t:%d:R>", why, question(night), strings.Join(worth[:len(worth)-1], ", ")+" and "+worth[len(worth)-1], end.Unix()),
 		gallery, discord.NewActionRow(withEmoji(discord.NewPrimaryButton("answer", fmt.Sprintf("%s:bell:%d:%d", id, night, round)), "pp_bell")))
 	msg, err := m.sendID(ctx, s.id, s.channel, card, discord.NewFile(name, alt, bytes.NewReader(pic)))
 	if err != nil {

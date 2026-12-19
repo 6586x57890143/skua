@@ -248,6 +248,8 @@ type tonight struct {
 
 	crackers, cracked int
 
+	orders int
+
 	predicted int
 	call      [2]int
 	calledFor int // what the calls won, -1 until they're settled
@@ -301,6 +303,9 @@ func (m *Module) loadTonight(ctx context.Context, s server, night, stall int) (t
 	}
 	if err := m.db.QueryRow(ctx, `select count(*), count(*) filter (where state = $4) from fair_cracker where guild_id = $1 and night = $2 and stall = $3`,
 		g, night, stall, cracked).Scan(&t.crackers, &t.cracked); err != nil {
+		return t, err
+	}
+	if err := m.db.QueryRow(ctx, `select count(*) from fair_order where guild_id = $1 and night = $2 and stall = $3`, g, night, stall).Scan(&t.orders); err != nil {
 		return t, err
 	}
 	picks, err := loadPicks(ctx, m.db, s.id, night)
@@ -365,6 +370,9 @@ func (m *Module) tonightCard(s server, t tonight) discord.ContainerComponent {
 		if !t.over {
 			extras = append(extras, christmasRow(s, now))
 		}
+	}
+	if hasSnow(n) {
+		part(t.snow(), true, orderButton())
 	}
 	_, found := wordLines(n, s.wordOf(n, t.stall), t.guesses)
 	part(t.word(s), !found, wordButton())
@@ -468,6 +476,15 @@ func (t tonight) parcel(s server) string {
 	return fmt.Sprintf("**the parcel** all three tags are read. compare them, then anyone who read one can open it\n-# %s%s left", not, plural(parcelTries-t.opens, "try", "tries"))
 }
 
+// snow is how many of the team's orders are in. What they are is only told
+// to whoever presses.
+func (t tonight) snow() string {
+	if t.over {
+		return fmt.Sprintf("**the snowball fight** your team gave %d of %d orders. how they landed is in the fair channel", t.orders, orders)
+	}
+	return fmt.Sprintf("**the snowball fight** throw a snowball, build a wall or send a gift. other teams find out when the night ends\n-# %d of %d orders given", t.orders, orders)
+}
+
 // pulls is the night's crackers.
 func (t tonight) pulls() string {
 	if t.over || t.crackers >= crackersAStall {
@@ -491,7 +508,7 @@ func (t tonight) predictions(s server, now time.Time) string {
 	switch {
 	case t.calledFor > 0:
 		out += fmt.Sprintf("\n✓ that won %s", lit(t.calledFor))
-	case t.calledFor == 0:
+	case t.calledFor == 0 && t.call != [2]int{-1, -1}:
 		out += "\nnone of it came true this time"
 	}
 	return out
