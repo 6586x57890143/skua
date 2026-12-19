@@ -33,7 +33,7 @@ const (
 	secondAfter = 6 * time.Hour
 	deckAfter   = 18 * time.Hour
 	// handLights is what each of the first hands members of a stall earn
-	// for taking part in a night: a clue and something more.
+	// for taking part in a night: two different things in it.
 	handLights, hands = 3, 4
 	// christmas is the night without a case.
 	christmas = 5
@@ -659,8 +659,8 @@ func signedCard(c theCase, f filing, right int) discord.ContainerComponent {
 	return brand.Card(brand.ColorWarn, Name, "not quite", body)
 }
 
-// hand pays user for taking part on night, once they've taken a clue and
-// done something more, while the stall has hands left to pay.
+// hand pays user for taking part on night, once they've done two different
+// things in it, while the stall has hands left to pay.
 func (m *Module) hand(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID) {
 	defer m.touch(guild, night, at) // once the lights are written
 	ok, err := tookPart(ctx, m.db, guild, night, at, user)
@@ -759,11 +759,15 @@ func holders(ctx context.Context, db DB, guild snowflake.ID, night, stall int) (
 	return out, rows.Err()
 }
 
-// tookPart is whether user took a clue at stall on night and did
-// something more there.
+// playedSQL is whether a member's deeds on a night at a stall count as
+// having played it: any two different things. Reading the parcel's tag and
+// opening it are one, as nobody opens it without reading one first.
+const playedSQL = `count(distinct case kind when 'parcel' then 'tag' else kind end) >= 2`
+
+// tookPart is whether user played night at stall.
 func tookPart(ctx context.Context, db DB, guild snowflake.ID, night, stall int, user snowflake.ID) (bool, error) {
 	var ok bool
-	err := db.QueryRow(ctx, `select coalesce(bool_or(kind in ('clue', 'present')) and bool_or(kind not in ('clue', 'present')), false) from fair_deed where guild_id = $1 and night = $2 and user_id = $3 and stall = $4`,
+	err := db.QueryRow(ctx, `select `+playedSQL+` from fair_deed where guild_id = $1 and night = $2 and user_id = $3 and stall = $4`,
 		int64(guild), night, int64(user), stall).Scan(&ok)
 	return ok, err
 }

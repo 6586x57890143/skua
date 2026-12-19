@@ -339,7 +339,7 @@ func (m *Module) tonightCard(s server, t tonight) discord.ContainerComponent {
 		head += fmt.Sprintf("\n**%s** tonight, %s tonight and %s overall", lit(t.lights), ordinal(t.place), ordinal(t.overall))
 	}
 	if !t.over {
-		head += fmt.Sprintf("\n-# it ends <t:%d:R>. play in any order, whenever you're around", s.closesAt(n).Unix())
+		head += fmt.Sprintf("\n-# it ends <t:%d:R>. play in any order, whenever you're around. any two things get you paid", s.closesAt(n).Unix())
 	}
 	extras := []discord.ContainerSubComponent{
 		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + tonightPic}, Description: t.alt()}),

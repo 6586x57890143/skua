@@ -203,11 +203,10 @@ type player struct {
 	stall int
 }
 
-// tookPartAll is everyone who took a clue at a stall on night and did
-// something more there.
+// tookPartAll is everyone who played night, and where.
 func tookPartAll(ctx context.Context, db DB, guild snowflake.ID, night int) ([]player, error) {
 	rows, err := db.Query(ctx, `select user_id, stall from fair_deed where guild_id = $1 and night = $2 group by user_id, stall
-		having bool_or(kind in ('clue', 'present')) and bool_or(kind not in ('clue', 'present')) order by user_id, min(at)`, int64(guild), night)
+		having `+playedSQL+` order by user_id, min(at)`, int64(guild), night)
 	if err != nil {
 		return nil, err
 	}

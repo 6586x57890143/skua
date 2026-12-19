@@ -140,7 +140,7 @@ func (m *Module) openPresent(ctx context.Context, e *events.ComponentInteraction
 	const name = "present.jpg"
 	alt := "your present: " + presents[n]
 	msg := private(brand.Card(brand.ColorOK, Name, "your present",
-		"you open it and find "+presents[n]+"\n-# writing your team's window or voting for another team's also counts as taking part tonight",
+		"you open it and find "+presents[n]+"\n-# do one more thing tonight, like writing your team's window or answering the trivia, and you get paid for the night",
 		discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})))
 	msg.Files = []*discord.File{discord.NewFile(name, alt, bytes.NewReader(pic))}
 	return e.CreateMessage(msg)
