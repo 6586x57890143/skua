@@ -296,6 +296,9 @@ func (m *Module) modal(ctx context.Context, e *events.ModalSubmitInteractionCrea
 	if len(parts) == 3 && parts[1] == "prank" {
 		return m.prank(ctx, e, parts[2:])
 	}
+	if len(parts) == 2 && parts[1] == "word" {
+		return m.guessWord(ctx, e)
+	}
 	if len(parts) == 2 && parts[1] == "dress" {
 		return m.dressed(ctx, e)
 	}

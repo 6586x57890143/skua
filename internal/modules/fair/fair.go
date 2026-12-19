@@ -148,9 +148,9 @@ func (*Module) Help() core.Help {
 		Line:  "the midwinter fair: nine teams, ten nights and new year's eve",
 		About: "a team event from december 21 to new year's morning. nine teams each run a stall with their own role and channel. skua puts everyone active on three of the last fourteen days on a team at random, keeping the teams even, and anyone else can join from the fair card. admins can place people by hand. teams score lights, and the more lights a team has, the brighter its stall on the leaderboard. chatting doesn't score.\n\n" +
 			"**each night** runs from 17:00 to 16:00 utc. every team gets a mystery, and each member can take a clue that only they see. one person submits an answer and a teammate confirms it, with three tries a night. from night 3 each team gets six secret snowball orders (throw, wall or gift) that land when the night ends. the bells ring at 21:00 and 01:00 utc in the fair channel, and a team's answer is its middle guess. from night 6 everything is worth 50% more.\n\n" +
-			"**small games.** three more every night, none of them a race. three christmas trivia questions go up in the fair channel for hours each, and a team's answer is the one most of its members pick. a cracker gives one teammate a riddle and another the possible answers. a parcel has three tags for three teammates, and together they tell what's inside.\n\n" +
+			"**small games.** every night, none a race. christmas trivia goes up in the fair channel, and a team's answer is the one most of its members pick. a cracker takes two teammates and a parcel three. each team has a five-letter frosted word to find in six shared guesses, and predicts the night's top team before 21:00 utc. twice a day a pop-up needs people from four teams within ten minutes.\n\n" +
 			"**special nights.** christmas eve is a truce. on christmas night everyone opens a present and each team writes a few lines for its stall's window on a theme. a moderator checks them and everyone votes without names. from night 6 teams get powers in the snowball fight and can send each other notes. on night 7 one witness lies, from night 8 teams can plant fake clues in rivals' mysteries and on night 9 teams share mysteries in threes.\n\n" +
-			"**new year's eve.** the locked tenth stall opens after the last night. every mystery a team solved told it part of the lock, so teams trade what they know. seven quick rounds run hourly from 23:00 to 05:00 utc. then the fair ends with a short film, a livery and prize codes for the winners, pp's match of what the fair paid and the secret behind every draw so anyone can check it.\n\n" +
+			"**new year's eve.** the locked tenth stall opens after the last night. every mystery a team solved told it part of the lock, so teams trade what they know. seven quick rounds run hourly from 23:00 to 05:00 utc. then the fair ends with a short film, prizes for the winners and the secret behind every draw so anyone can check it.\n\n" +
 			"**pay.** every night everyone who took part gets pp from the contest fund, more for teams that scored more lights. it's capped at one pot day per person per night and counts toward the season's limit. admins play for lights only.\n\n" +
 			"**/fair stall** shows your team and **/fair ladder** the leaderboard. **/fair award** lets an admin give a team up to 20 lights a night for a game they ran, posted with its reason. admins can't award their own team",
 	}
@@ -255,6 +255,12 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.pull(ctx, e)
 	case "end":
 		return m.otherEnd(ctx, e, args)
+	case "popup":
+		return m.joinPopup(ctx, e, args)
+	case "predict":
+		return m.predict(ctx, e, args)
+	case "word":
+		return m.openWord(ctx, e)
 	case "crack":
 		return m.crack(ctx, e, args)
 	case "tag":
