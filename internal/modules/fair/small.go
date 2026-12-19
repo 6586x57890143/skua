@@ -129,7 +129,7 @@ func (m *Module) sendID(ctx context.Context, guild, channel snowflake.ID, card d
 
 // editMessage edits a small game's message, on their budget. One that was
 // deleted is let be.
-func (m *Module) editMessage(ctx context.Context, guild, channel, msg snowflake.ID, card discord.ContainerComponent) error {
+func (m *Module) editMessage(ctx context.Context, guild, channel, msg snowflake.ID, card discord.ContainerComponent, files ...*discord.File) error {
 	r, _ := m.client()
 	if r == nil || channel == 0 || msg == 0 {
 		return nil
@@ -137,7 +137,7 @@ func (m *Module) editMessage(ctx context.Context, guild, channel, msg snowflake.
 	if err := m.guard.Allow(guild, guard.FairGame); err != nil {
 		return err
 	}
-	_, err := r.UpdateMessage(channel, msg, edited(card), rest.WithCtx(ctx))
+	_, err := r.UpdateMessage(channel, msg, edited(card, files...), rest.WithCtx(ctx))
 	m.guard.Done(guild, err)
 	if status(err, http.StatusNotFound) {
 		return nil
