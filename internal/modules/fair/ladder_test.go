@@ -89,7 +89,7 @@ func TestNews(t *testing.T) {
 		ring bool
 	}{
 		{opening.Add(-time.Hour), "**starts** <t:", false},
-		{opening.Add(time.Hour), "**night 1 of 10** the longest night", true},
+		{opening.Add(time.Hour), "**night 1 of 10** an easy mystery", true},
 		{opening.Add(bellAt[0] + time.Minute), "happening now", true},
 		{opening.Add(bellAt[1] + time.Hour), "**ends** <t:", false},
 		{s.closesAt(1).Add(time.Minute), "**night 2 starts** <t:", false},

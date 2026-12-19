@@ -382,7 +382,7 @@ func (m *Module) ladderCard(ctx context.Context, s server, tab string) (discord.
 
 // nightSays is what each night holds, as the fair's card tells it.
 var nightSays = [finale + 1]string{
-	1:          "the longest night. an easy mystery to learn how it works",
+	1:          "an easy mystery to learn how it works",
 	2:          "the full mystery: who, where, with what and when",
 	snowFrom:   "the snowball fight starts: throw snowballs, build walls or send gifts",
 	truce:      "the christmas eve truce. gifts count double and anyone who throws gets named",

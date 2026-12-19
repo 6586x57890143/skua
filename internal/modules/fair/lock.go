@@ -148,7 +148,7 @@ func LockScreen(known map[int]int) ([]byte, error) {
 		} else {
 			c.BigGrid(unknown, image.Pt(x, 30), 2)
 		}
-		c.Print(pixel.Regular, x+10, 68, ordinal(p+1), pixel.Dim)
+		c.Print(pixel.Regular, x+10, 68, ordinal(p+1), pixel.Ink)
 	}
 	return c.Screen(screenScale)
 }

@@ -56,7 +56,7 @@ func CarolScreen(q, tab string) ([]byte, error) {
 		}
 		// No snow falling: only the notes move, so each frame is a small
 		// change on the last and the picture stays light to send.
-		c.Tab(image.Rect(4, 2, 108, 40), "a carol")
+		c.Tab(image.Rect(4, 2, 108, 40), "trivia")
 		c.Tab(image.Rect(screenW-12-len(tab)*8, 2, screenW-4, 40), tab)
 		fs[f] = c
 	}
@@ -75,9 +75,6 @@ func LineupScreen() ([]byte, error) {
 	for i, it := range items {
 		col, row := i%6, i/6
 		x, y := 12+col*62, 44+row*86
-		if row == 1 { // five under six, centred
-			x += 31
-		}
 		c.Picture(art[it.art], image.Pt(x+5, y), 1)
 		c.Print(pixel.Light, x+25-pixel.Light.Width(it.name)/2, y+44, it.name, pixel.Ink)
 	}
