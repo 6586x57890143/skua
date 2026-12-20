@@ -14,6 +14,20 @@ import (
 // and kept here as text so a change is reviewable. The source icon is
 // named beside each.
 var moduleGlyphs = map[string][]string{
+	"fair": doubleSocialGlyph([]string{ // drawn on the grid: a market stall, its awning over the counter
+		"............",
+		".wwwwwwwwww.",
+		".w..w..w..w.",
+		"w..w....w..w",
+		"wwwwwwwwwwww",
+		".w........w.",
+		".w........w.",
+		".wwwwwwwwww.",
+		".w........w.",
+		".w........w.",
+		".wwwwwwwwww.",
+		"............",
+	}),
 	"lovebird": { // drawn on the grid: a heart
 		"........................",
 		"........................",
@@ -1114,6 +1128,11 @@ func gameIcons(out string) {
 		img := image.NewNRGBA(image.Rect(0, 0, emojiSize, emojiSize))
 		drawScaled(img, g, 0, 0, pixel.IconInks, emojiSize/pixel.IconCells)
 		mustWrite(filepath.Join(out, "lb_"+name+".png"), img)
+	}
+	for name, g := range pixel.Fair {
+		img := image.NewNRGBA(image.Rect(0, 0, emojiSize, emojiSize))
+		drawScaled(img, g, 0, 0, pixel.IconInks, emojiSize/pixel.IconCells)
+		mustWrite(filepath.Join(out, "fair_"+name+".png"), img)
 	}
 }
 

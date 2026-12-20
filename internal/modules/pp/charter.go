@@ -32,6 +32,12 @@ import "strconv"
 //     from the next season on
 //   - prices are in pot days, an engaged member's day; when a mechanic
 //     becomes part of that day it is measured again, never quietly
+//   - the midwinter fair pays its nights out of the contest fund, never
+//     minting: the fund over the nights left, at most FairNight pot days a
+//     member a night, counted in their season's grant room, never to an
+//     admin. On its last morning the pot mints, once, FairMatch percent of
+//     what the fair paid, never past the fund's hold, to the stalls by
+//     where they finished
 //   - every pp is in the ledger, and every roll comes from a seed committed
 //     a season ahead
 type Charter struct {
@@ -72,11 +78,15 @@ type Charter struct {
 	HouseNote, HouseLine int64
 	HouseStake           int64
 	HouseDay             int64
+
+	// The midwinter fair: the most a member is paid a night, in pot days,
+	// and the one match on its last morning, in percent of what it paid.
+	FairNight, FairMatch int64
 }
 
 // Rules is the charter in force.
 var Rules = Charter{
-	Version:       "7",
+	Version:       "8",
 	Levy:          350,
 	TreasuryWeeks: 8,
 	FundShare:     300,
@@ -95,6 +105,8 @@ var Rules = Charter{
 	HouseLine:     50000,
 	HouseStake:    100,
 	HouseDay:      4,
+	FairNight:     1,
+	FairMatch:     100,
 }
 
 // PotDay is the unit prices are set in, in hundredths of a pp.

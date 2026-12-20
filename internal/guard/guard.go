@@ -82,6 +82,16 @@ const (
 	// VoteEdit is a vote's card redrawn as votes come in, apart from
 	// MessageSend so a busy vote never silences a night's pings.
 	VoteEdit
+	// FairRole is one stall role given or taken by the midwinter fair. Its own
+	// budget, so the first deal can't spend the one liveries are worn on.
+	FairRole
+	// FairGame is one post or edit of the fair's small games: a carol, a
+	// cracker, a parcel. Its own budget, so a stall pulling crackers can't
+	// starve a night's case or the server's alerts.
+	FairGame
+	// FairBoard is one post or edit of a team's card for the night. Its own
+	// budget, so nine busy teams can't hold up the games themselves.
+	FairBoard
 	opCount
 )
 
@@ -134,6 +144,14 @@ var caps = [opCount]int64{
 	EventWrite: 60,
 	// One redraw every ten seconds at most, for an hour of steady voting.
 	VoteEdit: 360,
+	// The first deal is a few hundred at once; after it, a handful a day.
+	FairRole: 900,
+	// Nine stalls' crackers, tags and parcels, and the carols: about two
+	// hundred a night, most in its busy evening hours.
+	FairGame: 300,
+	// Nine teams' cards, each brought up to date once a minute at most and
+	// moved down once every seven.
+	FairBoard: 660,
 }
 
 const (
