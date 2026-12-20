@@ -5,11 +5,13 @@ package coretest
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/disgoorg/disgo/bot"
 	"github.com/disgoorg/disgo/discord"
@@ -147,12 +149,48 @@ func Button(t testing.TB, customID string, edit func(p map[string]any)) (*events
 		GenericEvent:         events.NewGenericEvent(&bot.Client{}, 0, 0),
 		ComponentInteraction: i,
 		Respond: func(_ discord.InteractionResponseType, d discord.InteractionResponseData, _ ...rest.RequestOpt) error {
-			if m, ok := d.(discord.MessageCreate); ok {
-				sent = append(sent, m)
+			switch d := d.(type) {
+			case discord.MessageCreate:
+				sent = append(sent, d)
+			case discord.ModalCreate:
+				for _, bad := range TooLong(d) {
+					t.Errorf("discord would refuse the form %s: %s", d.CustomID, bad)
+				}
 			}
 			return nil
 		},
 	}, &sent
+}
+
+// TooLong is each text in a form that's over Discord's limit for it. Discord
+// refuses the whole form for one, and the press just fails.
+func TooLong(form discord.ModalCreate) []string {
+	var out []string
+	check := func(what, text string, limit int) {
+		if n := utf8.RuneCountInString(text); n > limit {
+			out = append(out, fmt.Sprintf("%s is %d characters, over %d: %q", what, n, limit, text))
+		}
+	}
+	check("the title", form.Title, 45)
+	for _, c := range form.Components {
+		l, ok := c.(discord.LabelComponent)
+		if !ok {
+			continue
+		}
+		check("a label", l.Label, 45)
+		check("a description", l.Description, 100)
+		switch in := l.Component.(type) {
+		case discord.TextInputComponent:
+			check("a placeholder", in.Placeholder, 100)
+		case discord.StringSelectMenuComponent:
+			check("a placeholder", in.Placeholder, 150)
+			for _, o := range in.Options {
+				check("an option", o.Label, 100)
+				check("an option's description", o.Description, 100)
+			}
+		}
+	}
+	return out
 }
 
 // Text is what a reply says: its content, then every text display in its
