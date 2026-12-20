@@ -6,7 +6,7 @@ require (
 	github.com/6586x57890143/cygnet/link v0.9.0
 	github.com/6586x57890143/skua/game v0.0.0-00010101000000-000000000000
 	github.com/HugoSmits86/nativewebp v1.3.0
-	github.com/bluenviron/mediacommon/v2 v2.10.0
+	github.com/bluenviron/mediacommon/v2 v2.10.1
 	github.com/btcsuite/btcd/btcec/v2 v2.5.1
 	github.com/disgoorg/disgo v0.20.0
 	github.com/disgoorg/omit v1.0.0
@@ -14,10 +14,10 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/nbd-wtf/go-nostr v0.52.3
-	golang.org/x/image v0.48.0
-	golang.org/x/net v0.63.0
-	golang.org/x/term v0.48.0
-	golang.org/x/text v0.44.0
+	golang.org/x/image v0.49.0
+	golang.org/x/net v0.65.0
+	golang.org/x/term v0.49.0
+	golang.org/x/text v0.45.0
 )
 
 require (
@@ -53,10 +53,10 @@ require (
 	github.com/tidwall/pretty v1.2.1 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	golang.org/x/arch v0.15.0 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/exp v0.0.0-20250305212735-054e65f0b394 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )
 
 replace github.com/6586x57890143/skua/game => ./game
