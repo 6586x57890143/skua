@@ -278,7 +278,7 @@ func (m *Module) askCodes(e *events.ComponentInteractionCreate) error {
 			discord.NewLabel("which night they're for, 1 to 10", discord.TextInputComponent{
 				CustomID: "night", Style: discord.TextInputStyleShort, MaxLength: 2,
 				Placeholder: "leave empty for new year's morning",
-			}).WithDescription("a night's codes go to its top team when it's paid. any left over go to the winners on new year's morning"),
+			}).WithDescription("they go to that night's top team. any left over go to the winners on new year's morning"),
 		},
 	})
 }
