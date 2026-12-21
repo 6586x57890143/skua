@@ -168,7 +168,13 @@ jobs:
 
   push-image:
     needs: [lint-test, race, secret-scan, prose, docker-build]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # Spelled out: the race shards are skipped on main, and a skipped job
+    # anywhere upstream skips every job after it unless its if says otherwise.
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.lint-test.result == 'success' && needs.race.result == 'success' &&
+      needs.secret-scan.result == 'success' && needs.prose.result == 'success' &&
+      needs.docker-build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -197,7 +203,9 @@ jobs:
 
   deploy:
     needs: push-image
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.push-image.result == 'success'
     runs-on: ubuntu-latest
     # One skua deploy at a time. Concurrency groups are per repository, so
     # this does NOT serialise against other repositories' deploys to the
