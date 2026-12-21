@@ -421,17 +421,15 @@ func (s server) news(now time.Time) (string, time.Time) {
 		head = fmt.Sprintf("**%s**\n**ends** <t:%d:R>", nightSays[n], s.ends().Unix())
 	}
 	head += s.carolLine(now)
-	at, long, _ := rounds(n)
-	for _, d := range at {
-		start := s.opensAt(n).Add(d)
-		switch {
-		case now.Before(start):
-			return head + fmt.Sprintf("\n**bells** at <t:%d:t>, <t:%d:R>", start.Unix(), start.Unix()), start
-		case now.Before(start.Add(long)):
-			return head + fmt.Sprintf("\n**bells** happening now, until <t:%d:t>", start.Add(long).Unix()), start
-		}
+	_, long, _ := rounds(n)
+	round, start, ringing := s.bells(n, now)
+	switch {
+	case ringing:
+		head += fmt.Sprintf("\n**bells** happening now, until <t:%d:t>", start.Add(long).Unix())
+	case round >= 0:
+		head += fmt.Sprintf("\n**bells** at <t:%d:t>, <t:%d:R>", start.Unix(), start.Unix())
 	}
-	return head, time.Time{}
+	return head, start
 }
 
 // ladder is /fair ladder.

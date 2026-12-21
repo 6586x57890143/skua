@@ -143,6 +143,13 @@ func TestTheWholeFair(t *testing.T) {
 		for at := s.opensAt(n).Add(time.Minute); at.Before(s.opensAt(n + 1)); at = at.Add(5 * time.Minute) {
 			fx.clock = at
 			fx.keep()
+			if _, _, ringing := s.bells(n, at); ringing {
+				now, err := fx.m.loadTonight(ctx, s, n, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				check([]discord.LayoutComponent{fx.m.tonightCard(s, now)})
+			}
 			if at.Equal(s.opensAt(n).Add(time.Minute)) {
 				// The fullest a card gets: five wrong guesses, nothing done.
 				for i := range wordGuesses - 1 {
@@ -274,5 +281,60 @@ func TestStallScreens(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+// A team's card counts down to the bells and takes answers as they ring,
+// all where it is: they never put up another.
+func TestTonightBells(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(10, 2, 5, roleOf(0))
+	fx.dealt(t)
+	fx.clock = opening.Add(time.Minute)
+	fx.keep()
+	if got := fx.tonight(t, 1, 0); !strings.Contains(got, fmt.Sprintf("**the bells** ring <t:%d:R>", opening.Add(bellAt[0]).Unix())) {
+		t.Fatal("the card doesn't say when they ring:", got)
+	}
+	key := func() snowflake.ID {
+		_, msg, err := loadPost(context.Background(), fx.db, guildID, tonightKey(1, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+	was, before := key(), len(fx.r.posts[channelOf(0)])
+	fx.clock = opening.Add(bellAt[0] + time.Second)
+	fx.keep()
+	fx.keep()
+	if key() != was || len(fx.r.posts[channelOf(0)]) != before {
+		t.Fatal("the bells put up another card")
+	}
+	_, flock, _ := loadPost(context.Background(), fx.db, guildID, bellKey(1, 0))
+	got := fx.tonight(t, 1, 0)
+	if !strings.Contains(got, "the bells are ringing") || !strings.Contains(got, fmt.Sprintf("/%d ", flock)) || !strings.Contains(got, "nobody has answered") {
+		t.Fatal(got)
+	}
+	raw, _ := json.Marshal(fx.r.edited[was].Components)
+	if !strings.Contains(string(raw), `"fair:bell:1:0"`) {
+		t.Fatal("no button to answer with:", string(raw))
+	}
+	s := fx.m.server(guildID)
+	if _, err := fx.db.Exec(context.Background(), `insert into fair_bell (guild_id, night, round, user_id, stall, answer) values ($1, 1, 0, 10, 0, $2)`, int64(guildID), fx.m.flightOf(s, 1, 0).n); err != nil {
+		t.Fatal(err)
+	}
+	fx.m.touch(guildID, 1, 0)
+	fx.later(tonightEvery)
+	if got := fx.tonight(t, 1, 0); !strings.Contains(got, "1 of you has answered") {
+		t.Fatal(got)
+	}
+	fx.clock = opening.Add(bellAt[0] + bellLong + time.Second)
+	fx.keep()
+	if got := fx.tonight(t, 1, 0); !strings.Contains(got, fmt.Sprintf("ring <t:%d:R>", opening.Add(bellAt[1]).Unix())) || strings.Contains(got, "ringing") {
+		t.Fatal(got)
+	}
+	fx.clock = opening.Add(bellAt[1] + bellLong + time.Second)
+	fx.keep()
+	if got := fx.tonight(t, 1, 0); strings.Contains(got, "the bells") {
+		t.Fatal(got)
 	}
 }
