@@ -60,6 +60,8 @@ type Module struct {
 	Screen Screen
 	// Match is pp's match on new year's morning; nil matches nothing.
 	Match Match
+	// Feat records a prank war crown in /pp; nil records nothing.
+	Feat Feat
 
 	mu      sync.Mutex
 	on      func(snowflake.ID) bool
@@ -334,6 +336,8 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.startDealing(ctx, e)
 	case "codes":
 		return m.askCodes(e)
+	case "crown":
+		return m.askCrown(e)
 	}
 	return errOld
 }

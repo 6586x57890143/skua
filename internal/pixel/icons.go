@@ -527,6 +527,25 @@ var Icons = map[string][]string{
 	},
 	// The keys a surety earns at the gate: iron, then gold, then the
 	// freedom of the city, a gold key on its red ribbon.
+	// crown is the prank war's: a jester's crown, its bells gold.
+	"crown": {
+		"................",
+		".kkk........kkk.",
+		"kDCBk.kkkk.kABCk",
+		"kCBAk.kDCk.kAABk",
+		".kkkzkkCBkkZkkk.",
+		"...kzZkkkkYZk...",
+		"...kZZkzZkYYk...",
+		"..kZZYZZYYXYYk..",
+		"..kYZZZzZYYYXk..",
+		"..kYYZZZYYYXXk..",
+		"..kkkkkkkkkkkk..",
+		"..kCDDDCBCCCBk..",
+		"..kBCCkONkBBAk..",
+		"..kABBBkkAAAAk..",
+		"..kkkkkkkkkkkk..",
+		"................",
+	},
 	"key": {
 		"................",
 		"................",

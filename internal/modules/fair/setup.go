@@ -492,6 +492,6 @@ func controls(s server) []discord.ContainerSubComponent {
 		discord.NewActionRow(roles),
 		pick("channel", "the fair channel: the leaderboard and results", s.channel, text...),
 		pick("calls", "the announcement channel", s.calls, text...),
-		discord.NewActionRow(discord.NewSecondaryButton(label, id+":check"), discord.NewSecondaryButton("prize codes", id+":codes"), discord.NewSecondaryButton("the windows", id+":winq")),
+		discord.NewActionRow(discord.NewSecondaryButton(label, id+":check"), discord.NewSecondaryButton("prize codes", id+":codes"), discord.NewSecondaryButton("the windows", id+":winq"), discord.NewSecondaryButton("crown the prank war", id+":crown")),
 	}
 }

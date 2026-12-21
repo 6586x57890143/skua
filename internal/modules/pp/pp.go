@@ -43,6 +43,7 @@ type Module struct {
 	on    func(guild snowflake.ID) bool
 	boot  sync.Once
 	saved atomic.Int64 // unix nanos of the last flush that wrote
+	feats featBook
 	// earning is how many earned in voice in each guild the last minute.
 	earning sync.Map
 	// snapshots holds each GUILD_CREATE's members, voice states and
@@ -85,6 +86,9 @@ func New(ctx context.Context, log *slog.Logger, db DB, seed uint64, info GuildIn
 		return nil, err
 	}
 	if err := m.st.load(ctx, db); err != nil {
+		return nil, err
+	}
+	if err := loadFeats(ctx, db, &m.feats); err != nil {
 		return nil, err
 	}
 	m.st.regrant(DayOf(m.now()))

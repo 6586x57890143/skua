@@ -137,7 +137,15 @@ func (f *fake) GetMembers(_ snowflake.ID, limit int, after snowflake.ID, _ ...re
 	return out[:min(limit, len(out))], nil
 }
 
+// GetMember is a member as they stand, or anyone else as skua herself.
 func (f *fake) GetMember(_, user snowflake.ID, _ ...rest.RequestOpt) (*discord.Member, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.members[user]; ok {
+		c := *m
+		c.RoleIDs = slices.Clone(m.RoleIDs)
+		return &c, nil
+	}
 	return &discord.Member{User: discord.User{ID: user}, RoleIDs: []snowflake.ID{myRole}}, nil
 }
 
