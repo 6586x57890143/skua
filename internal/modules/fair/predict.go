@@ -102,7 +102,7 @@ func (m *Module) predict(ctx context.Context, e *events.ComponentInteractionCrea
 		int64(guild), night, q, int64(user), at, pick); err != nil {
 		return err
 	}
-	said := "✓ you think **" + stalls[min(pick, Stalls-1)].name + "** gets the most lights tonight"
+	said := "✓ you think **" + stalls[min(pick, Stalls-1)].name + "** gets the most lights of the other teams tonight"
 	if q == qSolved {
 		said = "✓ you think " + plural(pick, "team solves", "teams solve") + " tonight's mystery"
 	}
@@ -148,7 +148,7 @@ func calls(picks map[int]map[int][]int) (out [Stalls][2]int) {
 }
 
 // predictWorth is what a team's calls win against what happened: tops are
-// the teams level at the most, solved how many teams solved.
+// the other teams level at the most, solved how many teams solved.
 func predictWorth(call [2]int, tops []int, solved int, hasMystery bool) (n int, top, near bool) {
 	for _, t := range tops {
 		if call[qTop] == t {
@@ -203,19 +203,14 @@ func (m *Module) settlePredictions(ctx context.Context, s server, night int) err
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	most := 0
-	for _, n := range lights {
-		most = max(most, n)
-	}
-	var topIDs []int
-	for i, n := range lights {
-		if n == most {
-			topIDs = append(topIDs, i)
-		}
-	}
 	team := calls(picks)
 	for i := range s.teams {
-		n, _, _ := predictWorth(team[i], topIDs, solved, hasCase(night))
+		// Its own lights aside: a team can't call itself, so the one that
+		// tops the night is right when it called who came next.
+		others := lights
+		others[i] = 0
+		best, _ := tops(others)
+		n, _, _ := predictWorth(team[i], best, solved, hasCase(night))
 		if n > 0 {
 			m.awards.Lock()
 			_, err := award(ctx, m.db, s.id, light{night: night, stall: i, kind: kindPredict, lights: boost(n, night), note: "predictions", key: predictKey(night, i)}, boost(2*predictRight, night))
@@ -255,7 +250,7 @@ func loadPicks(ctx context.Context, db DB, guild snowflake.ID, night int) (map[i
 func callLine(call [2]int, hasMystery bool) string {
 	var out []string
 	if call[qTop] >= 0 && call[qTop] < Stalls {
-		out = append(out, "the "+stalls[call[qTop]].name+" to win the night")
+		out = append(out, "the "+stalls[call[qTop]].name+" as the best other team")
 	}
 	if hasMystery && call[qSolved] >= 0 {
 		out = append(out, plural(call[qSolved], "mystery", "mysteries")+" solved")

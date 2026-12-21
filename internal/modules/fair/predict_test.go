@@ -81,7 +81,40 @@ func TestPredictions(t *testing.T) {
 		t.Fatal("lights", got)
 	}
 	fx.later(tonightEvery)
-	if got := fx.tonight(t, 1, 0); !strings.Contains(got, "your team called** the gingerbread to win the night and 0 mysteries solved") || !strings.Contains(got, "10 lights") {
+	if got := fx.tonight(t, 1, 0); !strings.Contains(got, "your team called** the gingerbread as the best other team and 0 mysteries solved") || !strings.Contains(got, "10 lights") {
 		t.Fatal("the card wasn't settled:", got)
+	}
+}
+
+// The night's top team can't call itself, so calling the runner up is
+// right. For everyone else only the top team is.
+func TestTopTeamCallsTheRunnerUp(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(10, 1, 5, roleOf(0))
+	fx.people(20, 1, 5, roleOf(1))
+	fx.people(30, 1, 5, roleOf(2))
+	fx.dealt(t)
+	fx.clock = opening.Add(time.Hour)
+	fx.keep()
+	// The first tops the night and calls the second, as the third does.
+	for _, u := range []int{10, 30} {
+		if _, err := fx.act(t, snowflake.ID(u), "fair:predict:1:0", "1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fx.act(t, 20, "fair:predict:1:0", "0"); err != nil {
+		t.Fatal(err)
+	}
+	for i, n := range []int{50, 30, 10} {
+		if _, err := award(context.Background(), fx.db, guildID, light{night: 1, stall: i, kind: kindWord, lights: n, key: "test" + string(rune('a'+i))}, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.clock = opening.Add(nightLong + predictSettle)
+	fx.keep()
+	for i, want := range []int{predictRight, predictRight, 0} {
+		if got := fx.lights(t, kindPredict, i); got != want {
+			t.Errorf("team %d won %d, not %d", i, got, want)
+		}
 	}
 }
