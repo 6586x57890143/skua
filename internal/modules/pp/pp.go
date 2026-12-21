@@ -420,6 +420,7 @@ func (m *Module) tick(ctx context.Context, last *int64) {
 		m.audit(ctx)
 		m.renewLeases(day)
 		m.fade(ctx, day)
+		m.putAway(ctx, day)
 		m.Save()
 		if *last != 0 {
 			m.heads(day)

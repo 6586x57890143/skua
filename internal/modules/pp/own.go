@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/disgoorg/disgo/discord"
@@ -88,10 +89,12 @@ var (
 	errOwnPerch  = core.Tell("a livery of your own is worn from the chitin perch; climb the stair first")
 	errOwnName   = core.Tell("the heralds need a name of one to thirty two letters, without mentions or links")
 	errOwnFilter = core.Tell("the heralds won't enter that name; pick another")
-	errOwnTaken  = core.Tell("a role here already goes by that name; the heralds won't enter it twice")
-	errOwnStyle  = core.Tell("your perch can't wear that weave yet")
-	errOwnColors = core.Tell("the dyers need colours as hex, like #c66e34, or the name of a livery in the yard, like ember")
-	errOwnIcon   = core.Tell("a device has to be a picture (png, jpeg, gif or webp) of 256 kb at most")
+	// errOwnMischief keeps the prank war's crowns their own.
+	errOwnMischief = core.Tell("that name belongs to the prank war's crowns; pick another")
+	errOwnTaken    = core.Tell("a role here already goes by that name; the heralds won't enter it twice")
+	errOwnStyle    = core.Tell("your perch can't wear that weave yet")
+	errOwnColors   = core.Tell("the dyers need colours as hex, like #c66e34, or the name of a livery in the yard, like ember")
+	errOwnIcon     = core.Tell("a device has to be a picture (png, jpeg, gif or webp) of 256 kb at most")
 )
 
 // names is the filter a livery's name passes.
@@ -250,6 +253,17 @@ func (m *Module) readOwn(ctx context.Context, guild snowflake.ID, e *events.Moda
 	return m.ownPage(ctx, guild, user)
 }
 
+// letters is s lowercased with everything but its letters taken out, so
+// "M i s-chief" reads as "mischief".
+func letters(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
+}
+
 // ownName is a livery's name as the heralds would enter it.
 func ownName(raw string) (string, error) {
 	name := strings.Join(strings.Fields(raw), " ")
@@ -259,6 +273,9 @@ func ownName(raw string) (string, error) {
 	}
 	if v := names.Check(name); v.Block != "" || v.Text != name {
 		return "", errOwnFilter
+	}
+	if strings.Contains(letters(name), "mischief") {
+		return "", errOwnMischief
 	}
 	return name, nil
 }

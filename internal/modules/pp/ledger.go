@@ -32,6 +32,7 @@ const (
 	reasonLease   = "lease"   // a week of a livery, burned; inputs its dye (-1 for one's own) and the day it runs to
 	reasonHold    = "hold"    // a petition's price, held from the purse while the heralds decide
 	reasonRelease = "release" // a hold given back: a petition refused, or one that never reached them
+	reasonCrown   = "crown"   // a week of a feat's crown, burned; inputs the day it runs to
 )
 
 // entry is one ledger row.
