@@ -45,6 +45,8 @@ func TestStatusScreen(t *testing.T) {
 		{Portrait: image.NewNRGBA(image.Rect(0, 0, 32, 48)), Name: "steve", Class: ClassOf("knight"), Need: Default.Need(0), Phase: "spent"},
 		{Name: "heavywinds", Class: ClassOf("thief"), Level: l, Into: into, Need: need, Total: 9400 * unit, Vigor: 38, Phase: "tired",
 			Buffs: []Buff{{"crest", "crest"}, {"plume", "plume"}}, Season: 1, Week: 2, Place: 14, Laurels: 2, Held: 2, FirstRoll: 7},
+		{Name: "tester", Class: ClassOf("knight"), Need: Default.Need(0), Phase: "fresh", Key: "key", Vouched: 2, Crown: true},
+		{Name: "steve", Class: ClassOf("knight"), Need: Default.Need(0), Phase: "fresh", Crown: true},
 	} {
 		data, err := StatusScreen(s)
 		decodes(t, data, err)

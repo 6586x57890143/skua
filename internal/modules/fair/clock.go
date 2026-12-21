@@ -30,6 +30,9 @@ func (m *Module) clock(ctx context.Context, s server) {
 	}
 	now := m.now()
 	m.mischiefClock(ctx, s, now)
+	if !now.Before(s.crownEnds()) {
+		m.step(ctx, s.id, "uncrown", func() error { return m.uncrown(ctx, s) })
+	}
 	for n := 1; n <= finale; n++ {
 		at, long, _ := rounds(n)
 		for k, after := range at {

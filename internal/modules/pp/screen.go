@@ -44,7 +44,8 @@ type Sheet struct {
 	Vouched     int
 	Key         string
 	Surety      bool
-	Held        int // quests open
+	Crown       bool // a prank war's crown, at the end of the buffs' tab
+	Held        int  // quests open
 	RerollReady bool
 	// FirstRoll is their place on the first roll, 0 for none: a ribbon
 	// pinned beside the portrait with the place on it, worn through the
@@ -204,16 +205,21 @@ func statusCanvas(s Sheet) *pixel.Canvas {
 	buffs := image.Rect(4, 152, 236, 212)
 	c.Window(buffs)
 	c.Tab(buffs, "buffs")
-	// The surety's key and how many guests ever counted, at the tab's
+	// The surety's key and how many guests ever counted, at the badge's
 	// end: gold while some count now, its buff worn.
+	badge := buffs.Max.X - 12
 	if s.Key != "" {
 		n, ink := fmt.Sprintf("x%d", s.Vouched), pixel.Dim
 		if s.Surety {
 			ink = pixel.Gold
 		}
-		end := buffs.Max.X - 12
-		right(c, end, buffs.Min.Y+3, n, ink)
-		c.Icon(s.Key, image.Pt(end-pixel.Regular.Width(n)-pixel.IconCells-2, buffs.Min.Y+3-iconLift))
+		right(c, badge, buffs.Min.Y+3, n, ink)
+		badge -= pixel.Regular.Width(n) + pixel.IconCells + 2
+		c.Icon(s.Key, image.Pt(badge, buffs.Min.Y+3-iconLift))
+		badge -= 4
+	}
+	if s.Crown {
+		c.Icon("crown", image.Pt(badge-pixel.IconCells, buffs.Min.Y+3-iconLift))
 	}
 	drawBuffs(c, s.Buffs, image.Rect(16, buffs.Min.Y+pixel.TabDrop, buffs.Max.X-12, buffs.Max.Y-4))
 

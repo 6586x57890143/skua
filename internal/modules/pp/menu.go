@@ -465,7 +465,7 @@ func (m *Module) status(guild snowflake.ID, who *discord.ResolvedMember, buttons
 		alt += fmt.Sprintf(", %s on season %d's roll", ordinal(sh.SeasonRoll), sh.Season-1)
 	}
 	return discord.MessageCreate{
-		Components: []discord.LayoutComponent{brand.Card(brand.ColorNotice, "pp", "status", turnsOver(today)+m.bellLine(guild),
+		Components: []discord.LayoutComponent{brand.Card(brand.ColorNotice, "pp", "status", turnsOver(today)+m.bellLine(guild)+featLines(m.feats.of(guild, who.User.ID)),
 			discord.NewMediaGallery(screenItem(pic, alt)))},
 		Files:           []*discord.File{screenAttachment(pic, alt)},
 		Flags:           discord.MessageFlagIsComponentsV2,
@@ -628,6 +628,7 @@ func (m *Module) sheet(s *server, mem *member, guild, user snowflake.ID, today i
 	_, ever := m.st.vouched(s, user, today)
 	sh.Key, _ = keyOf(ever)
 	sh.Vouched, sh.Surety = int(ever), mem.wear.Guests > 0
+	sh.Crown = crowned(m.feats.of(guild, user))
 	if tier := s.hearth(); tier > 0 {
 		sh.Buffs = append(sh.Buffs, Buff{Icon: "hearth", Label: hearthWord(tier)})
 	}
