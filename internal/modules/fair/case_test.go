@@ -136,6 +136,12 @@ func (fx *fixture) lastSign(t *testing.T, ch snowflake.ID) string {
 // fileAs is user filing a for night and someone else countersigning it.
 func (fx *fixture) fileAs(t *testing.T, user, signer snowflake.ID, night int, a [4]int) string {
 	t.Helper()
+	// Only those holding a clue can file or countersign.
+	for _, u := range []snowflake.ID{user, signer} {
+		if _, err := fx.act(t, u, "fair:clue"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if said, err := fx.act(t, user, fmt.Sprintf("fair:file:%d:%s", night, picks(a))); err != nil || !strings.Contains(said, "✓") {
 		t.Fatal(said, err)
 	}
@@ -214,6 +220,16 @@ func TestTheCase(t *testing.T) {
 	if err != nil || !strings.Contains(said, "**parts right** 3 of 4") || !strings.Contains(said, "2 tries left") {
 		t.Fatal(said, err)
 	}
+	// c holds no clue yet, so can't spend the team's tries.
+	if _, err := fx.act(t, c, sign); err == nil || !strings.Contains(err.Error(), "take a clue first") {
+		t.Fatal(err)
+	}
+	if _, err := fx.act(t, c, "fair:form"); err == nil || !strings.Contains(err.Error(), "take a clue first") {
+		t.Fatal(err)
+	}
+	if _, err := fx.act(t, c, "fair:clue"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := fx.act(t, c, sign); err == nil || !strings.Contains(err.Error(), "already confirmed") {
 		t.Fatal(err)
 	}
@@ -223,9 +239,9 @@ func TestTheCase(t *testing.T) {
 		t.Fatal(said)
 	}
 	sum, _ := totals(context.Background(), fx.db, guildID)
-	// 25 for the case, and a hand each for a and b, who took clues and
-	// filed or countersigned. c only countersigned.
-	if sum[0] != 25+2*handLights {
+	// 25 for the case, and a hand each for a, b and c, who took clues and
+	// filed or countersigned.
+	if sum[0] != 25+3*handLights {
 		t.Fatal(sum)
 	}
 	if _, err := fx.act(t, a, "fair:form"); err == nil || !strings.Contains(err.Error(), "already solved") {
@@ -335,13 +351,16 @@ func TestTriesHold(t *testing.T) {
 	}
 	// The first was right but its lights never landed: pressing it again
 	// gives them, once.
+	if _, err := fx.act(t, 12, "fair:clue"); err != nil {
+		t.Fatal(err)
+	}
 	if said, err := fx.act(t, 12, fmt.Sprintf("fair:sign:%d", one)); err != nil || !strings.Contains(said, "solved") {
 		t.Fatal(said, err)
 	}
 	if _, err := fx.act(t, 12, fmt.Sprintf("fair:sign:%d", one)); err != nil {
 		t.Fatal(err)
 	}
-	if sum, _ := totals(ctx, fx.db, guildID); sum[0] != caseLights[0] {
+	if sum, _ := totals(ctx, fx.db, guildID); sum[0] != caseLights[0]+handLights { // 12 took a clue and countersigned
 		t.Fatal(sum)
 	}
 }

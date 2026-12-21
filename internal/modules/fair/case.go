@@ -467,10 +467,27 @@ func (m *Module) openForm(ctx context.Context, e *events.ComponentInteractionCre
 	if err := spent(used, solved); err != nil {
 		return err
 	}
+	if err := m.holding(ctx, s.id, night, at, e.User().ID); err != nil {
+		return err
+	}
 	return e.CreateMessage(discord.MessageCreate{
 		Components: []discord.LayoutComponent{form(m.caseFor(s, night, at), night, picks{-1, -1, -1, -1}, tries-used)},
 		Flags:      discord.MessageFlagIsComponentsV2 | discord.MessageFlagEphemeral, AllowedMentions: core.NoPings(),
 	})
+}
+
+// holding is nil when user holds a clue of night's case: only those
+// playing it can spend their team's tries, so two who aren't can't burn
+// them.
+func (m *Module) holding(ctx context.Context, guild snowflake.ID, night, at int, user snowflake.ID) error {
+	mine, err := held(ctx, m.db, guild, night, at, user)
+	if err != nil {
+		return err
+	}
+	if len(mine) == 0 {
+		return core.Tell("take a clue first. only teammates holding a clue tonight can submit or confirm an answer")
+	}
+	return nil
 }
 
 // spent is why a stall can't file again tonight, or nil.
@@ -546,6 +563,9 @@ func (m *Module) file(ctx context.Context, e *events.ComponentInteractionCreate,
 	if err := spent(used, solved); err != nil {
 		return err
 	}
+	if err := m.holding(ctx, guild, night, at, user); err != nil {
+		return err
+	}
 	ch := s.teams[at].channel
 	if ch == 0 {
 		return core.Tell("your team doesn't have a channel to post answers in. let an admin know")
@@ -563,7 +583,7 @@ func (m *Module) file(ctx context.Context, e *events.ComponentInteractionCreate,
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slow)
 	defer cancel()
 	m.hand(ctx, guild, night, at, user)
-	body := fmt.Sprintf("<@%s> wants to answer **%s**\n-# another teammate has to confirm it before it counts", user, c.cast.answer(p))
+	body := fmt.Sprintf("<@%s> wants to answer **%s**\n-# another teammate holding a clue has to confirm it before it counts", user, c.cast.answer(p))
 	row := discord.NewActionRow(withEmoji(discord.NewPrimaryButton("confirm", fmt.Sprintf("%s:sign:%d", id, fid)), "pp_quill"))
 	said := brand.Card(brand.ColorOK, Name, "submitted", "✓ it's posted in <#"+ch.String()+"> for a teammate to confirm")
 	if err := m.send(ctx, guild, ch, brand.Card(brand.ColorNotice, Name, "an answer to confirm", body, row)); err != nil {
@@ -602,6 +622,9 @@ func (m *Module) sign(ctx context.Context, e *events.ComponentInteractionCreate,
 		return core.Tell("only the " + stalls[f.stall].name + " can confirm their answers")
 	case f.user == user:
 		return core.Tell("a different teammate has to confirm it")
+	}
+	if err := m.holding(ctx, guild, night, at, user); err != nil {
+		return err
 	}
 	c := m.caseFor(s, night, at)
 	m.signing.Lock()
