@@ -61,6 +61,23 @@ func rounds(night int) (at []time.Duration, long time.Duration, worth []int) {
 	return bellAt[:], bellLong, worth
 }
 
+// bells is night's round that's ringing at now or rings next and when it
+// starts, or -1 once they've all rung.
+func (s server) bells(night int, now time.Time) (round int, start time.Time, ringing bool) {
+	at, long, _ := rounds(night)
+	for k, d := range at {
+		if start = s.opensAt(night).Add(d); now.Before(start.Add(long)) {
+			return k, start, !now.Before(start)
+		}
+	}
+	return -1, time.Time{}, false
+}
+
+// bellButton answers a round, from its own card or a team's.
+func bellButton(night, round int) discord.ButtonComponent {
+	return withEmoji(discord.NewPrimaryButton("answer", fmt.Sprintf("%s:bell:%d:%d", id, night, round)), "pp_bell")
+}
+
 // question is what a round asks.
 func question(night int) string {
 	if night == finale {
@@ -244,7 +261,7 @@ func (m *Module) ring(ctx context.Context, s server, night, round int) error {
 		worth[i] = strconv.Itoa(n)
 	}
 	card := brand.Card(brand.ColorNotice, Name, title, fmt.Sprintf("%s%s everyone guesses, and a team's answer is the middle guess of its members. the three closest teams win %s lights\n-# it ends <t:%d:R>", why, question(night), strings.Join(worth[:len(worth)-1], ", ")+" and "+worth[len(worth)-1], end.Unix()),
-		gallery, discord.NewActionRow(withEmoji(discord.NewPrimaryButton("answer", fmt.Sprintf("%s:bell:%d:%d", id, night, round)), "pp_bell")))
+		gallery, discord.NewActionRow(bellButton(night, round)))
 	msg, err := m.sendID(ctx, s.id, s.channel, card, discord.NewFile(name, alt, bytes.NewReader(pic)))
 	if err != nil {
 		return err
@@ -415,6 +432,7 @@ func (m *Module) bellEnd(ctx context.Context, s server, night, round int) error 
 			if _, err := award(ctx, m.db, s.id, light{night: night, stall: i, kind: kindBell, lights: n, key: fmt.Sprintf("bell:%d:%d:%d", night, round, i)}, 1<<30); err != nil {
 				return err
 			}
+			m.touch(s.id, night, i)
 			line += ", " + lit(n)
 		}
 		lines = append(lines, line)

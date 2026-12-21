@@ -59,7 +59,8 @@ func (m *Module) touch(guild snowflake.ID, night, stall int) {
 // tonightFace is what the clock changes on night's card.
 func (m *Module) tonightFace(s server, night int, now time.Time) string {
 	open := s.opensAt(night)
-	return fmt.Sprint(now.Before(open.Add(predictOpen)), now.Before(open.Add(secondAfter)), now.Before(open.Add(deckAfter)),
+	round, _, ringing := s.bells(night, now)
+	return fmt.Sprint(round, ringing, now.Before(open.Add(predictOpen)), now.Before(open.Add(secondAfter)), now.Before(open.Add(deckAfter)),
 		night == christmas && now.Before(s.dressBy()), night == christmas && now.Before(s.showing()), now.Before(s.closesAt(night)), m.stepDone(s.id, fmt.Sprintf("predictend:%d", night)))
 }
 
@@ -250,6 +251,11 @@ type tonight struct {
 
 	orders int
 
+	// The bells while they ring: how many answered, and the round's card in
+	// the fair channel.
+	answered int
+	flock    snowflake.ID
+
 	predicted int
 	call      [2]int
 	calledFor int // what the calls won, -1 until they're settled
@@ -308,6 +314,14 @@ func (m *Module) loadTonight(ctx context.Context, s server, night, stall int) (t
 	if err := m.db.QueryRow(ctx, `select count(*) from fair_order where guild_id = $1 and night = $2 and stall = $3`, g, night, stall).Scan(&t.orders); err != nil {
 		return t, err
 	}
+	if round, _, ringing := s.bells(night, m.now()); ringing {
+		if err := m.db.QueryRow(ctx, `select count(*) from fair_bell where guild_id = $1 and night = $2 and round = $3 and stall = $4`, g, night, round, stall).Scan(&t.answered); err != nil {
+			return t, err
+		}
+		if _, t.flock, err = loadPost(ctx, m.db, s.id, bellKey(night, round)); err != nil {
+			return t, err
+		}
+	}
 	picks, err := loadPicks(ctx, m.db, s.id, night)
 	if err != nil {
 		return t, err
@@ -343,6 +357,11 @@ func (m *Module) tonightCard(s server, t tonight) discord.ContainerComponent {
 	if t.lights > 0 {
 		head += fmt.Sprintf("\n**%s** tonight, %s tonight and %s overall", lit(t.lights), ordinal(t.place), ordinal(t.overall))
 	}
+	round, start, ringing := s.bells(n, now)
+	_, long, worth := rounds(n)
+	if round >= 0 && !ringing {
+		head += fmt.Sprintf("\n**the bells** ring <t:%d:R> in <#%d>, for %d minutes. count the geese for up to %s", start.Unix(), s.channel, int(long.Minutes()), lit(worth[0]))
+	}
 	if !t.over {
 		head += fmt.Sprintf("\n-# it ends <t:%d:R>. play in any order, whenever you're around. any two things get you paid", s.closesAt(n).Unix())
 	}
@@ -358,6 +377,11 @@ func (m *Module) tonightCard(s server, t tonight) discord.ContainerComponent {
 			return
 		}
 		extras = append(extras, discord.NewSection(discord.NewTextDisplay(body)).WithAccessory(b))
+	}
+	// The bells come first while they ring, as they won't wait.
+	if ringing {
+		part(t.bells(s, start.Add(long)), true, bellButton(n, round))
+		extras = append(extras, discord.NewSmallSeparator())
 	}
 	if hasCase(n) {
 		extras = append(extras, discord.NewTextDisplay(t.mystery(s, m.caseFor(s, n, t.stall))))
@@ -491,6 +515,19 @@ func (t tonight) pulls() string {
 		return fmt.Sprintf("**crackers** %d of %d pulled, %d right", t.crackers, crackersAStall, t.cracked)
 	}
 	return fmt.Sprintf("**crackers** one of you gets a riddle and a teammate gets the answers\n-# %d of %d pulled, %d right", t.crackers, crackersAStall, t.cracked)
+}
+
+// bells is how to answer the round that's ringing until end.
+func (t tonight) bells(s server, end time.Time) string {
+	where := fmt.Sprintf("<#%d>", s.channel)
+	if t.flock != 0 {
+		where = fmt.Sprintf("https://discord.com/channels/%d/%d/%d", s.id, s.channel, t.flock)
+	}
+	answers := "nobody has answered yet"
+	if t.answered > 0 {
+		answers = plural(t.answered, "of you has answered", "of you have answered")
+	}
+	return fmt.Sprintf("**the bells are ringing** count the geese in %s and answer before it ends, <t:%d:R>. your team's answer is the middle guess, so compare counts here\n-# %s", where, end.Unix(), answers)
 }
 
 // predictions is the team's calls: how many made one, then what they came
