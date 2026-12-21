@@ -162,7 +162,7 @@ and the PR title becomes the commit, so it should read like one (`feat(guard): .
 One change per PR. Branches are deleted on merge.
 
 CI (`.github/workflows/ci.yml`) runs on every PR and every push to `main`: vet, lint,
-a per-package coverage floor, race tests as a job beside it, govulncheck, gitleaks, the prose check
+a per-package coverage floor, race tests split over four jobs beside it (`scripts/race.sh`, on PRs only), govulncheck, gitleaks, the prose check
 (`scripts/prose.sh`: no em dashes, ellipsis characters or curly quotes anywhere), and
 a Docker build for the deploy host's platform (`VPS_PLATFORM`, written by
 `tools/setup`; arm64 by default). Those are the required checks, and they are strict:

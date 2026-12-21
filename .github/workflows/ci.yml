@@ -49,10 +49,17 @@ jobs:
         with:
           go-version-file: go.mod
 
-  # The race detector on its own runner, so it runs beside the coverage
-  # floor instead of multiplying it.
-  race:
+  # The race detector on its own runners, beside the coverage floor instead
+  # of multiplying it, and split four ways: fair alone takes over 15 minutes
+  # under -race. Only on PRs: they must be up to date with main to merge, so
+  # the commit main gets is the one its PR already raced.
+  race-shard:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     services:
       postgres:
         image: postgres:16-alpine
@@ -70,9 +77,19 @@ jobs:
         with:
           go-version-file: go.mod
           check-latest: true
-      # fair, lovebird and pp each take minutes under -race and share the
-      # runner: past the default 10m a slow runner fails main and skips deploys.
-      - run: go test -race -timeout 20m ./...
+      - run: scripts/race.sh ${{ matrix.shard }} 4
+
+  # The required check and what push-image waits on: green when every shard
+  # passed, or when none ran because this is main.
+  race:
+    needs: race-shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          r='${{ needs.race-shard.result }}'
+          echo "race shards: $r"
+          [ "$r" = success ] || { [ "$r" = skipped ] && [ '${{ github.event_name }}' != pull_request ]; }
 
   # game/ is its own module (tagged game/vX.Y.Z for the other birds), so
   # ./... from the root does not reach it.
