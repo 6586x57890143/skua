@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -77,7 +78,56 @@ func (m *Module) clock(ctx context.Context, s server) {
 			m.step(ctx, s.id, fmt.Sprintf("close:%d", n), func() error { return m.results(ctx, s, n) })
 		}
 	}
+	m.clearGames(ctx, s, now)
 	m.newYear(ctx, s, now)
+}
+
+// resultUp is how long a finished game's card stays in the fair channel at
+// least. The latest one stays until another finishes.
+const resultUp = time.Hour
+
+// clearGames takes the trivia, pop-ups and bells that are over out of the
+// fair channel, but for the last to finish, so what's on isn't lost under
+// what was. Their lights are kept; only the cards go.
+func (m *Module) clearGames(ctx context.Context, s server, now time.Time) {
+	type game struct {
+		key string
+		end time.Time
+	}
+	var over []game
+	add := func(key, settled string, end time.Time) {
+		if !now.Before(end) && now.Sub(end) < 2*resultsFor && m.stepDone(s.id, settled) {
+			over = append(over, game{key, end})
+		}
+	}
+	for n := 1; n <= finale; n++ {
+		at, long, _ := rounds(n)
+		for k, after := range at {
+			add(bellKey(n, k), fmt.Sprintf("bellend:%d:%d", n, k), s.opensAt(n).Add(after+long))
+		}
+		if !hasSmall(n) {
+			continue
+		}
+		for k := range carolsANight {
+			add(carolKey(n, k), fmt.Sprintf("carolend:%d:%d", n, k), s.carolAt(n, k).Add(carolLong))
+		}
+		for k := range popupsANight {
+			add(popupKey(n, k), fmt.Sprintf("popupend:%d:%d", n, k), s.popupAt(n, k).Add(popupLong))
+		}
+	}
+	slices.SortFunc(over, func(a, b game) int { return a.end.Compare(b.end) })
+	for i, g := range over {
+		if i == len(over)-1 || now.Sub(g.end) < resultUp {
+			return
+		}
+		m.step(ctx, s.id, "clear:"+g.key, func() error {
+			ch, msg, err := loadPost(ctx, m.db, s.id, g.key)
+			if err != nil || msg == 0 {
+				return err
+			}
+			return m.takeDown(ctx, s.id, ch, msg)
+		})
+	}
 }
 
 // newYear is the tenth stall and the end.
