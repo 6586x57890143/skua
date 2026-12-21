@@ -86,7 +86,10 @@ func TestCrown(t *testing.T) {
 	fx.r.members[11].RoleIDs = append(fx.r.members[11].RoleIDs, queenRole)
 	fx.people(20, 2, 5, roleOf(1))
 	feats := map[snowflake.ID]bool{}
-	fx.m.Feat = func(_ context.Context, _, user snowflake.ID, queen bool) error {
+	fx.m.Feat = func(_ context.Context, _, user snowflake.ID, queen bool, role snowflake.ID, until time.Time) error {
+		if role == 0 || !until.Equal(fx.m.server(guildID).crownEnds()) {
+			t.Error("a feat without its role or day", role, until)
+		}
 		feats[user] = queen
 		return nil
 	}
@@ -130,14 +133,14 @@ func TestCrown(t *testing.T) {
 	if fx.roleNamed(kingName) != king || !has(11, king) || has(11, queen) {
 		t.Fatal("crowning again changed the wrong things")
 	}
-	// Three months after the fair, the crowns are deleted.
+	// The fair never deletes them: /pp keeps them after.
 	fx.later(fx.m.server(guildID).crownEnds().Sub(fx.clock) + time.Minute)
-	if fx.roleNamed(kingName) != 0 || fx.roleNamed(queenName) != 0 {
-		t.Fatal("the crowns outlasted their three months")
+	if fx.roleNamed(kingName) != king || fx.roleNamed(queenName) != queen {
+		t.Fatal("the fair took the crowns back")
 	}
-	var left int
-	if err := fx.db.QueryRow(ctx, `select count(*) from fair_crown where guild_id = $1`, int64(guildID)).Scan(&left); err != nil || left != 0 {
-		t.Fatal("the crowns are still kept", left, err)
+	var kept int
+	if err := fx.db.QueryRow(ctx, `select count(*) from fair_crown where guild_id = $1`, int64(guildID)).Scan(&kept); err != nil || kept != 1 {
+		t.Fatal("the crowns were forgotten", kept, err)
 	}
 	if png, err := crownIcon(); err != nil || len(png) == 0 || len(png) > 256<<10 {
 		t.Fatal("the crown's icon", len(png), err)

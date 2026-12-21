@@ -27,11 +27,12 @@ import (
 // that pulled the most pranks. Each of its members who pulled one gets a
 // hoisted role, queen of mischief for whoever holds the server's queen
 // role and king of mischief for everyone else, and a feat in /pp that
-// stays. The roles are deleted three months after the fair ends.
+// stays. The roles stay too: /pp keeps each crown on free until three
+// months after the fair ends, then a week at a time paid from the purse.
 
 const (
 	kingName, queenName = "king of mischief", "queen of mischief"
-	crownFor            = 3 // months after the fair ends
+	crownFor            = 3 // months after the fair ends, worn free
 )
 
 // The crowns' colours: mischief's purple, or the queen's pink, into gold.
@@ -41,10 +42,11 @@ var (
 	queenFrom = 0xEA74C2
 )
 
-// Feat records a crown in /pp; nil without pp.
-type Feat func(ctx context.Context, guild, user snowflake.ID, queen bool) error
+// Feat records a crown in /pp, with its role worn free until until; nil
+// without pp.
+type Feat func(ctx context.Context, guild, user snowflake.ID, queen bool, role snowflake.ID, until time.Time) error
 
-// crownEnds is when s's crowns are taken back.
+// crownEnds is when s's crowns stop being free.
 func (s server) crownEnds() time.Time { return s.opens.Add(runs).AddDate(0, crownFor, 0) }
 
 // askCrown is the crown the prank war button: a form for the queen role.
@@ -93,7 +95,7 @@ func (m *Module) crowned(ctx context.Context, e *events.ModalSubmitInteractionCr
 		}
 		return many
 	}
-	body := fmt.Sprintf("%s won the prank war. the crowns stay until <t:%d:D>", stallNames(tops), s.crownEnds().Unix())
+	body := fmt.Sprintf("%s won the prank war. the crowns are free until <t:%d:D>, then a week at a time in /pp", stallNames(tops), s.crownEnds().Unix())
 	if len(kings) > 0 {
 		body += fmt.Sprintf("\n**%s:** %s", title(len(kings), kingName, "kings of mischief"), who(kings))
 	}
@@ -155,7 +157,7 @@ func (m *Module) crown(ctx context.Context, s server, queen snowflake.ID) (tops 
 			}
 		}
 		if m.Feat != nil {
-			if err := m.Feat(ctx, s.id, u, is); err != nil {
+			if err := m.Feat(ctx, s.id, u, is, give, s.crownEnds()); err != nil {
 				return nil, nil, nil, err
 			}
 		}
@@ -310,34 +312,6 @@ func (m *Module) raise(ctx context.Context, r rest.Rest, guild, self snowflake.I
 		_, err := r.UpdateRolePositions(guild, to, rest.WithCtx(ctx), rest.WithReason("fair: the prank war's crowns, where they show"))
 		return err
 	})
-}
-
-// uncrown deletes the crowns when they run out.
-func (m *Module) uncrown(ctx context.Context, s server) error {
-	r, _ := m.client()
-	if r == nil {
-		return errBooting
-	}
-	var k, q int64
-	err := m.db.QueryRow(ctx, `select king_id, queen_id from fair_crown where guild_id = $1`, int64(s.id)).Scan(&k, &q)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, role := range []int64{k, q} {
-		if role == 0 {
-			continue
-		}
-		if err := m.write(s.id, func() error {
-			return r.DeleteRole(s.id, snowflake.ID(role), rest.WithCtx(ctx), rest.WithReason("fair: the prank war's crowns ran out"))
-		}); err != nil && !status(err, 404) {
-			return err
-		}
-	}
-	_, err = m.db.Exec(ctx, `delete from fair_crown where guild_id = $1`, int64(s.id))
-	return err
 }
 
 // write is one role made, moved or deleted, on the role budget.

@@ -220,6 +220,12 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		msg, err = m.status(*guild, e.Member(), true)
 	case id == "pp:status":
 		msg, err = m.status(*guild, e.Member(), true)
+	case id == "pp:crown":
+		if err := m.wearCrown(ctx, *guild, e.User().ID); err != nil {
+			return err
+		}
+		id = "pp:status"
+		msg, err = m.status(*guild, e.Member(), true)
 	case id == "pp:class":
 		msg, err = m.lore(*guild, e.User().ID, -1, 0)
 	case id == "pp:show":
@@ -464,9 +470,12 @@ func (m *Module) status(guild snowflake.ID, who *discord.ResolvedMember, buttons
 	if sh.SeasonRoll > 0 && wornSeasonRoll(sh.Season, sh.Week) {
 		alt += fmt.Sprintf(", %s on season %d's roll", ordinal(sh.SeasonRoll), sh.Season-1)
 	}
+	parts := []discord.ContainerSubComponent{discord.NewMediaGallery(screenItem(pic, alt))}
+	if b := m.crownButton(guild, who.User.ID, today); buttons && b != nil {
+		parts = append(parts, b)
+	}
 	return discord.MessageCreate{
-		Components: []discord.LayoutComponent{brand.Card(brand.ColorNotice, "pp", "status", turnsOver(today)+m.bellLine(guild)+featLines(m.feats.of(guild, who.User.ID)),
-			discord.NewMediaGallery(screenItem(pic, alt)))},
+		Components:      []discord.LayoutComponent{brand.Card(brand.ColorNotice, "pp", "status", turnsOver(today)+m.bellLine(guild)+featLines(m.feats.of(guild, who.User.ID)), parts...)},
 		Files:           []*discord.File{screenAttachment(pic, alt)},
 		Flags:           discord.MessageFlagIsComponentsV2,
 		AllowedMentions: core.NoPings(),
