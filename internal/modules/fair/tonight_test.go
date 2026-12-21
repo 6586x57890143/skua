@@ -175,6 +175,20 @@ func TestTheWholeFair(t *testing.T) {
 		if got := len(fx.r.posts[fairCh]) - fair; got > 16 {
 			t.Errorf("night %d: %d messages in the fair channel", n, got)
 		}
+		// Of its games only the last to finish is still up.
+		up := 0
+		for k := range carolsANight {
+			up += fx.kept(t, carolKey(n, k))
+		}
+		for k := range popupsANight {
+			up += fx.kept(t, popupKey(n, k))
+		}
+		for k := range bellAt {
+			up += fx.kept(t, bellKey(n, k))
+		}
+		if up != 1 {
+			t.Errorf("night %d: %d finished games still up", n, up)
+		}
 	}
 	for _, ps := range fx.r.posts {
 		for _, p := range ps {
@@ -189,6 +203,53 @@ func TestTheWholeFair(t *testing.T) {
 	t.Log("the longest card is", long)
 	if os.Getenv("SKUA_SHOW") != "" {
 		t.Log(fullest)
+	}
+}
+
+// kept is 1 when the card saved as key is still in its channel.
+func (fx *fixture) kept(t *testing.T, key string) int {
+	t.Helper()
+	_, msg, err := loadPost(context.Background(), fx.db, guildID, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg == 0 || fx.r.deleted[msg] {
+		return 0
+	}
+	return 1
+}
+
+// A finished game's card stays an hour at least, and until another has
+// finished. One that's still on is never taken down.
+func TestClearGames(t *testing.T) {
+	fx := newFixture(t)
+	fx.dealt(t)
+	s := fx.m.server(guildID)
+	bell := opening.Add(bellAt[0])
+	for at := opening.Add(time.Minute); !at.After(bell.Add(bellLong)); at = at.Add(5 * time.Minute) {
+		fx.clock = at
+		fx.keep()
+	}
+	fx.clock = bell.Add(bellLong)
+	fx.keep()
+	if fx.kept(t, bellKey(1, 0)) != 1 || fx.kept(t, carolKey(1, 0)) != 1 {
+		t.Fatal("a card went as its game finished, or one that's on did")
+	}
+	// By the second question the first is the last game to have finished.
+	for on := s.carolAt(1, 1); fx.clock.Before(on.Add(5 * time.Minute)); {
+		fx.later(5 * time.Minute)
+	}
+	if fx.kept(t, bellKey(1, 0)) != 0 || fx.kept(t, popupKey(1, 0)) != 0 {
+		t.Fatal("an old game's card is still up")
+	}
+	if fx.kept(t, carolKey(1, 0)) != 1 {
+		t.Fatal("the last game to finish was taken down")
+	}
+	if fx.kept(t, carolKey(1, 1)) != 1 {
+		t.Fatal("the question that's on was taken down")
+	}
+	if fx.m.server(guildID).ladder == 0 || fx.r.deleted[fx.m.server(guildID).ladder] {
+		t.Fatal("the fair card went too")
 	}
 }
 
