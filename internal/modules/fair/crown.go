@@ -78,6 +78,9 @@ func (m *Module) crowned(ctx context.Context, e *events.ModalSubmitInteractionCr
 	if err := e.DeferCreateMessage(true); err != nil {
 		return err
 	}
+	// A crown is three calls a winner, past the interaction's own deadline.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*slow)
+	defer cancel()
 	tops, kings, queens, err := m.crown(ctx, s, picked.Values[0])
 	if err != nil {
 		return err
