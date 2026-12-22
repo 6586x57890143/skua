@@ -327,7 +327,7 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	for _, n := range mine {
 		lines = append(lines, fmt.Sprintf("**clue %d** %s", c.label(n), c.cast.tell(c.clues[n])))
 	}
-	body := strings.Join(lines, "\n") + "\n-# only you can see this, so share it with your team in <#" + s.teams[at].channel.String() + ">"
+	body := strings.Join(lines, "\n") + "\n-# only you can see this, so share it with your team in <#" + s.teams[at].channel.String() + ">. they can see which clues you have, but not what they say"
 	switch {
 	case since < secondAfter:
 		body += fmt.Sprintf(". you can take a second clue <t:%d:R>", s.opensAt(night).Add(secondAfter).Unix())
@@ -346,6 +346,56 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	gallery := discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: "attachment://" + name}, Description: alt})
 	card := brand.Card(brand.ColorNotice, Name, fmt.Sprintf("your clues for night %d", night), body, gallery)
 	return m.answer(ctx, e.ApplicationID(), e.Token(), card, discord.NewFile(name, alt, bytes.NewReader(pic)))
+}
+
+// holdersShown is how many of a clue's holders are named: one is enough to
+// ask, and once the deck opens everyone may hold them all.
+const holdersShown = 5
+
+// whoHolds is the who has which clue button: whom to ask for one that was
+// never shared. What a clue says stays with those who took it.
+func (m *Module) whoHolds(ctx context.Context, e *events.ComponentInteractionCreate) error {
+	guild := *e.GuildID()
+	s, night, at, err := m.member(ctx, guild, e.User().ID)
+	if err != nil {
+		return err
+	}
+	rows, err := m.db.Query(ctx, `select n, user_id from fair_deed where guild_id = $1 and night = $2 and stall = $3 and kind = $4 order by at, user_id`, int64(guild), night, at, deedClue)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	c := m.caseFor(s, night, at)
+	by := make([][]string, len(c.clues)+1) // by the number it's shown by
+	for rows.Next() {
+		var n int
+		var u int64
+		if err := rows.Scan(&n, &u); err != nil {
+			return err
+		}
+		if n >= 0 && n < len(c.clues) {
+			by[c.label(n)] = append(by[c.label(n)], fmt.Sprintf("<@%d>", u))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var lines []string
+	for n, who := range by[1:] {
+		said := "nobody has taken it yet"
+		if len(who) > 0 {
+			said = strings.Join(who[:min(len(who), holdersShown)], " ")
+		}
+		if more := len(who) - holdersShown; more > 0 {
+			said += fmt.Sprintf(" and %d more", more)
+		}
+		lines = append(lines, fmt.Sprintf("**clue %d** %s", n+1, said))
+	}
+	body := strings.Join(lines, "\n") + "\n-# if one is missing, ask whoever has it. they can press take a clue to see it again"
+	if deck := s.opensAt(night).Add(deckAfter); m.now().Before(deck) {
+		body += fmt.Sprintf(". everyone can see them all <t:%d:R>", deck.Unix())
+	}
+	return e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, fmt.Sprintf("who has which clue on night %d", night), body)))
 }
 
 // deal gives user the clues due to them of c's deck: mine is every one
@@ -707,6 +757,7 @@ func caseRows(night int) []discord.ContainerSubComponent {
 	row := discord.NewActionRow(
 		withEmoji(discord.NewPrimaryButton("take a clue", id+":clue"), "fair_clue"),
 		withEmoji(discord.NewSecondaryButton("submit an answer", id+":form"), "pp_quill"),
+		discord.NewSecondaryButton("who has which clue", id+":holders"),
 	)
 	rows := []discord.ContainerSubComponent{row}
 	var more []discord.InteractiveComponent

@@ -275,6 +275,8 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.openParcel(ctx, e, args)
 	case "clue":
 		return m.takeClue(ctx, e)
+	case "holders":
+		return m.whoHolds(ctx, e)
 	case "form":
 		return m.openForm(ctx, e)
 	case "pick":
