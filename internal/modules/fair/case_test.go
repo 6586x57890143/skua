@@ -309,6 +309,55 @@ func TestThreeTries(t *testing.T) {
 	}
 }
 
+// A team can see who took each of its clues, never what they say, and no
+// other team's.
+func TestWhoHolds(t *testing.T) {
+	fx := newFixture(t)
+	fx.people(10, 2, 5, roleOf(0))
+	fx.people(20, 1, 5, roleOf(1))
+	fx.dealt(t)
+	for _, night := range []int{1, forgeFrom} { // from forgeFrom the numbers are shuffled
+		s := fx.m.server(guildID)
+		fx.clock = s.opensAt(night).Add(time.Minute)
+		fx.keep()
+		var took string
+		for _, u := range []snowflake.ID{10, 20} {
+			said, err := fx.act(t, u, "fair:clue")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if u == 10 {
+				took = clueLine(said)
+			}
+		}
+		number, says, _ := strings.Cut(strings.TrimPrefix(took, "**clue "), "** ")
+		said, err := fx.act(t, 11, "fair:holders")
+		if err != nil || !strings.Contains(said, "**clue "+number+"** <@10>") {
+			t.Fatal(took, said, err)
+		}
+		if strings.Contains(said, says) || strings.Contains(said, "<@20>") {
+			t.Fatal("it says too much:", said)
+		}
+		clues := len(fx.m.caseFor(s, night, 0).clues)
+		if got := strings.Count(said, "nobody has taken it"); got != clues-1 {
+			t.Fatalf("%d of %d clues free: %s", got, clues, said)
+		}
+	}
+	if _, err := fx.act(t, 99, "fair:holders"); err == nil || !strings.Contains(err.Error(), "on a team") {
+		t.Fatal(err)
+	}
+	s := fx.m.server(guildID)
+	for u := range 40 {
+		if err := addDeed(context.Background(), fx.db, guildID, forgeFrom, 0, snowflake.ID(500+u), deedClue, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.clock = s.opensAt(forgeFrom).Add(deckAfter + time.Minute)
+	if said, err := fx.act(t, 10, "fair:holders"); err != nil || !strings.Contains(said, " more") || strings.Contains(said, "everyone can see") {
+		t.Fatal(said, err)
+	}
+}
+
 // A restart finds the same case.
 func TestCaseIsDrawnAgain(t *testing.T) {
 	secret := []byte("a secret of thirty-two bytes!!!!")
