@@ -6,9 +6,9 @@ require (
 	github.com/6586x57890143/cygnet/link v0.9.0
 	github.com/6586x57890143/skua/game v0.0.0-00010101000000-000000000000
 	github.com/HugoSmits86/nativewebp v1.3.0
-	github.com/bluenviron/mediacommon/v2 v2.10.1
+	github.com/bluenviron/mediacommon/v2 v2.11.0
 	github.com/btcsuite/btcd/btcec/v2 v2.5.1
-	github.com/disgoorg/disgo v0.20.0
+	github.com/disgoorg/disgo v0.21.0
 	github.com/disgoorg/omit v1.0.0
 	github.com/disgoorg/snowflake/v2 v2.0.3
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
@@ -22,7 +22,7 @@ require (
 
 require (
 	github.com/ImVexed/fasturl v0.0.0-20230304231329-4e41488060f3 // indirect
-	github.com/abema/go-mp4 v1.7.4 // indirect
+	github.com/abema/go-mp4 v1.8.0 // indirect
 	github.com/asticode/go-astikit v0.30.0 // indirect
 	github.com/asticode/go-astits v1.17.0 // indirect
 	github.com/btcsuite/btcd/btcutil v1.1.5 // indirect
