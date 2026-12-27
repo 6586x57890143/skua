@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -65,16 +66,44 @@ func (s fxStatus) translatedText() (string, string) {
 }
 
 type fxMedia struct {
-	URL     string `json:"url"`
-	Type    string `json:"type"`
-	Alt     string `json:"altText"`
-	Width   int    `json:"width"`
-	Height  int    `json:"height"`
-	Formats []struct {
+	URL    string `json:"url"`
+	Type   string `json:"type"`
+	Alt    string `json:"altText"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Thumb  string `json:"thumbnail_url"`
+	// Duration is in seconds, 0 when the provider doesn't say.
+	Duration float64 `json:"duration"`
+	Formats  []struct {
 		URL       string `json:"url"`
 		Container string `json:"container"`
 		Bitrate   int64  `json:"bitrate"`
 	} `json:"formats"`
+}
+
+// videoLimit is the largest video a card links. Discord fetches a card's media
+// once, gives up after about 10s and then shows "image failed to load" for
+// good. Measured 2026-12-27 on X's CDN, two runs each: 36 MB took 3 to 4s,
+// 119 MB about 10s, and 172 MB failed every time.
+const videoLimit = 80e6
+
+// still is a video too big to play in a card, shown as its thumbnail.
+const still = "still"
+
+// playable is the best mp4 that fits videoLimit, sized by its bitrate and
+// duration, and whether one did. When none fits it is the smallest.
+func (m fxMedia) playable() (string, bool) {
+	u, fits, best := m.URL, true, int64(-1)
+	for _, f := range m.Formats {
+		if f.Container != "mp4" {
+			continue
+		}
+		ok := float64(f.Bitrate)*m.Duration/8 <= videoLimit
+		if best < 0 || (ok && (!fits || f.Bitrate > best)) || (!ok && !fits && f.Bitrate < best) {
+			u, fits, best = f.URL, ok, f.Bitrate
+		}
+	}
+	return u, fits
 }
 
 func (s fxStatus) media() []Media {
@@ -84,17 +113,14 @@ func (s fxStatus) media() []Media {
 	}
 	var out []Media
 	for _, m := range all {
-		u := m.URL
+		u, kind := m.URL, m.Type
 		if m.Type == "video" || m.Type == "gif" {
-			best := int64(-1)
-			for _, f := range m.Formats {
-				if f.Container == "mp4" && f.Bitrate > best {
-					u = f.URL
-					best = f.Bitrate
-				}
+			var fits bool
+			if u, fits = m.playable(); !fits && remoteURL(m.Thumb) != "" {
+				u, kind = m.Thumb, still
 			}
 		}
-		out = append(out, Media{URL: u, Alt: m.Alt, Type: m.Type, Width: m.Width, Height: m.Height, Sensitive: s.Sensitive})
+		out = append(out, Media{URL: u, Alt: m.Alt, Type: kind, Width: m.Width, Height: m.Height, Sensitive: s.Sensitive})
 	}
 	return out
 }
@@ -153,6 +179,13 @@ func (a *API) fx(ctx context.Context, l Link) (Post, error) {
 	}
 	if s.Note != nil && s.Note.Text != "" {
 		p.Sections = append(p.Sections, Section{Kind: "community-note", Title: "community note", Text: s.Note.Text})
+	}
+	shown := p.Media
+	for _, q := range p.Sections {
+		shown = append(shown[:len(shown):len(shown)], q.Media...)
+	}
+	if slices.ContainsFunc(shown, func(m Media) bool { return m.Type == still }) {
+		p.Context = "the video is too long to play here; watch it on the original post"
 	}
 	return p, nil
 }
