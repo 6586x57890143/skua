@@ -94,7 +94,7 @@ func TestNews(t *testing.T) {
 		{opening.Add(bellAt[1] + time.Hour), "**ends** <t:", false},
 		{s.closesAt(1).Add(time.Minute), "**night 2 starts** <t:", false},
 		{s.opensAt(truce).Add(time.Hour), "truce", true},
-		{s.opensAt(finale).Add(time.Hour), "**new year's eve. the tenth stall", true},
+		{s.opensAt(finale).Add(time.Hour), "**new year's eve. the tenth stall", false},
 		{s.ends().Add(time.Hour), "the fair is over", false},
 	} {
 		got, ring := s.news(c.at)
