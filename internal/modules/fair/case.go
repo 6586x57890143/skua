@@ -835,7 +835,7 @@ func twist(c theCase, night int) string {
 	case c.joined:
 		out = append(out, "your team took all of its own clues, so the other two teams' clues are open to you too. press **take a clue** to see them all")
 	case len(c.partners) == 2:
-		out = append(out, fmt.Sprintf("tonight's mystery is shared three ways. the **%s** and the **%s** have the same one, and each team holds a third of the clues. once your team takes all of its own, theirs open to you too", stalls[c.partners[0]].name, stalls[c.partners[1]].name))
+		out = append(out, fmt.Sprintf("tonight's mystery is shared three ways. the **%s** and the **%s** have the same one, and each team holds a third of the clues. **you don't need to work with them to solve it.** once your team takes all of its own clues, theirs open to you too. trading notes just gets you there sooner", stalls[c.partners[0]].name, stalls[c.partners[1]].name))
 	}
 	if hasForgeries(night) {
 		out = append(out, fmt.Sprintf("a rival team might plant a fake clue in your mystery. it won't fit with the others. spot it and you get %s", lit(boost(nameGain, night))))
