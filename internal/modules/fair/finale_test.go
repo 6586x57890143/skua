@@ -60,10 +60,6 @@ func TestLockTold(t *testing.T) {
 			t.Fatal("parsed", bad)
 		}
 	}
-	at, long, worth := rounds(finale)
-	if len(at) != midnights || at[0] != 6*time.Hour || long != 10*time.Minute || worth[0] != 20 {
-		t.Fatal(at, long, worth)
-	}
 }
 
 func keys(m map[int]int) []int {
@@ -93,7 +89,7 @@ func (fx *fixture) formAdmin(t *testing.T, user snowflake.ID, custom string, fie
 	return fx.said(*sent), err
 }
 
-// New year's: the tenth stall, the midnights, the codes and the end.
+// New year's: the tenth stall, no bells, the codes and the end.
 func TestNewYear(t *testing.T) {
 	fx := newFixture(t)
 	fx.people(10, 3, 5, roleOf(0))
@@ -188,21 +184,14 @@ func TestNewYear(t *testing.T) {
 		t.Fatal("no envoy after the last night", said, err)
 	}
 
-	// A midnight.
-	start := s.opensAt(finale).Add(6 * time.Hour)
-	fx.clock = start.Add(time.Minute)
-	fx.keep()
-	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "midnight, 1 of 7") || !strings.Contains(got, "fireworks") {
-		t.Fatal(got)
+	// No bells ring on new year's eve.
+	quiet := len(fx.r.posts[fairCh])
+	for h := range 12 {
+		fx.clock = s.opensAt(finale).Add(time.Duration(h)*time.Hour + time.Minute)
+		fx.keep()
 	}
-	n := fx.m.flightOf(s, finale, 0).n
-	if said, err := fx.answer(t, 20, "fair:bell:11:0", strconv.Itoa(n)); err != nil || !strings.Contains(said, "✓") {
-		t.Fatal(said, err)
-	}
-	fx.clock = start.Add(11 * time.Minute)
-	fx.keep()
-	if got := fx.lastEdit(t, fairCh); !strings.Contains(got, "fireworks**") || !strings.Contains(got, "20 lights") {
-		t.Fatal(got)
+	if got := fx.r.posts[fairCh]; len(got) != quiet {
+		t.Fatal(text(got[quiet:]))
 	}
 
 	// The codes.
@@ -319,13 +308,7 @@ func TestFinaleScreens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := newFlight(draw([]byte("x"), "bell", finale, 0))
-	f.fireworks = true
-	fire, err := f.BellScreen("new year's eve")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, b := range map[string][]byte{"film.webp": film, "lock.jpg": lock, "fireworks.webp": fire} {
+	for name, b := range map[string][]byte{"film.webp": film, "lock.jpg": lock} {
 		if len(b) == 0 || len(b) > 4<<20 {
 			t.Errorf("%s: %d bytes", name, len(b))
 		}
