@@ -364,7 +364,7 @@ func TestLaterNights(t *testing.T) {
 			t.Fatalf("the %s settle the split case alone", stalls[i].name)
 		}
 	}
-	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "shared three ways") {
+	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "shared three ways") || !strings.Contains(got, "don't need to work with them") {
 		t.Fatal(got)
 	}
 	// With nobody else playing, a stall that takes all of its own third gets

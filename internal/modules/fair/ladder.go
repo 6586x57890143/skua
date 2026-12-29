@@ -390,7 +390,7 @@ var nightSays = [finale + 1]string{
 	6:          "teams get their special powers and can send each other notes",
 	liarNight:  "one witness in every mystery is lying",
 	forgeFrom:  "teams can plant a fake clue in a rival's mystery",
-	splitNight: "the split mystery. teams work in threes, each with a third of the clues",
+	splitNight: "the split mystery. three teams share each one, but you can solve it without the others",
 	Nights:     "everything at once",
 	finale:     "new year's eve. the tenth stall is open",
 }
