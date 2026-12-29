@@ -22,53 +22,39 @@ import (
 	"github.com/6586x57890143/skua/internal/pixel"
 )
 
-// A stall that solved every case knows the whole lock, one that solved
-// none knows nothing, and the places each knows are its own.
+// caseNights are the nights with a case, in order.
+func caseNights() []int {
+	var out []int
+	for n := 1; n <= Nights; n++ {
+		if hasCase(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// The lock is a number for each of the ten nights, and one that's missing
+// or wrong keeps it shut.
 func TestLockTold(t *testing.T) {
 	secret := []byte("lock")
 	combo := combination(secret)
-	all := told(secret, 0, caseNights())
-	if len(all) != Stalls {
-		t.Fatal("solving them all told", len(all))
+	if len(combo) != Nights || slices.Min(combo) < 1000 || slices.Max(combo) > 9999 {
+		t.Fatal(combo)
 	}
-	for p, e := range all {
-		if combo[p] != e {
-			t.Fatal("told the wrong emblem")
+	if got := told(secret, []int{1, 5, 10}); len(got) != 3 || got[1] != combo[0] || got[5] != combo[4] || got[10] != combo[9] {
+		t.Fatal(got)
+	}
+	text := strings.Trim(fmt.Sprint(combo), "[]")
+	for _, ok := range []string{text, strings.ReplaceAll(text, " ", ",\n")} {
+		if got, right := parseLock(ok); !right || !slices.Equal(got, combo) {
+			t.Fatal(ok, got)
 		}
 	}
-	if len(told(secret, 0, nil)) != 0 || len(told(secret, 3, []int{1, 2})) != 2 {
-		t.Fatal("told too much")
-	}
-	if a, b := told(secret, 0, []int{1}), told(secret, 1, []int{1}); len(a) == 1 && len(b) == 1 && slices.Equal(keys(a), keys(b)) && keys(a)[0] == keys(b)[0] {
-		// Two stalls may be told the same place, but not all of them.
-		same := 0
-		for st := range Stalls {
-			if slices.Equal(keys(told(secret, st, []int{1})), keys(a)) {
-				same++
-			}
-		}
-		if same == Stalls {
-			t.Fatal("every stall was told the same place")
-		}
-	}
-	p, ok := parseLock(lockPicks{0, 1, 2, 3, 4, 5, 6, 7, 8}.String())
-	if !ok || !p.whole() || p[8] != 8 {
-		t.Fatal(p, ok)
-	}
-	for _, bad := range []string{"1.2", "0.1.2.3.4.5.6.7.9", "a.1.2.3.4.5.6.7.8"} {
+	for _, bad := range []string{"", text[5:], text + " 1234", "1" + text, "night 1 " + text} {
 		if _, ok := parseLock(bad); ok {
 			t.Fatal("parsed", bad)
 		}
 	}
-}
-
-func keys(m map[int]int) []int {
-	var out []int
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // formAdmin is an admin sending a form.
@@ -125,6 +111,7 @@ func TestNewYear(t *testing.T) {
 			_ = addDeed(ctx, fx.db, guildID, n, 0, u, deedFile, 0)
 		}
 	}
+	_ = addDeed(ctx, fx.db, guildID, christmas, 1, 20, deedPresent, 0)
 	_ = addDeed(ctx, fx.db, guildID, 1, 1, 20, deedClue, 0)
 	_ = addDeed(ctx, fx.db, guildID, 1, 1, 20, deedSign, 0)
 	for st, n := range map[int]int{0: 100, 1: 40} {
@@ -138,39 +125,47 @@ func TestNewYear(t *testing.T) {
 	}
 	fx.clock = s.lockOpens().Add(time.Minute)
 	fx.keep()
-	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "you solved 9 of 9") || !strings.Contains(got, "**9th** the") {
-		t.Fatal(got)
+	// The candy canes solved nine nights, and the gingerbread have the
+	// tenth: christmas, for a present. Neither can open it alone.
+	combo := combination(s.secret)
+	line := func(n int) string { return fmt.Sprintf("**night %d** %d", n, combo[n-1]) }
+	canes, ginger := text(fx.r.posts[channelOf(0)]), text(fx.r.posts[channelOf(1)])
+	if !strings.Contains(canes, "you earned 9 of 10") || !strings.Contains(ginger, "you earned 1 of 10") {
+		t.Fatal(canes, ginger)
 	}
-	if got := text(fx.r.posts[channelOf(1)]); !strings.Contains(got, "you solved 0 of 9") {
-		t.Fatal(got)
+	for n := 1; n <= Nights; n++ {
+		if strings.Contains(canes, line(n)) == (n == christmas) || strings.Contains(ginger, line(n)) != (n == christmas) {
+			t.Fatal("night", n, canes, ginger)
+		}
+	}
+	if earned, free, err := lockNights(ctx, fx.db, guildID, 2); err != nil || len(earned)+len(free) != 0 {
+		t.Fatal(earned, free, err)
+	}
+	if earned, free, err := lockNights(ctx, fx.db, guildID+1, 0); err != nil || len(earned) != 0 || len(free) != Nights {
+		t.Fatal("nights nobody earned aren't everyone's", earned, free, err)
 	}
 	if got := text(fx.r.posts[fairCh]); !strings.Contains(got, "the tenth stall") {
 		t.Fatal(got)
 	}
-	if said, err := fx.act(t, 10, "fair:lock"); err != nil || !strings.Contains(said, "pick the emblem") {
-		t.Fatal(said, err)
+	if _, err := fx.act(t, 10, "fair:lock"); err != nil {
+		t.Fatal(err)
 	}
-	blank := lockPicks{-1, -1, -1, -1, -1, -1, -1, -1, -1}
-	if said, err := fx.act(t, 10, "fair:lockpick:0:"+blank.String(), "3"); err != nil || !strings.Contains(said, "pick the emblem") {
-		t.Fatal(said, err)
+	try := func(user snowflake.ID, nums []int) (string, error) {
+		return fx.form(t, user, "fair:lock", map[string]string{"numbers": strings.Trim(fmt.Sprint(nums), "[]")})
 	}
-	for _, bad := range [][]string{{"fair:lockpick:9:" + blank.String(), "3"}, {"fair:lockpick:0:" + blank.String(), "9"}, {"fair:lockgo:" + blank.String()}} {
-		if _, err := fx.act(t, 10, bad[0], bad[1:]...); err == nil {
-			t.Fatal("took", bad)
-		}
-	}
-	var right, wrong lockPicks
-	copy(right[:], combination(s.secret))
-	wrong = right
-	wrong[0], wrong[1] = wrong[1], wrong[0]
 	before, _ := totals(ctx, fx.db, guildID)
-	if said, err := fx.act(t, 20, "fair:lockgo:"+wrong.String()); err != nil || !strings.Contains(said, fmt.Sprintf("you have %d tries left", lockTries-1)) {
+	if _, err := try(20, combo[1:]); err == nil || !strings.Contains(err.Error(), "didn't cost a try") {
+		t.Fatal("nine numbers", err)
+	}
+	wrong := slices.Clone(combo)
+	wrong[christmas-1] = 1000 + (wrong[christmas-1]-1000+1)%9000
+	if said, err := try(20, wrong); err != nil || !strings.Contains(said, fmt.Sprintf("you have %d tries left", lockTries-1)) {
 		t.Fatal(said, err)
 	}
-	if said, err := fx.act(t, 10, "fair:lockgo:"+right.String()); err != nil || !strings.Contains(said, "✓ it opens") {
+	if said, err := try(10, combo); err != nil || !strings.Contains(said, "✓ it opens") {
 		t.Fatal(said, err)
 	}
-	if _, err := fx.act(t, 11, "fair:lockgo:"+right.String()); err == nil || !strings.Contains(err.Error(), "already opened it") {
+	if _, err := try(11, combo); err == nil || !strings.Contains(err.Error(), "already opened it") {
 		t.Fatal("opened twice", err)
 	}
 	after, _ := totals(ctx, fx.db, guildID)
@@ -304,7 +299,7 @@ func TestFinaleScreens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := LockScreen(map[int]int{0: 3, 4: 1, 8: 7})
+	lock, err := LockScreen(map[int]int{1: 3071, 5: 1848, 10: 9999})
 	if err != nil {
 		t.Fatal(err)
 	}
