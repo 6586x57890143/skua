@@ -135,7 +135,7 @@ func (m *Module) newYear(ctx context.Context, s server, now time.Time) {
 	if s.lockOpen(now) {
 		m.step(ctx, s.id, "tenth", func() error {
 			return m.send(ctx, s.id, s.channel, brand.Card(brand.ColorNotice, Name, "the tenth stall",
-				fmt.Sprintf("the last night is over and the locked tenth stall in the middle of the fair can be opened. every team knows part of the lock, and each was told what it knows in its own channel. the first three teams to open it win %d, %d and %d lights", lockLights[0], lockLights[1], lockLights[2])))
+				fmt.Sprintf("the last night is over and the locked tenth stall in the middle of the fair can be opened. it takes ten numbers, one from each night, and each team was told the ones it earned in its own channel. the first three teams to open it win %d, %d and %d lights", lockLights[0], lockLights[1], lockLights[2])))
 		})
 		for i, t := range s.teams {
 			if t.channel == 0 {

@@ -193,7 +193,7 @@ func TestPaintedScreens(t *testing.T) {
 			return WindowScreen(strings.Repeat("the gate, and who waits there in the cold ", 8)[:windowLong])
 		},
 		"window_wide": func() ([]byte, error) { return WindowScreen(strings.Repeat("WWMM ", windowLong/5)) },
-		"lock":        func() ([]byte, error) { return LockScreen(map[int]int{0: 3, 4: 1}) },
+		"lock":        func() ([]byte, error) { return LockScreen(map[int]int{1: 3071, 5: 1848}) },
 		"lineup":      LineupScreen,
 		"carol":       func() ([]byte, error) { return CarolScreen(carolBank[37].q, "night 10") },
 		"carol_short": func() ([]byte, error) { return CarolScreen(carolBank[0].q, "night 1") },
