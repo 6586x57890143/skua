@@ -67,6 +67,9 @@ func (m *Module) clock(ctx context.Context, s server) {
 				m.caseFor(s, n, i)
 			}
 			m.step(ctx, s.id, "seal", func() error { return m.seal(ctx, s) })
+			if n == splitNight {
+				m.joinClock(ctx, s, n)
+			}
 		}
 		if glass := shut.Add(-time.Hour); hasPowers(n) && !now.Before(glass) && now.Before(shut) {
 			m.step(ctx, s.id, fmt.Sprintf("globe:%d", n), func() error { return m.glass(ctx, s, n) })
@@ -80,6 +83,27 @@ func (m *Module) clock(ctx context.Context, s server) {
 	}
 	m.clearGames(ctx, s, now)
 	m.newYear(ctx, s, now)
+}
+
+// joinClock tells each team that took all of its own third of the split
+// case that its partners' clues are open to it.
+func (m *Module) joinClock(ctx context.Context, s server, night int) {
+	for i, t := range s.teams {
+		name := fmt.Sprintf("joined:%d:%d", night, i)
+		if t.channel == 0 || m.stepDone(s.id, name) {
+			continue
+		}
+		c, err := m.caseNow(ctx, s, night, i)
+		if err != nil {
+			m.log.Warn("fair: a split case", "guild", s.id, "err", err)
+			continue
+		}
+		if c.joined {
+			m.step(ctx, s.id, name, func() error {
+				return m.send(ctx, s.id, t.channel, brand.Card(brand.ColorOK, Name, "every clue is open", "✓ your team took all of its own clues, so the other two teams' clues are open to you too. press **take a clue** on tonight's card to see them all"))
+			})
+		}
+	}
 }
 
 // resultUp is how long a finished game's card stays in the fair channel at

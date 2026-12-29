@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -364,6 +365,43 @@ func TestLaterNights(t *testing.T) {
 		}
 	}
 	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "shared three ways") {
+		t.Fatal(got)
+	}
+	// With nobody else playing, a stall that takes all of its own third gets
+	// the others', its own clues' numbers as they were.
+	for n := range len(c.clues) - 1 {
+		if err := addDeed(ctx, fx.db, guildID, 9, 0, snowflake.ID(500+n), deedClue, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := fx.m.caseNow(ctx, s, 9, 0); err != nil || got.joined {
+		t.Fatal("opened a clue short", err)
+	}
+	all := len(c.clues) + len(c.rest)
+	if said, err := fx.act(t, 10, "fair:clue"); err != nil || strings.Count(said, "**clue ") != all {
+		t.Fatal(said, err)
+	}
+	got, err := fx.m.caseNow(ctx, s, 9, 0)
+	if err != nil || !got.joined || newSolver(got.size).another(got.clues, got.answer) {
+		t.Fatal("the whole deck doesn't settle it", err)
+	}
+	if !slices.Equal(got.labels[:len(c.labels)], c.labels) || slices.Max(got.labels) != all || all > 25 {
+		t.Fatal("the numbers", got.labels, c.labels)
+	}
+	if said, err := fx.act(t, 11, "fair:clue"); err != nil || strings.Count(said, "**clue ") != all {
+		t.Fatal("a teammate after", said, err)
+	}
+	if said, err := fx.act(t, 10, "fair:holders"); err != nil || strings.Contains(said, "nobody has taken it") {
+		t.Fatal(said, err)
+	}
+	if got, _ := fx.m.caseNow(ctx, s, 9, c.partners[0]); got.joined {
+		t.Fatal("it opened for a partner who took nothing")
+	}
+	fx.later(2 * time.Minute)
+	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "every clue is open") {
+		t.Fatal(got)
+	}
+	if got := fx.tonight(t, 9, 0); !strings.Contains(got, "open to you too") || strings.Contains(got, "second clue") {
 		t.Fatal(got)
 	}
 }
