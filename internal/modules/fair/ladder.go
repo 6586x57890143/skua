@@ -392,7 +392,7 @@ var nightSays = [finale + 1]string{
 	forgeFrom:  "teams can plant a fake clue in a rival's mystery",
 	splitNight: "the split mystery. teams work in threes, each with a third of the clues",
 	Nights:     "everything at once",
-	finale:     "new year's eve. the tenth stall and seven midnight rounds",
+	finale:     "new year's eve. the tenth stall is open",
 }
 
 // news is the fair's card's lines at now: what's on, when it closes, and

@@ -12,12 +12,12 @@ import (
 const (
 	Nights    = 10
 	nightLong = 23 * time.Hour
-	// runs is from the first night's opening to the last midnight, new
-	// york's, on new year's morning.
+	// runs is from the first night's opening to new york's midnight, on new
+	// year's morning.
 	runs = Nights*24*time.Hour + 12*time.Hour
 	// finale is new year's eve as a night: the tenth stall from the last
-	// night's close, the seven midnights, and the end a quarter of an hour
-	// after the last of them.
+	// night's close, and the end a quarter of an hour after new york's
+	// midnight.
 	finale  = Nights + 1
 	endsLag = 15 * time.Minute
 )

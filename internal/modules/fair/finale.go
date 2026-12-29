@@ -22,7 +22,7 @@ import (
 	"github.com/6586x57890143/skua/internal/pixel"
 )
 
-// New year's morning: the last midnight rung, the fair ends. Its channel
+// New year's morning: the fair ends. Its channel
 // gets the film of the ten nights and the final ladder, the secret every
 // draw came from and who won. pp matches what the fair paid, once, by
 // final place and nights played; the winners get a livery, and the prize
@@ -80,7 +80,7 @@ func (m *Module) morning(ctx context.Context, s server) error {
 	for _, st := range standings(sum) {
 		lines = append(lines, fmt.Sprintf("%s **%s** %d", ordinal(st.place), stalls[st.stall].name, st.lights))
 	}
-	body := fmt.Sprintf("the last midnight round is done and the midwinter fair is over. %s won\n%s\nevery mystery and every random draw came from one secret. here it is, and its sha-256 hash matches the one posted on the first night\n```\n%s\n```",
+	body := fmt.Sprintf("the midwinter fair is over. %s won\n%s\nevery mystery and every random draw came from one secret. here it is, and its sha-256 hash matches the one posted on the first night\n```\n%s\n```",
 		stallNames(won), strings.Join(lines, "\n"), hex.EncodeToString(s.secret))
 	const name = "fair.webp"
 	alt := "the ten nights of the fair, the stalls lighting up night by night, and the winners' ribbon"

@@ -257,7 +257,7 @@ func recap(s server, night int, solvers []string, sum [Stalls]int) string {
 	if night < Nights {
 		body += fmt.Sprintf("\n**night %d** starts <t:%d:R>. %s", night+1, s.opensAt(night+1).Unix(), nightSays[night+1])
 	} else {
-		body += "\n**new year's eve** is next. the tenth stall is open, and the midnight rounds start at <t:" + strconv.FormatInt(s.opensAt(finale).Add(6*time.Hour).Unix(), 10) + ":t>"
+		body += "\n**new year's eve** is next. the tenth stall is open, and the fair ends <t:" + strconv.FormatInt(s.ends().Unix(), 10) + ":F>"
 	}
 	return body + "\n-# each team's answer is on its card in its own channel"
 }
