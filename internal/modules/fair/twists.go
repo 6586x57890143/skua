@@ -8,7 +8,7 @@ import (
 // The later nights' twists on the case. On the seventh one witness in
 // every case is lying; from the eighth a stall may slip a forged clue into
 // a rival's; on the ninth the case is split between three stalls, each
-// holding a third of its clues.
+// holding a third of its clues until it has taken them all.
 
 const (
 	// powersFrom is when the stalls' powers and the envoys open.

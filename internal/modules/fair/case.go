@@ -106,6 +106,9 @@ type theCase struct {
 	// partners the stalls holding the rest.
 	whole    []clue
 	partners []int
+	// rest is the partners' clues, until joined puts them in the deck.
+	rest   []clue
+	joined bool
 	// decoy is the true clue a forgery takes the place of, last in the
 	// deck so it's dealt last, -1 on a night without forgeries; labels
 	// the number each clue is shown by, so the deck's order says nothing.
@@ -136,6 +139,33 @@ func (c theCase) order() []int {
 		out[c.label(n)-1] = n
 	}
 	return out
+}
+
+// at is the case once the stall has taken held different clues of it: with
+// all of its own third of a split one out, the partners' open to it too, so
+// a team isn't stuck behind partners who don't play. They go after its own,
+// whose numbers stay as they were.
+func (c theCase) at(held int) theCase {
+	if c.rest == nil || held < len(c.clues) {
+		return c
+	}
+	c.clues, c.labels = slices.Clone(c.clues), slices.Clone(c.labels)
+	for _, k := range c.rest {
+		c.clues = append(c.clues, k)
+		c.labels = append(c.labels, len(c.clues))
+	}
+	c.rest, c.joined = nil, true
+	return c
+}
+
+// caseNow is caseFor with what the stall has opened of it so far.
+func (m *Module) caseNow(ctx context.Context, s server, night, stall int) (theCase, error) {
+	c := m.caseFor(s, night, stall)
+	if c.rest == nil {
+		return c, nil
+	}
+	count, err := holders(ctx, m.db, s.id, night, stall)
+	return c.at(len(count)), err
 }
 
 // label is the number clue n is shown by.
@@ -201,6 +231,11 @@ func drawCase(secret []byte, night, stall int) theCase {
 		c.puzzle = split(l, sv, draw(secret, "split", night, g))
 		c.cast = newCast(l.size, draw(secret, "cast", night, g))
 		c.whole, c.clues = c.clues, third(c.clues, pos)
+		for i, k := range c.whole {
+			if i%3 != pos {
+				c.rest = append(c.rest, k)
+			}
+		}
 		// Each of the three gets its own of the spare true clues.
 		c.more = c.more[min(pos, len(c.more)):]
 		for _, st := range groups(secret)[g] {
@@ -302,11 +337,14 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slow)
 	defer cancel()
-	c := m.caseFor(s, night, at)
+	c, err := m.caseNow(ctx, s, night, at)
+	if err != nil {
+		return err
+	}
 	since := m.now().Sub(s.opensAt(night))
 	due := 1
 	switch {
-	case since >= deckAfter:
+	case since >= deckAfter || c.joined:
 		due = len(c.clues)
 	case since >= secondAfter:
 		due = 2
@@ -315,7 +353,16 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	if err != nil {
 		return err
 	}
-	c = m.caseFor(s, night, at) // with a forgery that landed meanwhile
+	had := c.joined
+	if c, err = m.caseNow(ctx, s, night, at); err != nil { // with a forgery that landed meanwhile
+		return err
+	}
+	if c.joined && !had {
+		// The last of the stall's own third was just taken.
+		if mine, _, err = m.deal(ctx, guild, night, at, user, c, len(c.clues)); err != nil {
+			return err
+		}
+	}
 	if len(fresh) > 0 {
 		m.hand(ctx, guild, night, at, user)
 	}
@@ -329,6 +376,8 @@ func (m *Module) takeClue(ctx context.Context, e *events.ComponentInteractionCre
 	}
 	body := strings.Join(lines, "\n") + "\n-# only you can see this, so share it with your team in <#" + s.teams[at].channel.String() + ">. they can see which clues you have, but not what they say"
 	switch {
+	case c.joined:
+		body += ". your team took all of its own clues, so you have the other two teams' as well"
 	case since < secondAfter:
 		body += fmt.Sprintf(". you can take a second clue <t:%d:R>", s.opensAt(night).Add(secondAfter).Unix())
 	case since < deckAfter:
@@ -360,12 +409,15 @@ func (m *Module) whoHolds(ctx context.Context, e *events.ComponentInteractionCre
 	if err != nil {
 		return err
 	}
+	c, err := m.caseNow(ctx, s, night, at)
+	if err != nil {
+		return err
+	}
 	rows, err := m.db.Query(ctx, `select n, user_id from fair_deed where guild_id = $1 and night = $2 and stall = $3 and kind = $4 order by at, user_id`, int64(guild), night, at, deedClue)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	c := m.caseFor(s, night, at)
 	by := make([][]string, len(c.clues)+1) // by the number it's shown by
 	for rows.Next() {
 		var n int
@@ -392,7 +444,7 @@ func (m *Module) whoHolds(ctx context.Context, e *events.ComponentInteractionCre
 		lines = append(lines, fmt.Sprintf("**clue %d** %s", n+1, said))
 	}
 	body := strings.Join(lines, "\n") + "\n-# if one is missing, ask whoever has it. they can press take a clue to see it again"
-	if deck := s.opensAt(night).Add(deckAfter); m.now().Before(deck) {
+	if deck := s.opensAt(night).Add(deckAfter); m.now().Before(deck) && !c.joined {
 		body += fmt.Sprintf(". everyone can see them all <t:%d:R>", deck.Unix())
 	}
 	return e.CreateMessage(private(brand.Card(brand.ColorNotice, Name, fmt.Sprintf("who has which clue on night %d", night), body)))
@@ -779,8 +831,11 @@ func twist(c theCase, night int) string {
 	if c.lie >= 0 {
 		out = append(out, "one of tonight's witnesses is lying. their clue won't fit with the others, so find it and ignore it")
 	}
-	if len(c.partners) == 2 {
-		out = append(out, fmt.Sprintf("tonight's mystery is shared three ways. the **%s** and the **%s** have the same one, and each team holds a third of the clues, so send them notes", stalls[c.partners[0]].name, stalls[c.partners[1]].name))
+	switch {
+	case c.joined:
+		out = append(out, "your team took all of its own clues, so the other two teams' clues are open to you too. press **take a clue** to see them all")
+	case len(c.partners) == 2:
+		out = append(out, fmt.Sprintf("tonight's mystery is shared three ways. the **%s** and the **%s** have the same one, and each team holds a third of the clues. once your team takes all of its own, theirs open to you too", stalls[c.partners[0]].name, stalls[c.partners[1]].name))
 	}
 	if hasForgeries(night) {
 		out = append(out, fmt.Sprintf("a rival team might plant a fake clue in your mystery. it won't fit with the others. spot it and you get %s", lit(boost(nameGain, night))))

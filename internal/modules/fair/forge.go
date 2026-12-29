@@ -147,7 +147,10 @@ func (m *Module) openNaming(ctx context.Context, e *events.ComponentInteractionC
 	if err != nil {
 		return err
 	}
-	c := m.caseFor(s, night, at)
+	c, err := m.caseNow(ctx, s, night, at)
+	if err != nil {
+		return err
+	}
 	opts := make([]discord.StringSelectMenuOption, len(c.clues))
 	for n := range opts {
 		opts[n] = discord.NewStringSelectMenuOption(fmt.Sprintf("clue %d", n+1), strconv.Itoa(n+1))
@@ -184,7 +187,7 @@ func (m *Module) nameForgery(ctx context.Context, e *events.ComponentInteraction
 	// Read in the lock a forgery lands under, so a guess is judged
 	// against the deck as it is.
 	m.signing.Lock()
-	c := m.caseFor(s, night, at)
+	c, err := m.caseNow(ctx, s, night, at)
 	n := -1
 	for i := range c.clues {
 		if c.label(i) == label {
@@ -192,15 +195,15 @@ func (m *Module) nameForgery(ctx context.Context, e *events.ComponentInteraction
 		}
 	}
 	ok := false
-	if n >= 0 {
+	if err == nil && n >= 0 {
 		ok, err = addNaming(ctx, m.db, guild, night, at, user, n)
 	}
 	m.signing.Unlock()
 	switch {
-	case n < 0:
-		return errOld
 	case err != nil:
 		return err
+	case n < 0:
+		return errOld
 	}
 	gain := boost(nameGain, night)
 	// Given whenever a right one is pressed, so a gain that failed to

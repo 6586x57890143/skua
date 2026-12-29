@@ -384,7 +384,7 @@ func (m *Module) tonightCard(s server, t tonight) discord.ContainerComponent {
 		extras = append(extras, discord.NewSmallSeparator())
 	}
 	if hasCase(n) {
-		extras = append(extras, discord.NewTextDisplay(t.mystery(s, m.caseFor(s, n, t.stall))))
+		extras = append(extras, discord.NewTextDisplay(t.mystery(s, m.caseFor(s, n, t.stall).at(t.clues))))
 		if !t.over {
 			extras = append(extras, caseRows(n)...)
 		}
@@ -438,11 +438,15 @@ func (t tonight) mystery(s server, c theCase) string {
 		worth[i] = strconv.Itoa(boost(n, t.night))
 	}
 	open := s.opensAt(t.night)
+	later := fmt.Sprintf(". you can take a second clue from <t:%d:t> and all of them from <t:%d:t>", open.Add(secondAfter).Unix(), open.Add(deckAfter).Unix())
+	if c.joined {
+		later = ""
+	}
 	return fmt.Sprintf("**the mystery** one of these birds stole something. work out who, where, with what and when. everyone can take a clue that only they see, so share yours here. then one of you submits an answer and another confirms it\n"+
 		"**suspects** %s\n**places** %s\n**things** %s\n**hours** %s%s\n"+
-		"-# %d of %d clues taken. %s left, for %s lights. you can take a second clue from <t:%d:t> and all of them from <t:%d:t>",
+		"-# %d of %d clues taken. %s left, for %s lights%s",
 		names(who), names(where), names(what), names(when), twist(c, t.night),
-		min(t.clues, len(c.clues)), len(c.clues), plural(tries-t.used, "try", "tries"), strings.Join(worth[t.used:], ", "), open.Add(secondAfter).Unix(), open.Add(deckAfter).Unix())
+		min(t.clues, len(c.clues)), len(c.clues), plural(tries-t.used, "try", "tries"), strings.Join(worth[t.used:], ", "), later)
 }
 
 // reveals is what was false in a night's clues.
