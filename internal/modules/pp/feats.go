@@ -21,21 +21,24 @@ import (
 // reward. They show on the status card, and a crown on the screen.
 //
 // A feat may come with a role, worn free until a day and then a week at a
-// time, paid from the purse. The prank war's crowns sit high and hoisted
+// time, paid from the purse. The fair's crowns sit high and hoisted
 // where an admin put them, above the livery anchor, so they aren't
 // liveries: skua still touches one only while it carries no permissions
 // and is no integration's, checked from Discord before every write.
 
-// The prank war's feats, earned before the 2026 midwinter fair.
+// The feats of the 2026 midwinter fair: the prank war's, earned before it,
+// and its winners'.
 const (
 	FeatMischiefKing  = "mischief_king_2026"
 	FeatMischiefQueen = "mischief_queen_2026"
+	FeatWinterGod     = "winter_god_2026"
+	FeatWinterGoddess = "winter_goddess_2026"
 )
 
 const (
 	// crownWeek is a week of a crown, in hundredths of a pot day: half a
 	// shot silk livery with a device, and no roll factor, since the
-	// crowns are two roles that take no room on it.
+	// crowns are a few roles that take no room on it.
 	crownWeek = 175
 	// crownDays is what a week buys, and crownAhead how far ahead of
 	// today a crown may be paid.
@@ -53,9 +56,21 @@ var featText = map[string]feat{
 	FeatMischiefQueen: {"queen of mischief",
 		"pull a prank for the team that won the prank war, the 2026 midwinter fair's pre-event",
 		"the queen of mischief role, free until april 2027 and a week at a time after"},
+	FeatWinterGod: {"winter god",
+		"play a night for the team that won the 2026 midwinter fair",
+		"the winter god role, free until january 2028 and a week at a time after"},
+	FeatWinterGoddess: {"winter goddess",
+		"play a night for the team that won the 2026 midwinter fair",
+		"the winter goddess role, free until january 2028 and a week at a time after"},
 }
 
-func isCrown(key string) bool { return key == FeatMischiefKing || key == FeatMischiefQueen }
+// rivals is each crown's other: someone holds one of the two at a time.
+var rivals = map[string]string{
+	FeatMischiefKing: FeatMischiefQueen, FeatMischiefQueen: FeatMischiefKing,
+	FeatWinterGod: FeatWinterGoddess, FeatWinterGoddess: FeatWinterGod,
+}
+
+func isCrown(key string) bool { return rivals[key] != "" }
 
 // featHeld is a feat someone holds, when it was earned, and its role:
 // which, the day it's worn to and whether it's on now.
@@ -97,10 +112,15 @@ func (b *featBook) put(guild, user snowflake.ID, e featHeld) {
 	b.by[guild][user] = append(held, e)
 }
 
-// crown is user's crown feat that comes with a role, if any.
-func (b *featBook) crown(guild, user snowflake.ID) (featHeld, bool) {
-	for _, h := range b.of(guild, user) {
-		if isCrown(h.key) && h.role != 0 {
+// crowns is user's crown feats that come with a role, the oldest first.
+func (b *featBook) crowns(guild, user snowflake.ID) []featHeld {
+	return slices.DeleteFunc(b.of(guild, user), func(h featHeld) bool { return !isCrown(h.key) || h.role == 0 })
+}
+
+// crown is user's crown key that comes with a role, or their oldest for "".
+func (b *featBook) crown(guild, user snowflake.ID, key string) (featHeld, bool) {
+	for _, h := range b.crowns(guild, user) {
+		if key == "" || h.key == key {
 			return h, true
 		}
 	}
@@ -109,8 +129,8 @@ func (b *featBook) crown(guild, user snowflake.ID) (featHeld, bool) {
 
 // Feat gives user the feat key in guild, once, with role worn free until
 // the day until falls in (no role for 0). Given again, it keeps the later
-// day. A crown takes the role off the other crown's feat: someone holds
-// one at a time.
+// day. A crown takes the role off its rival's feat: someone holds one of
+// the two at a time.
 func (m *Module) Feat(ctx context.Context, guild, user snowflake.ID, key string, role snowflake.ID, until time.Time) error {
 	if _, ok := featText[key]; !ok {
 		return fmt.Errorf("pp: no feat %q", key)
@@ -137,11 +157,7 @@ func (m *Module) Feat(ctx context.Context, guild, user snowflake.ID, key string,
 		return err
 	}
 	e.key, e.role = key, role
-	if isCrown(key) {
-		other := FeatMischiefKing
-		if key == FeatMischiefKing {
-			other = FeatMischiefQueen
-		}
+	if other := rivals[key]; other != "" {
 		if _, err := m.db.Exec(ctx, `update pp_feat set role_id = 0, worn = false where guild_id = $1 and user_id = $2 and feat = $3`, int64(guild), int64(user), other); err != nil {
 			return err
 		}
@@ -203,19 +219,25 @@ func featLines(held []featHeld) string {
 // crownPrice is a week of a crown.
 func (st *state) crownPrice() int64 { return st.pot() * crownWeek / 100 }
 
-// crownButton is the button to keep or wear again user's crown, shown
-// once it's within a week of running out; nil before then.
-func (m *Module) crownButton(guild, user snowflake.ID, today int64) discord.ContainerSubComponent {
-	h, ok := m.feats.crown(guild, user)
-	if !ok || h.worn && h.until-today > crownShows {
+// crownButtons is a button to keep or wear again each of user's crowns
+// that's within a week of running out; nil when none is.
+func (m *Module) crownButtons(guild, user snowflake.ID, today int64) discord.ContainerSubComponent {
+	var row []discord.InteractiveComponent
+	price := grouped(m.st.crownPrice() / unit)
+	for _, h := range m.feats.crowns(guild, user) {
+		if h.worn && h.until-today > crownShows {
+			continue
+		}
+		label := "stay %s a week: %s pp"
+		if !h.worn {
+			label = "be %s again: %s pp"
+		}
+		row = append(row, withIcon(discord.NewSecondaryButton(fmt.Sprintf(label, featText[h.key].name, price), "pp:crown:"+h.key), "crown"))
+	}
+	if len(row) == 0 {
 		return nil
 	}
-	label := "keep your crown a week"
-	if !h.worn {
-		label = "wear your crown again"
-	}
-	price := grouped(m.st.crownPrice() / unit)
-	return discord.NewActionRow(withIcon(discord.NewSecondaryButton(fmt.Sprintf("%s: %s pp", label, price), "pp:crown"), "crown"))
+	return discord.NewActionRow(row...)
 }
 
 var (
@@ -232,13 +254,13 @@ func crownSafe(roles []discord.Role, guild, role snowflake.ID) bool {
 	return i >= 0 && role != guild && !roles[i].Managed && roles[i].Permissions == 0
 }
 
-// wearCrown pays a week of user's crown and puts it on.
-func (m *Module) wearCrown(ctx context.Context, guild, user snowflake.ID) error {
+// wearCrown pays a week of user's crown key and puts it on.
+func (m *Module) wearCrown(ctx context.Context, guild, user snowflake.ID, key string) error {
 	today := DayOf(m.now())
 	s := m.st.server(guild)
 	s.leasing.Lock()
 	defer s.leasing.Unlock()
-	h, ok := m.feats.crown(guild, user)
+	h, ok := m.feats.crown(guild, user, key)
 	if !ok {
 		return errNoCrown
 	}

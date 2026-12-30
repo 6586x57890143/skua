@@ -50,23 +50,23 @@ func TestFeats(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h, ok := m.feats.crown(3, 5)
+	h, ok := m.feats.crown(3, 5, "")
 	if held := m.feats.of(3, 5); len(held) != 2 || !ok || h.key != FeatMischiefQueen || h.role != 40 || !h.worn || h.until != today+10 || !crowned(held) || crowned(m.feats.of(3, 6)) {
 		t.Fatal("held", held)
 	}
 	if got := featLines(m.feats.of(3, 5)); !strings.Contains(got, "**feat of strength: queen of mischief**") || !strings.Contains(got, "the 2026 midwinter fair's pre-event") || !strings.Contains(got, "-# reward: the queen of mischief role, free until april 2027 and a week at a time after. earned <t:") || !strings.Contains(got, "worn until <t:") {
 		t.Fatal(got)
 	}
-	if m.crownButton(3, 5, today) != nil || m.crownButton(3, 6, today) != nil {
+	if m.crownButtons(3, 5, today) != nil || m.crownButtons(3, 6, today) != nil {
 		t.Fatal("the button to keep a crown shows with ten free days left, or to nobody's crown")
 	}
-	if m.crownButton(3, 5, today+3) == nil {
+	if m.crownButtons(3, 5, today+3) == nil {
 		t.Fatal("no button to keep a crown a week before it runs out")
 	}
 
 	// A week costs half a silk livery with a device, and runs from the
 	// end of what's paid, up to four weeks ahead.
-	if err := m.wearCrown(ctx, 3, 5); !errors.Is(err, errCrownShort) {
+	if err := m.wearCrown(ctx, 3, 5, ""); !errors.Is(err, errCrownShort) {
 		t.Fatal("a crown worn without the pp", err)
 	}
 	s := m.st.server(3)
@@ -79,14 +79,14 @@ func TestFeats(t *testing.T) {
 	s.append(5, today, reasonOpen, 10*price, nil)
 	s.mu.Unlock()
 	for range 2 {
-		if err := m.wearCrown(ctx, 3, 5); err != nil {
+		if err := m.wearCrown(ctx, 3, 5, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if h, _ := m.feats.crown(3, 5); h.until != today+24 || !h.worn {
+	if h, _ := m.feats.crown(3, 5, ""); h.until != today+24 || !h.worn {
 		t.Fatal("two weeks paid run to", h.until-today)
 	}
-	if err := m.wearCrown(ctx, 3, 5); !errors.Is(err, errCrownAhead) {
+	if err := m.wearCrown(ctx, 3, 5, ""); !errors.Is(err, errCrownAhead) {
 		t.Fatal("paid more than four weeks ahead", err)
 	}
 	s.mu.Lock()
@@ -112,15 +112,47 @@ func TestFeats(t *testing.T) {
 
 	// When it runs out it comes off, and the button wears it again.
 	m.putAway(ctx, today+23)
-	if h, _ := m.feats.crown(3, 5); !h.worn {
+	if h, _ := m.feats.crown(3, 5, ""); !h.worn {
 		t.Fatal("put away a day early")
 	}
 	m.putAway(ctx, today+24)
-	if h, _ := m.feats.crown(3, 5); h.worn || !slices.Contains(r.writes, "remove 40") || !strings.Contains(featLines(m.feats.of(3, 5)), "put away for now") {
+	if h, _ := m.feats.crown(3, 5, ""); h.worn || !slices.Contains(r.writes, "remove 40") || !strings.Contains(featLines(m.feats.of(3, 5)), "put away for now") {
 		t.Fatal("the crown stayed on", h, r.writes)
 	}
-	if m.crownButton(3, 5, today+30) == nil {
+	if m.crownButtons(3, 5, today+30) == nil {
 		t.Fatal("no button to wear a put away crown again")
+	}
+
+	// The fair's crown is worn beside the prank war's, each with its own
+	// button and week.
+	r.roles = append(r.roles, discord.Role{ID: 42, Position: 9})
+	if err := m.Feat(ctx, 3, 6, FeatMischiefKing, 40, free); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Feat(ctx, 3, 6, FeatWinterGod, 42, dayStart(today+365)); err != nil {
+		t.Fatal(err)
+	}
+	if held := m.feats.crowns(3, 6); len(held) != 2 || held[0].until != today+10 || held[1].until != today+365 {
+		t.Fatal("two crowns", held)
+	}
+	if row, ok := m.crownButtons(3, 6, today+9).(discord.ActionRowComponent); !ok || len(row.Components) != 1 {
+		t.Fatal("a button for a crown with a year left", row)
+	}
+	if row, ok := m.crownButtons(3, 6, today+360).(discord.ActionRowComponent); !ok || len(row.Components) != 2 {
+		t.Fatal("a button for each crown", row)
+	}
+	s.mu.Lock()
+	m.st.member(s, 3, 6, today).purse = price
+	s.append(6, today, reasonOpen, price, nil)
+	s.mu.Unlock()
+	if err := m.wearCrown(ctx, 3, 6, FeatWinterGoddess); !errors.Is(err, errNoCrown) {
+		t.Fatal("wore a crown never won", err)
+	}
+	if err := m.wearCrown(ctx, 3, 6, FeatMischiefKing); err != nil {
+		t.Fatal(err)
+	}
+	if held := m.feats.crowns(3, 6); held[0].until != today+17 || held[1].until != today+365 {
+		t.Fatal("the week went to the wrong crown", held)
 	}
 
 	// Kept across a restart.
@@ -128,7 +160,7 @@ func TestFeats(t *testing.T) {
 	if err := loadFeats(ctx, m.db, &again); err != nil {
 		t.Fatal(err)
 	}
-	if h, ok := again.crown(3, 5); !ok || h.role != 40 || h.worn || h.until != today+24 || len(again.of(3, 5)) != 2 {
+	if h, ok := again.crown(3, 5, ""); !ok || h.role != 40 || h.worn || h.until != today+24 || len(again.of(3, 5)) != 2 {
 		t.Fatal("after a restart", again.of(3, 5))
 	}
 
@@ -138,7 +170,7 @@ func TestFeats(t *testing.T) {
 			r.roles[i].Permissions = discord.PermissionAdministrator
 		}
 	}
-	if err := m.wearCrown(ctx, 3, 5); !errors.Is(err, errCrownMoved) {
+	if err := m.wearCrown(ctx, 3, 5, ""); !errors.Is(err, errCrownMoved) {
 		t.Fatal("handed out a role with a permission", err)
 	}
 	if featLines(nil) != "" {
@@ -146,10 +178,10 @@ func TestFeats(t *testing.T) {
 	}
 }
 
-// Nobody leases a livery named for the prank war's crowns.
-func TestOwnNameMischief(t *testing.T) {
-	for _, name := range []string{"king of mischief", "Lord of M i s-chief", "MISCHIEF"} {
-		if _, err := ownName(name); !errors.Is(err, errOwnMischief) {
+// Nobody leases a livery named for the fair's crowns.
+func TestOwnNameCrown(t *testing.T) {
+	for _, name := range []string{"king of mischief", "Lord of M i s-chief", "MISCHIEF", "winter god", "The Winter-Goddess"} {
+		if _, err := ownName(name); !errors.Is(err, errOwnCrown) {
 			t.Error(name, err)
 		}
 	}

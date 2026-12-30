@@ -44,7 +44,7 @@ type Sheet struct {
 	Vouched     int
 	Key         string
 	Surety      bool
-	Crown       bool // a prank war's crown, at the end of the buffs' tab
+	Crown       bool // one of the fair's crowns, at the end of the buffs' tab
 	Held        int  // quests open
 	RerollReady bool
 	// FirstRoll is their place on the first roll, 0 for none: a ribbon
