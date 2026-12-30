@@ -212,7 +212,7 @@ func champion(c *pixel.Canvas, stall, f int) {
 	for i := range 17 {
 		lamp(c, stallL-1+i*6, 97+i%2, (i-f/2+frames)%3 == 0)
 	}
-	c.BigIcon("crown", image.Pt(mid-16, 58), 2)
+	c.BigIcon("crown_ice", image.Pt(mid-16, 58), 2)
 	for k, p := range [...]image.Point{{X: mid - 22, Y: 66}, {X: mid + 20, Y: 60}, {X: mid - 12, Y: 54}, {X: mid + 24, Y: 78}, {X: mid - 26, Y: 80}} {
 		if (f/2+k)%3 == 0 { // the crown catching the light
 			plot(c, p.X-2, p.Y, p.X+3, p.Y+1, giltLit)
