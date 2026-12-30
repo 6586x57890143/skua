@@ -546,6 +546,26 @@ var Icons = map[string][]string{
 		"..kkkkkkkkkkkk..",
 		"................",
 	},
+	// The winter crown is cut from ice: three spires, a frosted band and
+	// icicles hanging off it.
+	"crown_ice": {
+		".......kk.......",
+		"..k...kwWk...k..",
+		".kWk..kWVk..kWk.",
+		".kwVk.kwVk.kwVk.",
+		".kWVk.kWVk.kWVk.",
+		".kWVUkwWVUkWVUk.",
+		".kWVVkWwVVkVVUk.",
+		".kwWVVWwVVVVVUk.",
+		".kWWVVwwwVVVUUk.",
+		".kkkkkkkkkkkkkk.",
+		"kHwWHWHwwHWHWHGk",
+		"kWHVUHWwwWHVUHGk",
+		"kkWkkWkkwkkWkkWk",
+		".kWk.k.kwk.k.kWk",
+		"..k....kWk....k.",
+		"........k.......",
+	},
 	"key": {
 		"................",
 		"................",

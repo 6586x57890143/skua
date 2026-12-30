@@ -89,12 +89,12 @@ var (
 	errOwnPerch  = core.Tell("a livery of your own is worn from the chitin perch; climb the stair first")
 	errOwnName   = core.Tell("the heralds need a name of one to thirty two letters, without mentions or links")
 	errOwnFilter = core.Tell("the heralds won't enter that name; pick another")
-	// errOwnMischief keeps the prank war's crowns their own.
-	errOwnMischief = core.Tell("that name belongs to the prank war's crowns; pick another")
-	errOwnTaken    = core.Tell("a role here already goes by that name; the heralds won't enter it twice")
-	errOwnStyle    = core.Tell("your perch can't wear that weave yet")
-	errOwnColors   = core.Tell("the dyers need colours as hex, like #c66e34, or the name of a livery in the yard, like ember")
-	errOwnIcon     = core.Tell("a device has to be a picture (png, jpeg, gif or webp) of 256 kb at most")
+	// errOwnCrown keeps the fair's crowns their own.
+	errOwnCrown  = core.Tell("that name belongs to the fair's crowns; pick another")
+	errOwnTaken  = core.Tell("a role here already goes by that name; the heralds won't enter it twice")
+	errOwnStyle  = core.Tell("your perch can't wear that weave yet")
+	errOwnColors = core.Tell("the dyers need colours as hex, like #c66e34, or the name of a livery in the yard, like ember")
+	errOwnIcon   = core.Tell("a device has to be a picture (png, jpeg, gif or webp) of 256 kb at most")
 )
 
 // names is the filter a livery's name passes.
@@ -274,8 +274,10 @@ func ownName(raw string) (string, error) {
 	if v := names.Check(name); v.Block != "" || v.Text != name {
 		return "", errOwnFilter
 	}
-	if strings.Contains(letters(name), "mischief") {
-		return "", errOwnMischief
+	for _, crown := range []string{"mischief", "wintergod"} {
+		if strings.Contains(letters(name), crown) {
+			return "", errOwnCrown
+		}
 	}
 	return name, nil
 }

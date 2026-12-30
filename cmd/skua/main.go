@@ -454,11 +454,12 @@ func run(log *slog.Logger) error {
 					}
 					return out, done, err
 				}
-				fairs.Feat = func(ctx context.Context, guild, user snowflake.ID, queen bool, role snowflake.ID, until time.Time) error {
-					if queen {
-						return pot.Feat(ctx, guild, user, pp.FeatMischiefQueen, role, until)
-					}
-					return pot.Feat(ctx, guild, user, pp.FeatMischiefKing, role, until)
+				fairs.Feat = func(ctx context.Context, guild, user snowflake.ID, crown fair.Crown, role snowflake.ID, until time.Time) error {
+					key := map[fair.Crown]string{
+						fair.MischiefKing: pp.FeatMischiefKing, fair.MischiefQueen: pp.FeatMischiefQueen,
+						fair.WinterGod: pp.FeatWinterGod, fair.WinterGoddess: pp.FeatWinterGoddess,
+					}[crown]
+					return pot.Feat(ctx, guild, user, key, role, until)
 				}
 				fairs.Match = func(ctx context.Context, guild snowflake.ID, edition int64, shares []fair.Share) ([]fair.Paid, bool, error) {
 					in := make([]pp.FairShare, len(shares))

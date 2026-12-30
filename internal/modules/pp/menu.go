@@ -220,8 +220,8 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		msg, err = m.status(*guild, e.Member(), true)
 	case id == "pp:status":
 		msg, err = m.status(*guild, e.Member(), true)
-	case id == "pp:crown":
-		if err := m.wearCrown(ctx, *guild, e.User().ID); err != nil {
+	case id == "pp:crown", strings.HasPrefix(id, "pp:crown:"):
+		if err := m.wearCrown(ctx, *guild, e.User().ID, strings.TrimPrefix(strings.TrimPrefix(id, "pp:crown"), ":")); err != nil {
 			return err
 		}
 		id = "pp:status"
@@ -471,7 +471,7 @@ func (m *Module) status(guild snowflake.ID, who *discord.ResolvedMember, buttons
 		alt += fmt.Sprintf(", %s on season %d's roll", ordinal(sh.SeasonRoll), sh.Season-1)
 	}
 	parts := []discord.ContainerSubComponent{discord.NewMediaGallery(screenItem(pic, alt))}
-	if b := m.crownButton(guild, who.User.ID, today); buttons && b != nil {
+	if b := m.crownButtons(guild, who.User.ID, today); buttons && b != nil {
 		parts = append(parts, b)
 	}
 	return discord.MessageCreate{
