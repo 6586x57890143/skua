@@ -227,8 +227,10 @@ func (m *Module) modal(ctx context.Context, e *events.ModalSubmitInteractionCrea
 	if len(parts) == 4 && parts[1] == "note" {
 		return m.sendNote(ctx, e, parts[2:])
 	}
-	if len(parts) == 2 && parts[1] == "crown" {
-		return m.crowned(ctx, e)
+	for _, k := range []crowns{prankCrowns, winterCrowns} {
+		if len(parts) == 2 && parts[1] == k.verb {
+			return m.crowned(ctx, e, k)
+		}
 	}
 	if len(parts) == 2 && parts[1] == "codes" {
 		return m.loadCodes(ctx, e)

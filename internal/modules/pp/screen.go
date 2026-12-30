@@ -44,8 +44,8 @@ type Sheet struct {
 	Vouched     int
 	Key         string
 	Surety      bool
-	Crown       bool // a prank war's crown, at the end of the buffs' tab
-	Held        int  // quests open
+	Crown       string // the icon of a fair's crown, at the end of the buffs' tab
+	Held        int    // quests open
 	RerollReady bool
 	// FirstRoll is their place on the first roll, 0 for none: a ribbon
 	// pinned beside the portrait with the place on it, worn through the
@@ -218,8 +218,8 @@ func statusCanvas(s Sheet) *pixel.Canvas {
 		c.Icon(s.Key, image.Pt(badge, buffs.Min.Y+3-iconLift))
 		badge -= 4
 	}
-	if s.Crown {
-		c.Icon("crown", image.Pt(badge-pixel.IconCells, buffs.Min.Y+3-iconLift))
+	if s.Crown != "" {
+		c.Icon(s.Crown, image.Pt(badge-pixel.IconCells, buffs.Min.Y+3-iconLift))
 	}
 	drawBuffs(c, s.Buffs, image.Rect(16, buffs.Min.Y+pixel.TabDrop, buffs.Max.X-12, buffs.Max.Y-4))
 

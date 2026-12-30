@@ -61,7 +61,7 @@ type Module struct {
 	Screen Screen
 	// Match is pp's match on new year's morning; nil matches nothing.
 	Match Match
-	// Feat records a prank war crown in /pp; nil records nothing.
+	// Feat records a crown in /pp; nil records nothing.
 	Feat Feat
 	// avatar loads a profile picture for the winners' screen.
 	avatar func(ctx context.Context, url string) (image.Image, error)
@@ -337,8 +337,10 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 		return m.startDealing(ctx, e)
 	case "codes":
 		return m.askCodes(e)
-	case "crown":
-		return m.askCrown(e)
+	case prankCrowns.verb:
+		return m.askCrown(e, prankCrowns)
+	case winterCrowns.verb:
+		return m.askCrown(e, winterCrowns)
 	}
 	return errOld
 }
