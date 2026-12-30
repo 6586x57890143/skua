@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -248,6 +249,8 @@ type fixture struct {
 	db    DB
 	clock time.Time
 	regs  map[snowflake.ID]int
+	// avatars is every profile picture asked for.
+	avatars []string
 }
 
 // channel is a text channel as Discord sends it, with one role's overwrite.
@@ -303,6 +306,10 @@ func (fx *fixture) wire(m *Module) {
 	fx.m = m
 	m.now = func() time.Time { return fx.clock }
 	m.rest, m.self = fx.r, selfID
+	m.avatar = func(_ context.Context, url string) (image.Image, error) {
+		fx.avatars = append(fx.avatars, url)
+		return nil, errors.New("no pictures in a test")
+	}
 	m.Admin = func(i discord.Interaction) bool {
 		mem := i.Member()
 		return mem != nil && mem.Permissions.Has(discord.PermissionAdministrator)

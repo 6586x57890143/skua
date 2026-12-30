@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"image"
 	"log/slog"
 	"strings"
 	"sync"
@@ -62,6 +63,8 @@ type Module struct {
 	Match Match
 	// Feat records a prank war crown in /pp; nil records nothing.
 	Feat Feat
+	// avatar loads a profile picture for the winners' screen.
+	avatar func(ctx context.Context, url string) (image.Image, error)
 
 	mu      sync.Mutex
 	on      func(snowflake.ID) bool
@@ -116,7 +119,7 @@ func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, regulars 
 		on:      func(snowflake.ID) bool { return true },
 		trouble: map[snowflake.ID]string{}, next: map[snowflake.ID]time.Time{}, keeping: map[snowflake.ID]bool{},
 		stale: map[snowflake.ID]bool{}, hung: map[snowflake.ID]hanging{}, fresh: map[snowflake.ID]bool{}, bumped: map[snowflake.ID]time.Time{}, litter: map[snowflake.ID][]post{}, looked: map[snowflake.ID]bool{}, messy: map[caseKey]bool{}, tonights: map[caseKey]drawn{},
-		cases: map[caseKey]theCase{}, done: map[string]bool{}, wait: map[string]time.Time{},
+		cases: map[caseKey]theCase{}, done: map[string]bool{}, wait: map[string]time.Time{}, avatar: fetchAvatar,
 	}
 	var err error
 	if m.servers, err = loadServers(ctx, db); err != nil {
