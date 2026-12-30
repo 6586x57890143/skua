@@ -52,7 +52,7 @@ type crowns struct {
 	from  [2]int // each role's colour, into into
 	into  int
 	col   [2]string // where each role is kept
-	inks  *strings.Replacer
+	art   string    // its icon in pixel.Icons
 	// months is how long after the fair ends they're worn free.
 	months  int
 	winners func(context.Context, DB, server) ([]int, []snowflake.ID, error)
@@ -66,19 +66,19 @@ var (
 		name: [2]string{"king of mischief", "queen of mischief"},
 		many: [2]string{"kings of mischief", "queens of mischief"},
 		from: [2]int{0x7B2FBE, 0xEA74C2}, into: 0xF2C14E,
-		col:  [2]string{"king_id", "queen_id"},
-		inks: strings.NewReplacer(), months: 3, winners: prankWinners,
+		col: [2]string{"king_id", "queen_id"},
+		art: "crown", months: 3, winners: prankWinners,
 	}
 	// The fair's: deep ice, or the queen's lilac, into frost, and the crown
-	// itself in ice where the other's is gold.
+	// itself cut from ice.
 	winterCrowns = crowns{
 		verb: "crownfair", title: "the fair", won: "won the midwinter fair",
 		is:   [2]Crown{WinterGod, WinterGoddess},
 		name: [2]string{"winter god", "winter goddess"},
 		many: [2]string{"winter gods", "winter goddesses"},
 		from: [2]int{0x2F6FDE, 0xB08CF0}, into: 0xC6F1FF,
-		col:  [2]string{"god_id", "goddess_id"},
-		inks: strings.NewReplacer("A", "T", "B", "U", "C", "V", "D", "W", "X", "E", "Y", "F", "Z", "G", "z", "H"), months: 12, winners: fairWinners,
+		col: [2]string{"god_id", "goddess_id"},
+		art: "crown_ice", months: 12, winners: fairWinners,
 	}
 )
 
@@ -384,14 +384,13 @@ func (m *Module) write(guild snowflake.ID, do func() error) error {
 	return err
 }
 
-// icon is the crown in k's inks for the roles, eight pixels a cell on
+// icon is k's crown for the roles, eight pixels a cell on
 // nothing.
 func (k crowns) icon() ([]byte, error) {
 	const scale = 8
-	g := pixel.Icons["crown"]
+	g := pixel.Icons[k.art]
 	img := image.NewNRGBA(image.Rect(0, 0, len(g[0])*scale, len(g)*scale))
 	for y, row := range g {
-		row = k.inks.Replace(row)
 		for x := range len(row) {
 			ink, ok := pixel.IconInks[row[x]]
 			if !ok {

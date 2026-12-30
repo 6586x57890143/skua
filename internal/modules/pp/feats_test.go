@@ -51,7 +51,7 @@ func TestFeats(t *testing.T) {
 		}
 	}
 	h, ok := m.feats.crown(3, 5, "")
-	if held := m.feats.of(3, 5); len(held) != 2 || !ok || h.key != FeatMischiefQueen || h.role != 40 || !h.worn || h.until != today+10 || !crowned(held) || crowned(m.feats.of(3, 6)) {
+	if held := m.feats.of(3, 5); len(held) != 2 || !ok || h.key != FeatMischiefQueen || h.role != 40 || !h.worn || h.until != today+10 || crowned(held) != "crown" || crowned(m.feats.of(3, 6)) != "" {
 		t.Fatal("held", held)
 	}
 	if got := featLines(m.feats.of(3, 5)); !strings.Contains(got, "**feat of strength: queen of mischief**") || !strings.Contains(got, "the 2026 midwinter fair's pre-event") || !strings.Contains(got, "-# reward: the queen of mischief role, free until april 2027 and a week at a time after. earned <t:") || !strings.Contains(got, "worn until <t:") {
@@ -134,6 +134,9 @@ func TestFeats(t *testing.T) {
 	}
 	if held := m.feats.crowns(3, 6); len(held) != 2 || held[0].until != today+10 || held[1].until != today+365 {
 		t.Fatal("two crowns", held)
+	}
+	if got := crowned(m.feats.of(3, 6)); got != "crown_ice" {
+		t.Fatal("the winter crown shows as", got)
 	}
 	if row, ok := m.crownButtons(3, 6, today+9).(discord.ActionRowComponent); !ok || len(row.Components) != 1 {
 		t.Fatal("a button for a crown with a year left", row)

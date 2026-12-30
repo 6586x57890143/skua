@@ -191,9 +191,23 @@ func loadFeats(ctx context.Context, db DB, b *featBook) error {
 	return rows.Err()
 }
 
-// crowned is whether held has a crown on the screen.
-func crowned(held []featHeld) bool {
-	return slices.ContainsFunc(held, func(e featHeld) bool { return isCrown(e.key) })
+// crownIcon is crown key's icon: ice for the winter ones.
+func crownIcon(key string) string {
+	if key == FeatWinterGod || key == FeatWinterGoddess {
+		return "crown_ice"
+	}
+	return "crown"
+}
+
+// crowned is the icon of held's latest crown, for the screen, "" for none.
+func crowned(held []featHeld) string {
+	icon := ""
+	for _, e := range held {
+		if isCrown(e.key) {
+			icon = crownIcon(e.key)
+		}
+	}
+	return icon
 }
 
 // featLines is held written up for the status card.
@@ -232,7 +246,7 @@ func (m *Module) crownButtons(guild, user snowflake.ID, today int64) discord.Con
 		if !h.worn {
 			label = "be %s again: %s pp"
 		}
-		row = append(row, withIcon(discord.NewSecondaryButton(fmt.Sprintf(label, featText[h.key].name, price), "pp:crown:"+h.key), "crown"))
+		row = append(row, withIcon(discord.NewSecondaryButton(fmt.Sprintf(label, featText[h.key].name, price), "pp:crown:"+h.key), crownIcon(h.key)))
 	}
 	if len(row) == 0 {
 		return nil
