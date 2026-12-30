@@ -145,9 +145,10 @@ func (f *fake) GetMember(_, user snowflake.ID, _ ...rest.RequestOpt) (*discord.M
 	if m, ok := f.members[user]; ok {
 		c := *m
 		c.RoleIDs = slices.Clone(m.RoleIDs)
+		c.User.Discriminator = "0" // as Discord sends it; the picture's address needs it
 		return &c, nil
 	}
-	return &discord.Member{User: discord.User{ID: user}, RoleIDs: []snowflake.ID{myRole}}, nil
+	return &discord.Member{User: discord.User{ID: user, Discriminator: "0"}, RoleIDs: []snowflake.ID{myRole}}, nil
 }
 
 func (f *fake) GetRoles(snowflake.ID, ...rest.RequestOpt) ([]discord.Role, error) {
