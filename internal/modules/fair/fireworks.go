@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"sync"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
@@ -337,8 +338,8 @@ func faceOf(img image.Image) image.Image {
 }
 
 // fan is one of the crowd with their feet at p: their face over a coat and
-// scarf in the team's colours and a little gold crown on it, their arms up
-// when they jump.
+// scarf in the team's colours and a little crown of ice on it, their arms
+// up when they jump.
 func fan(c *pixel.Canvas, p image.Point, face image.Image, coat, scarf uint32, up bool) {
 	const half = faceSide / 2
 	if up {
@@ -370,15 +371,35 @@ func fan(c *pixel.Canvas, p image.Point, face image.Image, coat, scarf uint32, u
 	c.Picture(face, at.Sub(image.Pt(half, half)), 1)
 	plot(c, p.X-7, p.Y-15, p.X+8, p.Y-12, scarf)
 	plot(c, p.X+3, p.Y-12, p.X+6, p.Y-7, scarf)
-	top := at.Y - half - 5
-	plot(c, p.X-6, top+1, p.X+7, top+7, soot)
-	for _, x := range [3]int{-5, 0, 5} {
-		plot(c, p.X+x-1, top-1, p.X+x+2, top+2, soot)
-		plot(c, p.X+x, top, p.X+x+1, top+3, giltLit)
-	}
-	plot(c, p.X-5, top+3, p.X+6, top+6, gilt)
-	plot(c, p.X-5, top+5, p.X+6, top+6, giltDark)
+	c.Picture(frostCrown(), image.Pt(p.X-7, at.Y-half-8), 1)
 }
+
+// frostGrid is a crown of ice small enough for a head: three spires, a
+// frosted band and icicles over the brow, in the icons' inks.
+var frostGrid = []string{
+	"..k....k....k..",
+	".kwk..kwk..kwk.",
+	".kWk..kWk..kWk.",
+	"kwWVkkwWVkkwWVk",
+	"kWVVWkWVVWkVVUk",
+	"kWVVVWwVVVVVVUk",
+	"kwHwwHwwHwHwHwk",
+	"kWkWkkWkWkkWkWk",
+	".k.k..k.k..k.k.",
+}
+
+// frostCrown is frostGrid as a picture, clear round it.
+var frostCrown = sync.OnceValue(func() image.Image {
+	img := image.NewNRGBA(image.Rect(0, 0, len(frostGrid[0]), len(frostGrid)))
+	for y, row := range frostGrid {
+		for x := range len(row) {
+			if ink, ok := pixel.IconInks[row[x]]; ok {
+				img.SetNRGBA(x, y, ink)
+			}
+		}
+	}
+	return img
+})
 
 // confetti falls over everything at frame f, its last frame meeting its
 // first.
