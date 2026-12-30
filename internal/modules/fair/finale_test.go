@@ -225,6 +225,9 @@ func TestNewYear(t *testing.T) {
 	if !strings.Contains(text(fx.r.posts[callsCh]), "won the midwinter fair") {
 		t.Fatal("the server wasn't told")
 	}
+	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "the **candy canes** won the midwinter fair with") || strings.Contains(text(fx.r.posts[channelOf(1)]), "won the midwinter fair") {
+		t.Fatal("the winners' fireworks", got)
+	}
 	if len(shares) == 0 || shares[0].User != 10 && shares[0].User != 11 || shares[0].Weight != int64(Stalls*5) {
 		t.Fatal("the match", shares)
 	}
@@ -303,7 +306,13 @@ func TestFinaleScreens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, b := range map[string][]byte{"film.webp": film, "lock.jpg": lock} {
+	pics := map[string][]byte{"film.webp": film, "lock.jpg": lock}
+	for i := range Stalls {
+		if pics[fmt.Sprintf("winners%d.webp", i)], err = WinnerScreen(i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, b := range pics {
 		if len(b) == 0 || len(b) > 4<<20 {
 			t.Errorf("%s: %d bytes", name, len(b))
 		}
