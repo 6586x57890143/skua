@@ -1,5 +1,5 @@
-// Package shoutout is /shoutout: a card about an x account, posted in a
-// channel every so many hours. A new card takes the place of the last, and
+// Package shoutout posts a card about an x account in a channel every so
+// many hours, set up on its /help page. A new card takes the place of the last, and
 // a channel nobody has talked in since keeps the one it has.
 package shoutout
 
@@ -62,8 +62,12 @@ type Module struct {
 	spawn func(func())
 	boot  sync.Once
 
+	// Admin is the router's check, for the controls on the /help page.
+	Admin func(discord.Interaction) bool
+
 	mu     sync.Mutex
-	failed map[key]string // why an account's last card didn't go up
+	have   map[snowflake.ID][]shout // what the database holds, for /help
+	failed map[key]string           // why an account's last card didn't go up
 }
 
 type key struct {
@@ -72,10 +76,42 @@ type key struct {
 }
 
 // New is shoutout on db, which it needs: without one it isn't offered.
-func New(log *slog.Logger, g *guard.Guard, db DB, x Accounts) *Module {
-	return &Module{
+func New(ctx context.Context, log *slog.Logger, g *guard.Guard, db DB, x Accounts) (*Module, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	all, err := loadAll(ctx, db)
+	if err != nil {
+		return nil, fmt.Errorf("shoutout: loading: %w", err)
+	}
+	m := &Module{
 		log: log, guard: g, db: db, x: x, now: time.Now, spawn: func(f func()) { go f() },
-		on: func(snowflake.ID) bool { return true }, failed: map[key]string{},
+		on: func(snowflake.ID) bool { return true }, failed: map[key]string{}, have: map[snowflake.ID][]shout{},
+	}
+	for _, s := range all {
+		m.have[s.guild] = append(m.have[s.guild], s)
+	}
+	return m, nil
+}
+
+// kept is what guild shouts out.
+func (m *Module) kept(guild snowflake.ID) []shout {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.have[guild])
+}
+
+// refresh reads guild's shouts again after a change, so /help shows them
+// without asking the database.
+func (m *Module) refresh(ctx context.Context, guild snowflake.ID) {
+	have, err := load(ctx, m.db, guild)
+	if err != nil {
+		m.log.Warn("shoutout: reading a server's accounts", "guild", guild, "err", err)
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.have[guild] = have; len(have) == 0 {
+		delete(m.have, guild)
 	}
 }
 
@@ -96,21 +132,8 @@ func (*Module) Help() core.Help {
 	return core.Help{
 		Color: brand.ColorNotice,
 		Line:  "reminds a channel about an x account every few hours",
-		About: "admins run /shoutout add with an x account, a channel and how many hours to leave between cards. the first one goes up right away with the account's picture, bio and follower count and a button to its profile. each new card takes the place of the last so they never pile up, and she skips a turn when nobody has talked since. /shoutout list shows what is set up and /shoutout remove takes one off",
+		About: "admins press add an account below and give her an x account, a channel and how many hours to leave between cards. the first one goes up right away with the account's picture, bio and follower count and a button to its profile. each new card takes the place of the last so they never pile up, and she skips a turn when nobody has talked since. the menu below takes an account off",
 	}
-}
-
-// Report is the accounts this server shouts out whose last card failed.
-func (m *Module) Report(guild snowflake.ID) core.Report {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var r core.Report
-	for k, why := range m.failed {
-		if k.guild == guild {
-			r.Notes = append(r.Notes, "! "+at(k.account)+": "+why)
-		}
-	}
-	return r
 }
 
 // OnEvent starts the clock once skua is up, and forgets a server she
@@ -126,6 +149,7 @@ func (m *Module) OnEvent(ev bot.Event) {
 			if err := dropGuild(ctx, m.db, e.GuildID); err != nil {
 				m.log.Warn("shoutout: forgetting a server", "guild", e.GuildID, "err", err)
 			}
+			m.refresh(ctx, e.GuildID)
 		})
 	}
 }
@@ -153,6 +177,7 @@ func (m *Module) round(ctx context.Context, p Poster) {
 		return
 	}
 	for _, s := range due {
+		m.refresh(ctx, s.guild)
 		if !m.on(s.guild) {
 			continue
 		}
@@ -183,8 +208,7 @@ func (m *Module) quiet(ctx context.Context, p Poster, s shout) bool {
 	if !ok || c.LastMessageID() == nil {
 		return false
 	}
-	have, err := load(ctx, m.db, s.guild)
-	return err == nil && slices.ContainsFunc(have, func(h shout) bool { return h.message == *c.LastMessageID() })
+	return slices.ContainsFunc(m.kept(s.guild), func(h shout) bool { return h.message == *c.LastMessageID() })
 }
 
 var (
@@ -214,11 +238,12 @@ func (m *Module) post(ctx context.Context, p Poster, s, was shout, keep func(con
 			return err
 		}
 		s.message = msg.ID
-		if err := keep(ctx, m.db, s); err != nil {
+		err = keep(ctx, m.db, s)
+		m.refresh(ctx, s.guild)
+		if err != nil {
 			m.takeDown(ctx, p, s)
-			return err
 		}
-		return nil
+		return err
 	}()
 	if errors.Is(err, errGone) {
 		return nil

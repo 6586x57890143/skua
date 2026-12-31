@@ -102,33 +102,34 @@ type fixture struct {
 	at    time.Time
 }
 
-func fresh(t *testing.T, db DB) *fixture {
+func fresh(t *testing.T) *fixture {
+	db := pool(t)
 	fx := &fixture{guild: snowflake.New(time.Now()), at: time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC),
 		f: &discordFake{up: map[snowflake.ID]snowflake.ID{}, next: 100}}
-	fx.Module = New(slog.New(slog.NewTextHandler(io.Discard, nil)), guard.New(), db, accounts{"a_bird": bird, "other": bird})
-	fx.now = func() time.Time { return fx.at }
-	fx.spawn = func(f func()) { f() }
-	if db != nil {
-		t.Cleanup(func() { _ = dropGuild(context.Background(), db, fx.guild) })
-	}
+	fx.Module = fx.boot(t, db)
+	t.Cleanup(func() { _ = dropGuild(context.Background(), db, fx.guild) })
 	return fx
 }
 
-// run is /shoutout sub, through the router; what the admin is told.
-func (fx *fixture) run(t *testing.T, sub string, opts ...map[string]any) string {
+func (fx *fixture) boot(t *testing.T, db DB) *Module {
 	t.Helper()
-	e, sent := coretest.Event(t, "shoutout", func(p map[string]any) {
-		p["guild_id"] = fx.guild.String()
-		p["member"].(map[string]any)["permissions"] = "8"
-		d := p["data"].(map[string]any)
-		d["options"] = []any{map[string]any{"name": sub, "type": 1, "options": opts}}
-		d["resolved"] = map[string]any{"channels": map[string]any{"40": map[string]any{"id": "40", "type": 0, "name": "x", "permissions": "0"}, "41": map[string]any{"id": "41", "type": 0, "name": "y", "permissions": "0"}}}
-	})
-	e.Client().Rest = fx.f
-	n := len(fx.f.replies)
-	if err := fx.command(t.Context(), e); err != nil {
-		var tell core.Tell
-		if !errors.As(err, &tell) {
+	m, err := New(t.Context(), slog.New(slog.NewTextHandler(io.Discard, nil)), guard.New(), db, accounts{"a_bird": bird, "other": bird})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.now = func() time.Time { return fx.at }
+	m.spawn = func(f func()) { f() }
+	m.Admin = func(i discord.Interaction) bool { return i.Member().Permissions.Has(discord.PermissionAdministrator) }
+	return m
+}
+
+// said is what an interaction came back with: a Tell, a deferred answer or
+// a reply.
+func (fx *fixture) said(t *testing.T, n int, sent []discord.MessageCreate, err error) string {
+	t.Helper()
+	if err != nil {
+		tell, ok := errors.AsType[core.Tell](err)
+		if !ok {
 			t.Fatal(err)
 		}
 		return string(tell)
@@ -136,12 +137,52 @@ func (fx *fixture) run(t *testing.T, sub string, opts ...map[string]any) string 
 	if len(fx.f.replies) > n {
 		return fx.f.replies[n]
 	}
-	return coretest.Text((*sent)[len(*sent)-1].Content, (*sent)[len(*sent)-1].Components)
+	if len(sent) == 0 {
+		return ""
+	}
+	return coretest.Text(sent[len(sent)-1].Content, sent[len(sent)-1].Components)
 }
 
-func acc(v string) map[string]any { return map[string]any{"name": "account", "type": 3, "value": v} }
-func in(ch string) map[string]any { return map[string]any{"name": "channel", "type": 7, "value": ch} }
-func every(h int) map[string]any  { return map[string]any{"name": "every", "type": 4, "value": h} }
+func (fx *fixture) admin(p map[string]any) {
+	p["guild_id"] = fx.guild.String()
+	p["member"].(map[string]any)["permissions"] = "8"
+}
+
+// add is an admin sending the form.
+func (fx *fixture) add(t *testing.T, account, channel, hours string) string {
+	t.Helper()
+	e, sent := coretest.Modal(t, "shoutout:add", nil, func(p map[string]any) {
+		fx.admin(p)
+		d := p["data"].(map[string]any)
+		text := func(id, v string) map[string]any {
+			return map[string]any{"type": 18, "component": map[string]any{"type": 4, "custom_id": id, "value": v}}
+		}
+		picked := []any{}
+		if channel != "" {
+			picked = append(picked, channel)
+			d["resolved"] = map[string]any{"channels": map[string]any{channel: map[string]any{"id": channel, "type": 0, "name": "x", "permissions": "0"}}}
+		}
+		d["components"] = []any{text("account", account), text("hours", hours),
+			map[string]any{"type": 18, "component": map[string]any{"type": 8, "custom_id": "channel", "values": picked}}}
+	})
+	e.Client().Rest = fx.f
+	n := len(fx.f.replies)
+	return fx.said(t, n, *sent, fx.Module.add(t.Context(), e))
+}
+
+// take is an admin taking account off with the menu.
+func (fx *fixture) take(t *testing.T, account string) string {
+	t.Helper()
+	e, sent := coretest.Button(t, "shoutout:remove", func(p map[string]any) {
+		fx.admin(p)
+		p["data"] = map[string]any{"custom_id": "shoutout:remove", "component_type": 3, "values": []any{account}}
+	})
+	e.Client().Rest = fx.f
+	return fx.said(t, len(fx.f.replies), *sent, fx.press(t.Context(), e))
+}
+
+// page is what the /help page says of the server.
+func (fx *fixture) page() string { return strings.Join(fx.Report(fx.guild).Notes, "\n") }
 
 func has(t *testing.T, got, want string) {
 	t.Helper()
@@ -155,25 +196,33 @@ func refused(code int) error {
 }
 
 func TestShoutout(t *testing.T) {
-	fx := fresh(t, pool(t))
+	fx := fresh(t)
 	f, ctx := fx.f, t.Context()
 
-	has(t, fx.run(t, "list"), "no accounts yet")
-	has(t, fx.run(t, "add", acc("not an account"), in("40"), every(6)), "isn't an x account")
-	has(t, fx.run(t, "add", acc("@nobody"), in("40"), every(6)), "x has no such account")
-	has(t, fx.run(t, "add", acc("down"), in("40"), every(6)), "isn't answering")
+	if r := fx.Report(fx.guild); len(r.Notes) != 0 || len(r.Controls) != 1 {
+		t.Fatal("a new server's page", r)
+	}
+	has(t, fx.add(t, "a_bird", "", "6"), "pick the channel")
+	for _, h := range []string{"0", "169", "six"} {
+		has(t, fx.add(t, "a_bird", "40", h), "a number from 1 to 168")
+	}
+	has(t, fx.add(t, "not an account", "40", "6"), "isn't an x account")
+	has(t, fx.add(t, "@nobody", "40", "6"), "x has no such account")
+	has(t, fx.add(t, "down", "40", "6"), "isn't answering")
 	f.err = refused(http.StatusForbidden)
-	has(t, fx.run(t, "add", acc("@a_bird"), in("40"), every(6)), "can't post in that channel")
+	has(t, fx.add(t, "@a_bird", "40", "6"), "can't post in that channel")
 	f.err = nil
-	has(t, fx.run(t, "list"), "no accounts yet")
-	if r := fx.Report(fx.guild); len(r.Notes) != 0 {
-		t.Fatal("an account that was never kept is reported", r)
+	if got := fx.page(); got != "" {
+		t.Fatal("an account that was never kept is on the page", got)
 	}
 
-	has(t, fx.run(t, "add", acc("https://x.com/A_Bird"), in("40"), every(6)), "<#40> every 6h")
+	has(t, fx.add(t, "https://x.com/A_Bird", "40", "6"), "<#40> every 6h")
 	has(t, coretest.Text("", f.posts[0].Components), "[a bird](https://x.com/a_bird)")
 	first := f.last
-	has(t, fx.run(t, "list"), "<#40> every 6h")
+	has(t, fx.page(), "<#40> every 6h")
+	if len(fx.Report(fx.guild).Controls) != 2 {
+		t.Fatal("no way to take one off")
+	}
 
 	// Not due, then due with nobody having talked, then due after someone did.
 	fx.round(ctx, f)
@@ -194,7 +243,7 @@ func TestShoutout(t *testing.T) {
 	}
 
 	// Two accounts don't take turns in an empty channel.
-	has(t, fx.run(t, "add", acc("other"), in("40"), every(6)), "✓")
+	has(t, fx.add(t, "other", "40", "6"), "✓")
 	fx.at = fx.at.Add(6 * time.Hour)
 	fx.round(ctx, f)
 	if len(f.posts) != 3 || len(f.up) != 2 {
@@ -205,13 +254,13 @@ func TestShoutout(t *testing.T) {
 	f.last, f.err = 999, refused(http.StatusNotFound)
 	fx.at = fx.at.Add(6 * time.Hour)
 	fx.round(ctx, f)
-	if r := fx.Report(fx.guild); len(r.Notes) != 2 || !strings.Contains(r.Notes[0], "channel is gone") {
-		t.Fatal("failures aren't reported", r)
+	if got := fx.page(); strings.Count(got, "channel is gone") != 2 {
+		t.Fatal("failures aren't reported", got)
 	}
 	f.err = nil
 
 	// Changing one moves its card.
-	has(t, fx.run(t, "add", acc("a_bird"), in("41"), every(24)), "<#41> every 1d")
+	has(t, fx.add(t, "a_bird", "41", "24"), "<#41> every 1d")
 	n := 0
 	for _, ch := range f.up {
 		if ch == 41 {
@@ -231,8 +280,12 @@ func TestShoutout(t *testing.T) {
 		t.Fatal("posted while off")
 	}
 
-	has(t, fx.run(t, "remove", acc("a_bird")), "won't shout out")
-	has(t, fx.run(t, "remove", acc("a_bird")), "doesn't shout out")
+	// A restart comes back with what was kept.
+	fx.have = fx.boot(t, fx.db).have
+	has(t, fx.page(), "<#41> every 1d")
+
+	has(t, fx.take(t, "a_bird"), "won't shout out")
+	has(t, fx.take(t, "a_bird"), "off already")
 	if len(f.up) != 1 {
 		t.Fatal("a removed account's card is still up", f.up)
 	}
@@ -243,17 +296,20 @@ func TestShoutout(t *testing.T) {
 	}
 
 	fx.OnEvent(&events.GuildLeave{GenericGuild: &events.GenericGuild{GuildID: fx.guild}})
-	has(t, fx.run(t, "list"), "no accounts yet")
+	if got := fx.page(); got != "" {
+		t.Fatal("a server she left is kept", got)
+	}
 }
 
 func TestCap(t *testing.T) {
-	fx := fresh(t, pool(t))
+	fx := fresh(t)
 	for i := range perGuild {
 		if err := save(t.Context(), fx.db, shout{guild: fx.guild, account: "a" + string(rune('a'+i)), channel: 40, hours: 1, next: fx.at.Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	has(t, fx.run(t, "add", acc("other"), in("40"), every(6)), "remove one first")
+	fx.refresh(t.Context(), fx.guild)
+	has(t, fx.add(t, "other", "40", "6"), "take one off first")
 }
 
 func TestCard(t *testing.T) {
@@ -270,14 +326,43 @@ func TestCard(t *testing.T) {
 }
 
 func TestModule(t *testing.T) {
-	fx := fresh(t, nil)
-	if fx.Name() != "shoutout" || fx.Want().Required == 0 || fx.Perms() == 0 || fx.Help().About == "" {
+	m := &Module{failed: map[key]string{}, have: map[snowflake.ID][]shout{}}
+	if m.Name() != "shoutout" || m.Want().Required == 0 || m.Perms() == 0 || m.Help().About == "" || len(m.Commands()) != 0 || len(m.Components()) != 1 || len(m.Modals()) != 1 {
 		t.Fatal("module")
-	}
-	if c := fx.Commands(); len(c) != 1 || c[0].Tier != core.Admin {
-		t.Fatal("shoutout is for admins")
 	}
 	for err, want := range map[error]string{errX: "x isn't", fix.ErrNoAccount: "no such account", refused(400): "couldn't post", errors.New("db"): "couldn't post"} {
 		has(t, why(err), want)
+	}
+}
+
+// The controls are the admins': a button's ID comes from a member's client.
+func TestControls(t *testing.T) {
+	m := &Module{Admin: func(i discord.Interaction) bool { return i.Member().Permissions.Has(discord.PermissionAdministrator) }}
+	admin := func(p map[string]any) { p["member"].(map[string]any)["permissions"] = "8" }
+	for _, id := range []string{"shoutout:add", "shoutout:remove"} {
+		e, _ := coretest.Button(t, id, nil)
+		if err := m.press(t.Context(), e); !errors.Is(err, errAdmin) {
+			t.Fatal(id, err)
+		}
+	}
+	form, _ := coretest.Modal(t, "shoutout:add", nil, nil)
+	if err := m.add(t.Context(), form); !errors.Is(err, errAdmin) {
+		t.Fatal(err)
+	}
+	e, _ := coretest.Button(t, "shoutout:other", admin)
+	if err := m.press(t.Context(), e); !errors.Is(err, errOld) {
+		t.Fatal(err)
+	}
+	e, _ = coretest.Button(t, "shoutout:add", admin)
+	var opened discord.ModalCreate
+	e.Respond = func(_ discord.InteractionResponseType, d discord.InteractionResponseData, _ ...rest.RequestOpt) error {
+		opened, _ = d.(discord.ModalCreate)
+		return nil
+	}
+	if err := m.press(t.Context(), e); err != nil || len(opened.Components) != 3 {
+		t.Fatal(err, opened)
+	}
+	if long := coretest.TooLong(opened); len(long) != 0 {
+		t.Fatal(long)
 	}
 }

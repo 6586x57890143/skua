@@ -41,6 +41,10 @@ func read(rows pgx.Rows, err error) ([]shout, error) {
 	})
 }
 
+func loadAll(ctx context.Context, db DB) ([]shout, error) {
+	return read(db.Query(ctx, "select "+columns+" from shoutout order by guild_id, account"))
+}
+
 func load(ctx context.Context, db DB, guild snowflake.ID) ([]shout, error) {
 	return read(db.Query(ctx, "select "+columns+" from shoutout where guild_id = $1 order by account", int64(guild)))
 }

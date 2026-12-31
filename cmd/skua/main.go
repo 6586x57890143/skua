@@ -361,7 +361,12 @@ func run(log *slog.Logger) error {
 	// shoutout reads x through fix's client and keeps its turns in the
 	// database, so it runs only with both.
 	if purgeDB != nil && fixAPI != nil {
-		all = append(all, shoutout.New(log, g, purgeDB, fixAPI))
+		if so, err := shoutout.New(ctx, log, g, purgeDB, fixAPI); err != nil {
+			log.Error("shoutout is off: it couldn't load", "err", err)
+		} else {
+			so.Admin = func(i discord.Interaction) bool { return router.Admin(i) }
+			all = append(all, so)
+		}
 	}
 	// remind keeps every reminder in the database, so it runs only with one.
 	if purgeDB != nil {
