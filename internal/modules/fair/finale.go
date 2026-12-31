@@ -95,7 +95,11 @@ func (m *Module) morning(ctx context.Context, s server) error {
 	}
 	m.change(s.id, false, func(s *server) { s.won = won })
 	if s.calls != 0 && s.calls != s.channel {
-		if err := m.send(ctx, s.id, s.calls, brand.Card(brand.ColorOK, Name, "the midwinter fair", fmt.Sprintf("%s won the midwinter fair. the recap film is in <#%s>", stallNames(won), s.channel))); err != nil {
+		gallery, files, err := m.winnerPics(ctx, s, won)
+		if err == nil {
+			err = m.sendFile(ctx, s.id, s.calls, brand.Card(brand.ColorOK, Name, "the midwinter fair", fmt.Sprintf("%s won the midwinter fair. the recap film is in <#%s>", stallNames(won), s.channel), gallery), files...)
+		}
+		if err != nil {
 			m.log.Warn("fair: telling the server", "guild", s.id, "err", err)
 		}
 	}

@@ -1,11 +1,16 @@
 package fair
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +22,7 @@ import (
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
+	xdraw "golang.org/x/image/draw"
 
 	"github.com/6586x57890143/skua/internal/core/coretest"
 	"github.com/6586x57890143/skua/internal/pixel"
@@ -225,6 +231,12 @@ func TestNewYear(t *testing.T) {
 	if !strings.Contains(text(fx.r.posts[callsCh]), "won the midwinter fair") {
 		t.Fatal("the server wasn't told")
 	}
+	if got := text(fx.r.posts[channelOf(0)]); !strings.Contains(got, "the **candy canes** won the midwinter fair with") || strings.Contains(text(fx.r.posts[channelOf(1)]), "won the midwinter fair") {
+		t.Fatal("the winners' fireworks", got)
+	}
+	if len(fx.avatars) == 0 || !strings.Contains(fx.avatars[0], ".png") {
+		t.Fatal("the winners' pictures", fx.avatars)
+	}
 	if len(shares) == 0 || shares[0].User != 10 && shares[0].User != 11 || shares[0].Weight != int64(Stalls*5) {
 		t.Fatal("the match", shares)
 	}
@@ -282,6 +294,51 @@ func TestNewYear(t *testing.T) {
 	}
 }
 
+// stand is a picture to stand in for a member's: pp's portraits by turns,
+// their top square.
+func stand(t *testing.T, k int) image.Image {
+	t.Helper()
+	files, err := filepath.Glob("../pp/portraits/*.png")
+	if err != nil || len(files) == 0 {
+		t.Fatal("no portraits", err)
+	}
+	b, err := os.ReadFile(files[k%len(files)])
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := img.Bounds()
+	out := image.NewNRGBA(image.Rect(0, 0, r.Dx(), r.Dx()))
+	xdraw.Draw(out, out.Rect, img, r.Min, xdraw.Src)
+	return out
+}
+
+// A profile picture is loaded as what it is, and anything else is refused.
+func TestFetchAvatar(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/a.png":
+			_ = png.Encode(w, image.NewNRGBA(image.Rect(0, 0, 8, 8)))
+		case "/text":
+			_, _ = w.Write([]byte("not a picture"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if img, err := fetchAvatar(context.Background(), srv.URL+"/a.png"); err != nil || img.Bounds().Dx() != 8 {
+		t.Fatal(img, err)
+	}
+	for _, bad := range []string{"/text", "/gone"} {
+		if _, err := fetchAvatar(context.Background(), srv.URL+bad); err == nil {
+			t.Fatal("took", bad)
+		}
+	}
+}
+
 // The end's pictures are in the size a message may carry; SKUA_SHOW=dir
 // writes them out.
 func TestFinaleScreens(t *testing.T) {
@@ -303,8 +360,23 @@ func TestFinaleScreens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, b := range map[string][]byte{"film.webp": film, "lock.jpg": lock} {
-		if len(b) == 0 || len(b) > 4<<20 {
+	pics := map[string][]byte{"film.webp": film, "lock.jpg": lock}
+	// Pictures of every sort, a full crowd of them, and one that won't load.
+	var faces []image.Image
+	for k := range len(crowdAt) + 1 {
+		faces = append(faces, stand(t, k))
+	}
+	faces[5] = nil
+	for i := range Stalls {
+		if pics[fmt.Sprintf("winners%d.webp", i)], err = WinnerScreen(i, faces[:len(faces)-i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pics["winners.webp"], err = WinnerScreen(0, nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range pics {
+		if len(b) == 0 || len(b) > 6<<20 {
 			t.Errorf("%s: %d bytes", name, len(b))
 		}
 		if dir := os.Getenv("SKUA_SHOW"); dir != "" {

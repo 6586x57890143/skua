@@ -187,6 +187,11 @@ func (m *Module) newYear(ctx context.Context, s server, now time.Time) {
 		m.change(s.id, false, func(s *server) { s.won = won })
 		s.won = won
 	}
+	for _, i := range s.won {
+		if s.teams[i].channel != 0 {
+			m.step(ctx, s.id, fmt.Sprintf("cheer:%d", i), func() error { return m.cheer(ctx, s, i) })
+		}
+	}
 	if m.Match != nil {
 		m.step(ctx, s.id, "match", func() error { return m.match(ctx, s) })
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -144,9 +145,10 @@ func (f *fake) GetMember(_, user snowflake.ID, _ ...rest.RequestOpt) (*discord.M
 	if m, ok := f.members[user]; ok {
 		c := *m
 		c.RoleIDs = slices.Clone(m.RoleIDs)
+		c.User.Discriminator = "0" // as Discord sends it; the picture's address needs it
 		return &c, nil
 	}
-	return &discord.Member{User: discord.User{ID: user}, RoleIDs: []snowflake.ID{myRole}}, nil
+	return &discord.Member{User: discord.User{ID: user, Discriminator: "0"}, RoleIDs: []snowflake.ID{myRole}}, nil
 }
 
 func (f *fake) GetRoles(snowflake.ID, ...rest.RequestOpt) ([]discord.Role, error) {
@@ -248,6 +250,8 @@ type fixture struct {
 	db    DB
 	clock time.Time
 	regs  map[snowflake.ID]int
+	// avatars is every profile picture asked for.
+	avatars []string
 }
 
 // channel is a text channel as Discord sends it, with one role's overwrite.
@@ -303,6 +307,10 @@ func (fx *fixture) wire(m *Module) {
 	fx.m = m
 	m.now = func() time.Time { return fx.clock }
 	m.rest, m.self = fx.r, selfID
+	m.avatar = func(_ context.Context, url string) (image.Image, error) {
+		fx.avatars = append(fx.avatars, url)
+		return nil, errors.New("no pictures in a test")
+	}
 	m.Admin = func(i discord.Interaction) bool {
 		mem := i.Member()
 		return mem != nil && mem.Permissions.Has(discord.PermissionAdministrator)
