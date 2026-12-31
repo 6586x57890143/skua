@@ -56,6 +56,7 @@ import (
 	"github.com/6586x57890143/skua/internal/modules/preen"
 	"github.com/6586x57890143/skua/internal/modules/purge"
 	"github.com/6586x57890143/skua/internal/modules/remind"
+	"github.com/6586x57890143/skua/internal/modules/shoutout"
 	"github.com/6586x57890143/skua/internal/modules/spam"
 	"github.com/6586x57890143/skua/internal/modules/status"
 	"github.com/6586x57890143/skua/internal/modules/whisper"
@@ -357,6 +358,11 @@ func run(log *slog.Logger) error {
 			player.Run(playCtx)
 		}
 	}()
+	// shoutout reads x through fix's client and keeps its turns in the
+	// database, so it runs only with both.
+	if purgeDB != nil && fixAPI != nil {
+		all = append(all, shoutout.New(log, g, purgeDB, fixAPI))
+	}
 	// remind keeps every reminder in the database, so it runs only with one.
 	if purgeDB != nil {
 		all = append(all, remind.New(log, g, purgeDB, func(i discord.Interaction) bool { return router.Admin(i) }))
