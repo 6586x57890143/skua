@@ -28,7 +28,7 @@ func (*Module) Commands() []core.Command { return nil }
 
 func (m *Module) Components() []core.Component { return []core.Component{{ID: name, Run: m.press}} }
 
-func (m *Module) Modals() []core.Modal { return []core.Modal{{ID: name + ":add", Run: m.add}} }
+func (m *Module) Modals() []core.Modal { return []core.Modal{{ID: name, Run: m.add}} }
 
 // Report is the accounts this server shouts out, and the controls to add
 // one or take one off.
@@ -70,7 +70,7 @@ func (m *Module) press(ctx context.Context, e *events.ComponentInteractionCreate
 
 func form() discord.ModalCreate {
 	return discord.ModalCreate{
-		CustomID: name + ":add",
+		CustomID: name,
 		Title:    "shout out an x account",
 		Components: []discord.LayoutComponent{
 			discord.NewLabel("the x account", discord.TextInputComponent{CustomID: "account", Style: discord.TextInputStyleShort, Required: true, MaxLength: 60, Placeholder: "@name or its address"}),

@@ -151,7 +151,7 @@ func (fx *fixture) admin(p map[string]any) {
 // add is an admin sending the form.
 func (fx *fixture) add(t *testing.T, account, channel, hours string) string {
 	t.Helper()
-	e, sent := coretest.Modal(t, "shoutout:add", nil, func(p map[string]any) {
+	e, sent := coretest.Modal(t, "shoutout", nil, func(p map[string]any) {
 		fx.admin(p)
 		d := p["data"].(map[string]any)
 		text := func(id, v string) map[string]any {
@@ -330,6 +330,13 @@ func TestModule(t *testing.T) {
 	if m.Name() != "shoutout" || m.Want().Required == 0 || m.Perms() == 0 || m.Help().About == "" || len(m.Commands()) != 0 || len(m.Components()) != 1 || len(m.Modals()) != 1 {
 		t.Fatal("module")
 	}
+	// Registered as main does it: a bad ID stops skua from starting.
+	if err := core.NewRouter(nil, nil, slog.New(slog.DiscardHandler)).Add(m); err != nil {
+		t.Fatal(err)
+	}
+	if got := form().CustomID; got != m.Modals()[0].ID {
+		t.Fatal("the form opens as", got)
+	}
 	for err, want := range map[error]string{errX: "x isn't", fix.ErrNoAccount: "no such account", refused(400): "couldn't post", errors.New("db"): "couldn't post"} {
 		has(t, why(err), want)
 	}
@@ -345,7 +352,7 @@ func TestControls(t *testing.T) {
 			t.Fatal(id, err)
 		}
 	}
-	form, _ := coretest.Modal(t, "shoutout:add", nil, nil)
+	form, _ := coretest.Modal(t, "shoutout", nil, nil)
 	if err := m.add(t.Context(), form); !errors.Is(err, errAdmin) {
 		t.Fatal(err)
 	}
