@@ -38,7 +38,7 @@ jobs:
           go-version-file: go.mod
           check-latest: true
       - run: go vet ./...
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.14.0
       # Coverage without the race detector; the race job runs beside this one.
@@ -105,7 +105,7 @@ jobs:
           go-version-file: game/go.mod
           check-latest: true
       - run: go vet ./...
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.14.0
           working-directory: game
