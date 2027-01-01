@@ -117,7 +117,7 @@ func (m *Module) deck(ctx context.Context, v visitor, p *profile, lead string, o
 	if out != nil {
 		s.pic.key, s.pic.draw = "", out.dusted
 	}
-	row := []discord.InteractiveComponent{back("back", "home")}
+	row := []discord.ActionRowSubComponent{back("back", "home")}
 	if !p.Stolen.Equal(day(m.now())) {
 		s.text("-# skuas steal for a living. once a day she can bring back someone you passed on")
 		row = append(row, icon(discord.NewPrimaryButton("steal one back", custom("steal")), "steal"))
@@ -429,7 +429,7 @@ func (m *Module) matches(ctx context.Context, v visitor, p *profile, lead, at st
 	}
 	// Always there and naming nobody, so it can't tell anyone they were
 	// blocked or by whom.
-	row := []discord.InteractiveComponent{back("back", "home"), discord.NewSecondaryButton("report someone", custom("safety", someone))}
+	row := []discord.ActionRowSubComponent{back("back", "home"), discord.NewSecondaryButton("report someone", custom("safety", someone))}
 	if lead != "" {
 		lead += "\n"
 	}

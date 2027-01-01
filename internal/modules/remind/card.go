@@ -128,7 +128,7 @@ func fired(r reminder, late time.Duration, inChannel bool, snooze []int) discord
 		sub += "\n-# ! late by " + core.Duration(late) + "; skua was away when it was due"
 	}
 	key := strconv.FormatInt(r.id, 10) + ":" + strconv.FormatInt(r.due.UnixMilli(), 10)
-	buttons := []discord.InteractiveComponent{icon(discord.NewSecondaryButton("done", id+":done:"+key), "btn_done")}
+	buttons := []discord.ActionRowSubComponent{icon(discord.NewSecondaryButton("done", id+":done:"+key), "btn_done")}
 	for _, n := range snooze[:min(len(snooze), 3)] {
 		buttons = append(buttons, icon(discord.NewSecondaryButton(snoozeWord(n), id+":snz:"+key+":"+strconv.Itoa(n)), "btn_snooze"))
 	}

@@ -338,7 +338,7 @@ func card(color int, platform, what, label string, it item, role snowflake.ID, g
 	if strings.HasPrefix(it.Image, "https://") || strings.HasPrefix(it.Image, "attachment://") {
 		extra = append(extra, discord.NewMediaGallery(discord.MediaGalleryItem{Media: discord.UnfurledMediaItem{URL: it.Image}}))
 	}
-	var buttons []discord.InteractiveComponent
+	var buttons []discord.ActionRowSubComponent
 	if strings.HasPrefix(it.URL, "https://") {
 		button := discord.NewLinkButton(label, it.URL)
 		button.Emoji = brand.ComponentEmoji("pf_" + platform)

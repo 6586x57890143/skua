@@ -812,7 +812,7 @@ func caseRows(night int) []discord.ContainerSubComponent {
 		discord.NewSecondaryButton("who has which clue", id+":holders"),
 	)
 	rows := []discord.ContainerSubComponent{row}
-	var more []discord.InteractiveComponent
+	var more []discord.ActionRowSubComponent
 	if hasEnvoys(night) {
 		more = append(more, withEmoji(discord.NewSecondaryButton("send a note", id+":notes"), "pp_envelope"))
 	}

@@ -578,7 +578,7 @@ func (m *Module) next(ctx context.Context, e *events.ApplicationCommandInteracti
 		}
 		fmt.Fprintf(&body, "**%s** %s · <@%s>\n", f.Name(), stamp(n.start), n.host)
 	}
-	row := []discord.InteractiveComponent{discord.NewSecondaryButton("ping me for", id+":roles").WithEmoji(emojiOf("mq_bell"))}
+	row := []discord.ActionRowSubComponent{discord.NewSecondaryButton("ping me for", id+":roles").WithEmoji(emojiOf("mq_bell"))}
 	if len(ns) > 0 {
 		row = append(row, discord.NewSecondaryButton("calendar", id+":calendar"))
 	}
