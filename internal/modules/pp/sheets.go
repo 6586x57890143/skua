@@ -56,9 +56,9 @@ func (m *Module) sheetMessage(ctx context.Context, guild snowflake.ID, n int) (d
 	// Back and on, but one button when both lead to the same sheet: Discord
 	// refuses a message with two of the same ID.
 	prev, next := (n+treasurySheets-1)%treasurySheets, (n+1)%treasurySheets
-	turn := []discord.InteractiveComponent{discord.NewSecondaryButton("▸", sheetID(next))}
+	turn := []discord.ActionRowSubComponent{discord.NewSecondaryButton("▸", sheetID(next))}
 	if prev != next {
-		turn = append([]discord.InteractiveComponent{discord.NewSecondaryButton("◂", sheetID(prev))}, turn...)
+		turn = append([]discord.ActionRowSubComponent{discord.NewSecondaryButton("◂", sheetID(prev))}, turn...)
 	}
 	card := msg.Components[0].(discord.ContainerComponent)
 	card.Components = append(card.Components, discord.NewActionRow(turn...))

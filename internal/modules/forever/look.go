@@ -274,7 +274,7 @@ func (m *Module) hub(guild, user snowflake.ID, note string) discord.ContainerCom
 		}
 		parts = append(parts, discord.NewTextDisplay(b))
 	}
-	row := []discord.InteractiveComponent{
+	row := []discord.ActionRowSubComponent{
 		button(discord.ButtonStylePrimary, "add", id+":add", "fv_add"),
 		button(discord.ButtonStyleSecondary, "ladder", id+":ladder", "fv_ladder"),
 		button(discord.ButtonStyleSecondary, "who", id+":who", "fv_who"),

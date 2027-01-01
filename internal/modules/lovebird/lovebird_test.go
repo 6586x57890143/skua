@@ -301,8 +301,8 @@ func (r *reply) read(content string, layout []discord.LayoutComponent, files []*
 			}
 			if a, ok := c.(discord.ActionRowComponent); ok {
 				for _, i := range a.Components {
-					if !slices.Contains(r.ids, i.GetCustomID()) {
-						r.ids = append(r.ids, i.GetCustomID())
+					if b, ok := i.(discord.InteractiveComponent); ok && !slices.Contains(r.ids, b.GetCustomID()) {
+						r.ids = append(r.ids, b.GetCustomID())
 					}
 					if m, ok := i.(discord.StringSelectMenuComponent); ok {
 						for _, o := range m.Options {

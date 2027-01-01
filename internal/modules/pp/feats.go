@@ -236,7 +236,7 @@ func (st *state) crownPrice() int64 { return st.pot() * crownWeek / 100 }
 // crownButtons is a button to keep or wear again each of user's crowns
 // that's within a week of running out; nil when none is.
 func (m *Module) crownButtons(guild, user snowflake.ID, today int64) discord.ContainerSubComponent {
-	var row []discord.InteractiveComponent
+	var row []discord.ActionRowSubComponent
 	price := grouped(m.st.crownPrice() / unit)
 	for _, h := range m.feats.crowns(guild, user) {
 		if h.worn && h.until-today > crownShows {

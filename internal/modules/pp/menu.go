@@ -504,7 +504,7 @@ func menuRows(class string, admin bool, current string, tide, letter, sealed, co
 		}
 		return b
 	}
-	btn := func(label, id, icon string) discord.InteractiveComponent {
+	btn := func(label, id, icon string) discord.ActionRowSubComponent {
 		b := named(label, icon)
 		b.CustomID = id
 		if id == current {
@@ -521,7 +521,7 @@ func menuRows(class string, admin bool, current string, tide, letter, sealed, co
 			btn("board", "pp:board", "laurel"), btn("shop", "pp:shop", "scales")),
 		discord.NewActionRow(home, btn("lore", "pp:class", classIcons[class]), btn("buffs", "pp:buffs", "hearth"), btn("journal", "pp:ledger", "quill")),
 	}
-	var last []discord.InteractiveComponent
+	var last []discord.ActionRowSubComponent
 	if gate {
 		last = append(last, btn("the gate", "pp:gate", "gate"))
 	}
@@ -594,7 +594,7 @@ func titleMessage(buttons, quests, gate, tide bool, note string) (discord.Messag
 		Media: discord.UnfurledMediaItem{URL: "attachment://" + screenFile(pic)}, Description: alt,
 	})}
 	if buttons {
-		row := []discord.InteractiveComponent{withIcon(discord.NewPrimaryButton("pick a class", "pp:class"), "lantern")}
+		row := []discord.ActionRowSubComponent{withIcon(discord.NewPrimaryButton("pick a class", "pp:class"), "lantern")}
 		if quests {
 			row = append(row, withIcon(discord.NewSecondaryButton("your quests", "pp:quests"), "compass"))
 		}

@@ -698,7 +698,7 @@ func (m *Module) tableView(s *server, t *table) func() (discord.MessageCreate, e
 			glass = fmt.Sprintf("glass out <t:%d:R> · ", t.closes().Unix())
 		}
 		lines = append(lines, "-# "+glass+"slate `"+t.slate()+"`")
-		var row []discord.InteractiveComponent
+		var row []discord.ActionRowSubComponent
 		for k, st := range stakes {
 			b := discord.NewSecondaryButton(fmt.Sprintf("%s · %s", st.name, grouped(st.pp/unit)), fmt.Sprintf("pp:sit:%d:%d", t.id, k))
 			if t.rail != 0 && len(t.seats) == 1 && st.pp != t.seats[0].stake {

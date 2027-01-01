@@ -152,7 +152,7 @@ func reminderCard(n night, f Film, server string) discord.ContainerComponent {
 	}
 	text := head("starting soon") + "\n### " + f.Name() + "\n**starts** " + stamp(n.start) + "\n**in** " + where
 	text += "\n-# you said you're interested in its event"
-	row := []discord.InteractiveComponent{
+	row := []discord.ActionRowSubComponent{
 		discord.NewLinkButton("event", "https://discord.com/events/"+n.guild.String()+"/"+n.event.String()),
 	}
 	if n.card != 0 {

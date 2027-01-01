@@ -230,7 +230,7 @@ func (m *Module) home(ctx context.Context, v visitor, p *profile) error {
 	default:
 		s.scene(apart, p)
 	}
-	var row []discord.InteractiveComponent
+	var row []discord.ActionRowSubComponent
 	if p.state == open {
 		row = append(row, icon(discord.NewPrimaryButton("today's deck", custom("deck")), "deck"))
 	}
@@ -263,7 +263,7 @@ func (m *Module) welcome(p *profile) screen {
 		"▸ /privacy gives you a copy or erases it all, whenever you like",
 	}, "\n")))
 	s.scene(apart, p)
-	row := []discord.InteractiveComponent{icon(discord.NewPrimaryButton(join, custom("join", strconv.Itoa(noticeVersion()))), "like"), discord.NewSecondaryButton("the whole notice", within("notice"))}
+	row := []discord.ActionRowSubComponent{icon(discord.NewPrimaryButton(join, custom("join", strconv.Itoa(noticeVersion()))), "like"), discord.NewSecondaryButton("the whole notice", within("notice"))}
 	if p != nil {
 		row = append(row, discord.NewSecondaryButton("privacy", within("show")))
 	}
@@ -340,7 +340,7 @@ func nestScreen(p *profile, photos, waiting int, lead string) screen {
 	}
 	opts = append(opts, option("eggs", "eggs", "two true, one planted"), option("photos", "photos", "jpeg, png or webp, 12 MB each"))
 	s.add(discord.NewActionRow(discord.NewStringSelectMenu(custom("edit"), "build or change something", opts...)))
-	var row []discord.InteractiveComponent
+	var row []discord.ActionRowSubComponent
 	if p.state != draft {
 		row = append(row, back("back", "home"))
 	}
@@ -403,7 +403,7 @@ func (m *Module) privacy(p *profile, link func(string) string, in bool) screen {
 		return page("privacy", "lovebird has no profile of yours in this server\n-# questions go to "+m.cfg.Contact,
 			discord.NewActionRow(discord.NewSecondaryButton("the whole notice", link("notice"))))
 	}
-	var row []discord.InteractiveComponent
+	var row []discord.ActionRowSubComponent
 	if in {
 		row = append(row, back("back", "home"))
 	}
@@ -450,7 +450,7 @@ func (m *Module) notice(p *profile, link func(string) string, in bool) screen {
 		s.add(discord.NewActionRow(discord.NewSecondaryButton("◂ back", link("show"))))
 		return s
 	}
-	row := []discord.InteractiveComponent{back("back", "home")}
+	row := []discord.ActionRowSubComponent{back("back", "home")}
 	if p == nil || p.Agreed != noticeVersion() {
 		row = append(row, discord.NewPrimaryButton("join", custom("join", strconv.Itoa(noticeVersion()))))
 	}
