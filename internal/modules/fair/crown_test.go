@@ -23,7 +23,7 @@ func (f *fake) DeleteRole(_, role snowflake.ID, _ ...rest.RequestOpt) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.roles = slices.DeleteFunc(f.roles, func(r discord.Role) bool { return r.ID == role })
-	f.deleted++
+	f.unmade++
 	for u, m := range f.members {
 		m.RoleIDs = slices.DeleteFunc(m.RoleIDs, func(r snowflake.ID) bool { return r == role })
 		f.members[u] = m
