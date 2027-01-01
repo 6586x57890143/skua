@@ -140,8 +140,8 @@ func withPoster(text string, f Film) discord.ContainerSubComponent {
 
 // links are a film's link buttons: letterboxd, to log it there, and the
 // trailer.
-func links(f Film) []discord.InteractiveComponent {
-	out := []discord.InteractiveComponent{discord.NewLinkButton("log on letterboxd", f.Letterboxd()).WithEmoji(emojiOf("mq_diary"))}
+func links(f Film) []discord.ActionRowSubComponent {
+	out := []discord.ActionRowSubComponent{discord.NewLinkButton("log on letterboxd", f.Letterboxd()).WithEmoji(emojiOf("mq_diary"))}
 	if t := f.TrailerURL(); t != "" {
 		out = append(out, discord.NewLinkButton("trailer", t))
 	}

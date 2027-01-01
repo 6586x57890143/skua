@@ -102,6 +102,7 @@ type fake struct {
 	history    map[snowflake.ID][]discord.Message
 	deleted    map[snowflake.ID]bool
 	failDelete error
+	unmade     int // roles deleted, so no id is used twice
 }
 
 func (f *fake) GetMessages(ch, _, _, _ snowflake.ID, _ int, _ ...rest.RequestOpt) ([]discord.Message, error) {
@@ -163,7 +164,7 @@ func (f *fake) GetGuildChannels(snowflake.ID, ...rest.RequestOpt) ([]discord.Gui
 func (f *fake) CreateRole(_ snowflake.ID, c discord.RoleCreate, _ ...rest.RequestOpt) (*discord.Role, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	r := discord.Role{ID: snowflake.ID(900 + len(f.roles)), Name: c.Name, Color: c.Color}
+	r := discord.Role{ID: snowflake.ID(900 + len(f.roles) + f.unmade), Name: c.Name, Color: c.Color}
 	f.roles = append(f.roles, r)
 	return &r, nil
 }

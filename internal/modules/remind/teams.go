@@ -249,7 +249,7 @@ func (m *Module) teamsCard(ctx context.Context, guild snowflake.ID, admin bool, 
 		}
 		extra = append(extra, discord.NewActionRow(discord.NewStringSelectMenu(id+":team", "open a team", opts...)))
 	}
-	buttons := []discord.InteractiveComponent{agendaButton()}
+	buttons := []discord.ActionRowSubComponent{agendaButton()}
 	if admin && len(ts) < teamsPer {
 		buttons = append(buttons, icon(discord.NewSecondaryButton("new team", id+":mkteam"), "btn_team"))
 	}
@@ -265,7 +265,7 @@ func teamView(t team, next *reminder, user snowflake.ID, admin bool, note string
 	box := card[0].(discord.ContainerComponent)
 	sid := strconv.FormatInt(t.id, 10)
 	in := slices.Contains(t.members, user)
-	row := []discord.InteractiveComponent{discord.NewSecondaryButton("◂ teams", id+":teams")}
+	row := []discord.ActionRowSubComponent{discord.NewSecondaryButton("◂ teams", id+":teams")}
 	if in {
 		row = append(row, icon(discord.NewSecondaryButton("leave", id+":leave:"+sid), "btn_leave"))
 	} else {

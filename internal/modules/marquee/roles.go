@@ -163,7 +163,7 @@ func (m *Module) roles(ctx context.Context, e *events.ComponentInteractionCreate
 	movie := m.settingsOf(guild).movieRole
 	names := m.roleNames(ctx, guild, ours)
 	var lines []string
-	var buttons []discord.InteractiveComponent
+	var buttons []discord.ActionRowSubComponent
 	for _, r := range ours {
 		what := "a host's nights"
 		if r == movie {

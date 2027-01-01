@@ -370,7 +370,7 @@ func (m *Module) gateView(s *server, user snowflake.ID, view string, page, where
 		seen = 1
 		p := places[where]
 		v = ForayView{Scene: p.Key, Light: light, Tab: p.Name, Lines: leanLines(p.Key), Foot: reachName(far)}
-		var leans []discord.InteractiveComponent
+		var leans []discord.ActionRowSubComponent
 		for w := Writ; w <= Fold; w++ {
 			leans = append(leans, withIcon(discord.NewSecondaryButton(w.String(), fmt.Sprintf("pp:fout:%d:%s:%d", where, map[bool]string{false: "0", true: "1"}[far], w)), "wind_"+w.String()))
 		}
@@ -388,7 +388,7 @@ func (m *Module) gateView(s *server, user snowflake.ID, view string, page, where
 			}
 			rows = append(rows, discord.NewActionRow(discord.NewStringSelectMenu("pp:fwhere", "where your bird goes today", opts...)))
 		}
-		var act []discord.InteractiveComponent
+		var act []discord.ActionRowSubComponent
 		if f.out != nil {
 			label := "the day so far"
 			if f.out.back {

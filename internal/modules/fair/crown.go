@@ -286,7 +286,7 @@ func users(rows pgx.Rows) ([]snowflake.ID, error) {
 }
 
 // crownRoles is k's two crowns, made, hoisted and moved just under skua's
-// own highest role the first time, and kept.
+// own highest role the first time, and kept. One deleted since is made again.
 func (m *Module) crownRoles(ctx context.Context, r rest.Rest, guild, self snowflake.ID, k crowns) (king, queen snowflake.ID, err error) {
 	var kid, qid int64
 	err = m.db.QueryRow(ctx, `select `+k.col[0]+`, `+k.col[1]+` from fair_crown where guild_id = $1`, int64(guild)).Scan(&kid, &qid)
@@ -294,6 +294,17 @@ func (m *Module) crownRoles(ctx context.Context, r rest.Rest, guild, self snowfl
 		return 0, 0, err
 	}
 	king, queen = snowflake.ID(kid), snowflake.ID(qid)
+	if king != 0 || queen != 0 {
+		roles, err := r.GetRoles(guild, rest.WithCtx(ctx))
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, id := range []*snowflake.ID{&king, &queen} {
+			if !slices.ContainsFunc(roles, func(r discord.Role) bool { return r.ID == *id }) {
+				*id = 0
+			}
+		}
+	}
 	if king != 0 && queen != 0 {
 		return king, queen, nil
 	}
