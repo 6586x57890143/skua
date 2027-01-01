@@ -23,6 +23,11 @@ func (f *fake) DeleteRole(_, role snowflake.ID, _ ...rest.RequestOpt) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.roles = slices.DeleteFunc(f.roles, func(r discord.Role) bool { return r.ID == role })
+	f.deleted++
+	for u, m := range f.members {
+		m.RoleIDs = slices.DeleteFunc(m.RoleIDs, func(r snowflake.ID) bool { return r == role })
+		f.members[u] = m
+	}
 	return nil
 }
 
@@ -157,12 +162,12 @@ func TestWinterCrown(t *testing.T) {
 	fx.people(10, 4, 5, roleOf(0))
 	fx.r.members[11].RoleIDs = append(fx.r.members[11].RoleIDs, queenRole)
 	fx.people(20, 2, 5, roleOf(1))
-	feats := map[snowflake.ID][]Crown{}
-	fx.m.Feat = func(_ context.Context, _, user snowflake.ID, crown Crown, _ snowflake.ID, until time.Time) error {
+	feats, given := map[snowflake.ID][]Crown{}, map[snowflake.ID]snowflake.ID{}
+	fx.m.Feat = func(_ context.Context, _, user snowflake.ID, crown Crown, role snowflake.ID, until time.Time) error {
 		if crown >= WinterGod && !until.Equal(time.Date(2028, time.January, 1, 5, 0, 0, 0, time.UTC)) {
 			t.Error("free until", until)
 		}
-		feats[user] = append(feats[user], crown)
+		feats[user], given[user] = append(feats[user], crown), role
 		return nil
 	}
 	fx.dealt(t)
@@ -205,6 +210,24 @@ func TestWinterCrown(t *testing.T) {
 	}
 	if !slices.Equal(feats[10], []Crown{MischiefKing, WinterGod, WinterGod}) || !slices.Equal(feats[11], []Crown{WinterGoddess, WinterGoddess}) {
 		t.Fatal("the feats", feats)
+	}
+	// Roles deleted by hand are made again on the next press, one or both,
+	// and everyone gets the new ones.
+	for _, names := range [][]string{{"winter god"}, {"winter god", "winter goddess"}} {
+		var lost []snowflake.ID
+		for _, name := range names {
+			lost = append(lost, fx.roleNamed(name))
+		}
+		for _, role := range lost {
+			_ = fx.r.DeleteRole(guildID, role)
+		}
+		if said, err := fx.crownAs(t, winterCrowns, 99, true, queenRole); err != nil || !strings.Contains(said, "<@10>") {
+			t.Fatal(said, err)
+		}
+		g, q := fx.roleNamed("winter god"), fx.roleNamed("winter goddess")
+		if slices.Contains(lost, g) || slices.Contains(lost, q) || !has(10, g) || !has(11, q) || !has(10, king) || given[10] != g || given[11] != q {
+			t.Fatal("deleted crowns weren't made again", lost, g, q, given)
+		}
 	}
 	ice, err := winterCrowns.icon()
 	if gold, _ := prankCrowns.icon(); err != nil || bytes.Equal(ice, gold) {
